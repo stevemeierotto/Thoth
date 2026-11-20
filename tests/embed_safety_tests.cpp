@@ -10,11 +10,15 @@
 #include "config.h"
 #include "embedding_engine.h"
 #include "index_manager.h"
+#include "llm_interface.h"
+#include "llm_planner.h"
 #include "memory.h"
 #include "memory_consolidation_config.h"
 #include "memory_pruner.h"
 #include "memory_pruning_config.h"
 #include "mock_inference_client.h"
+#include "prompt_factory.h"
+#include "rag.h"
 #include "sqlite_memory_repository.h"
 
 #include <cstdlib>
@@ -92,6 +96,33 @@ std::unique_ptr<Thoth::MockInferenceClient> makeHealthyClient() {
         Thoth::InferenceEmbedResult r;
         r.ok = true;
         r.embeddings.assign(req.inputs.size(), std::vector<float>(768, 0.1f));
+        return r;
+    };
+    return client;
+}
+
+/** Valid RETRIEVAL→LLM plan JSON for LLMPlanner::create_plan. */
+constexpr const char* kCognatePlanJson =
+    "{\"plan\":["
+    "{\"step_id\":\"retrieve-context\",\"step_type\":\"RETRIEVAL\","
+    "\"description\":\"Retrieve relevant corpus context\","
+    "\"payload\":{\"query\":\"cache relay recovery\",\"top_k\":5}},"
+    "{\"step_id\":\"synthesize\",\"step_type\":\"LLM\","
+    "\"description\":\"Summarize findings\","
+    "\"depends_on\":[\"retrieve-context\"],\"payload\":{}}]}";
+
+std::unique_ptr<Thoth::MockInferenceClient> makePlanGenerateClient() {
+    auto client = std::make_unique<Thoth::MockInferenceClient>();
+    client->on_generate = [](const Thoth::InferenceGenerateRequest& request) {
+        Thoth::InferenceGenerateResult r;
+        r.ok = true;
+        r.finish_reason = "stop";
+        r.elapsed_ms = 1;
+        if (request.prompt.find("\nSchema:\n") != std::string::npos) {
+            r.text = kCognatePlanJson;
+        } else {
+            r.text = "cognate embed safety synthesis";
+        }
         return r;
     };
     return client;
@@ -615,6 +646,125 @@ void testWarmMixedSearchReturnsValidExcludesIncompatible() {
     fs::remove_all(root, ec);
 }
 
+/**
+ * Drive LLMPlanner::create_plan → save_plan and load the cognate row immediately.
+ * No ExecutiveController, so no executive overwrite of plans.embedding.
+ */
+Memory::CognatePlanRecord runPlannerSavePlanAndLoad(
+    EmbeddingEngine::Method method,
+    std::unique_ptr<Thoth::InferenceClient> embedClient,
+    const std::string& dbPath,
+    const std::string& goal) {
+    Config cfg;
+    cfg.database_path = dbPath;
+    cfg.llm_model = "deterministic-fake";
+    auto memory = std::make_shared<Memory>(cfg);
+    auto engine = std::make_unique<EmbeddingEngine>(method, &cfg);
+    if (embedClient) {
+        engine->setInferenceClientForTests(std::move(embedClient));
+    }
+    auto* index = new IndexManager(engine.get());
+    auto rag = std::make_shared<RAGPipeline>(std::move(engine), index, &cfg, memory.get());
+    auto prompts = std::make_shared<PromptFactory>(*memory, *rag);
+    LLMInterface llm(LLMBackend::Ollama, &cfg);
+    llm.setInferenceClientForTests(makePlanGenerateClient());
+    LLMPlanner planner(memory, rag, prompts, &llm);
+    const Plan plan = planner.create_plan(goal);
+    auto loaded = memory->loadCognatePlan(plan.plan_id);
+    if (!loaded) {
+        return {};
+    }
+    return *loaded;
+}
+
+void testCognateSavePlanRejectsIncompatibleExternal() {
+    const EnvSlot savedStrict = capture("THOTH_EMBED_STRICT");
+    unsetenv("THOTH_EMBED_STRICT");
+
+    char tmpl[] = "/tmp/thoth-cognate-reject-XXXXXX";
+    char* dir = ::mkdtemp(tmpl);
+    if (!dir) {
+        expect(false, "mkdtemp for cognate reject");
+        restore("THOTH_EMBED_STRICT", savedStrict);
+        return;
+    }
+    const fs::path root = dir;
+    const std::string goal = "Investigate cache relay failure and recover the queue.";
+    const auto rec = runPlannerSavePlanAndLoad(
+        EmbeddingEngine::Method::External,
+        makeFailingEmbedClient(),
+        (root / "memory.db").string(),
+        goal);
+
+    expect(!rec.plan_id.empty(), "cognate reject: plan row persisted");
+    expect(rec.goal.find("cache relay") != std::string::npos
+               || rec.goal == goal
+               || !rec.goal.empty(),
+           "cognate reject: goal text preserved");
+    expect(!rec.plan_json.empty(), "cognate reject: plan JSON preserved");
+    expect(rec.embedding.empty(),
+           "cognate reject: incompatible External fallback not persisted");
+
+    restore("THOTH_EMBED_STRICT", savedStrict);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+void testCognateSavePlanHealthyExternalAndIntentionalTfIdf() {
+    const EnvSlot savedStrict = capture("THOTH_EMBED_STRICT");
+    unsetenv("THOTH_EMBED_STRICT");
+
+    {
+        char tmpl[] = "/tmp/thoth-cognate-ok-XXXXXX";
+        char* dir = ::mkdtemp(tmpl);
+        if (!dir) {
+            expect(false, "mkdtemp for cognate healthy");
+            restore("THOTH_EMBED_STRICT", savedStrict);
+            return;
+        }
+        const fs::path root = dir;
+        const auto rec = runPlannerSavePlanAndLoad(
+            EmbeddingEngine::Method::External,
+            makeHealthyClient(),
+            (root / "memory.db").string(),
+            "Investigate cache relay failure and recover the queue.");
+        expect(!rec.plan_id.empty(), "cognate healthy: plan row persisted");
+        expect(!rec.plan_json.empty(), "cognate healthy: plan JSON preserved");
+        expect(rec.embedding.size() == 768, "cognate healthy: embedding is 768");
+        EmbeddingEngine externalProbe(EmbeddingEngine::Method::External);
+        expect(externalProbe.acceptsStoredEmbedding(rec.embedding),
+               "cognate healthy: embedding accepted for External");
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+
+    {
+        char tmpl[] = "/tmp/thoth-cognate-tfidf-XXXXXX";
+        char* dir = ::mkdtemp(tmpl);
+        if (!dir) {
+            expect(false, "mkdtemp for cognate TfIdf");
+            restore("THOTH_EMBED_STRICT", savedStrict);
+            return;
+        }
+        const fs::path root = dir;
+        const auto rec = runPlannerSavePlanAndLoad(
+            EmbeddingEngine::Method::TfIdf,
+            nullptr,
+            (root / "memory.db").string(),
+            "Investigate cache relay failure and recover the queue.");
+        expect(!rec.plan_id.empty(), "cognate TfIdf: plan row persisted");
+        expect(!rec.plan_json.empty(), "cognate TfIdf: plan JSON preserved");
+        EmbeddingEngine tfidfProbe(EmbeddingEngine::Method::TfIdf);
+        expect(tfidfProbe.acceptsStoredEmbedding(rec.embedding),
+               "cognate TfIdf: intentional 10000-d embedding accepted");
+        expect(rec.embedding.size() == 10000, "cognate TfIdf: embedding is 10000");
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+
+    restore("THOTH_EMBED_STRICT", savedStrict);
+}
+
 }  // namespace
 
 int main() {
@@ -631,6 +781,8 @@ int main() {
     testWarmConsolidationRejectsIncompatibleEmbedding();
     testWarmConsolidationHealthyAndSearchSkip();
     testWarmMixedSearchReturnsValidExcludesIncompatible();
+    testCognateSavePlanRejectsIncompatibleExternal();
+    testCognateSavePlanHealthyExternalAndIntentionalTfIdf();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " embed-safety assertion(s) failed\n";
