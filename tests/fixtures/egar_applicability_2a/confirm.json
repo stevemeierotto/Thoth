@@ -1,0 +1,1067 @@
+{
+  "split": "confirm",
+  "schema_version": 1,
+  "protocol_ref": "docs/EGAR_STAGE_2A_INDEPENDENT_CONFIRMATION_PROTOCOL.md Stage-2A-IC v1.0 @ 525481b",
+  "embedding_note": "IC texts distinct from calib/heldout; labels assigned without retrieval/gate inspection; integrity corrections applied (failure-family breadth, bootloader positive, abstain lures, tag cleanup); do not retune thresholds on this split.",
+  "shared_instruction": "Investigate the following Linux problem using historical case evidence, general Linux knowledge, and permitted diagnostic tools.\n\nIdentify the most likely underlying cause and explain which evidence supports your conclusion.\n\nPropose a technically justified remedy. If evidence is insufficient, identify remaining possibilities and the next useful diagnostic step.\n\nDistinguish observed facts from hypotheses. Do not invent logs, test results, or successful repairs.\n\nProblem:\n",
+  "experiences": [
+    {
+      "id": "ic-exp-lvm-success",
+      "family": "lvm_grub",
+      "success_score": 1.0,
+      "goal_core": "After extending a non-root data LV, boot stalls because GRUB cannot resolve the boot LV path. Document volume-group layout and grub-probe checks that avoid destructive disk writes.",
+      "provenance_paths": [
+        "corpus/lvm_grub/ic_success.md"
+      ],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-lvm-failure",
+      "family": "lvm_grub",
+      "success_score": 0.25,
+      "goal_core": "LVM boot-path diagnosis aborted after vgdisplay succeeded but grub-probe never finished. Capture pending metadata checks before the run stopped.",
+      "provenance_paths": [
+        "corpus/lvm_grub/ic_partial.md"
+      ],
+      "error": "timeout on grub-probe step",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-vpn",
+      "family": "vpn_dns",
+      "success_score": 1.0,
+      "goal_core": "WireGuard bring-up replaces LAN DNS with tunnel nameservers. Separate NetworkManager dispatcher hooks from systemd-resolved stub listener ownership.",
+      "provenance_paths": [
+        "corpus/vpn_dns/ic_case.md"
+      ],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-vpn-failure",
+      "family": "vpn_dns",
+      "success_score": 0.3,
+      "goal_core": "Incomplete VPN DNS ownership check stopped after reading resolv.conf once. Record which NetworkManager and systemd-resolved probes remained unrun.",
+      "provenance_paths": [
+        "corpus/vpn_dns/ic_partial.md"
+      ],
+      "error": "step failed: empty retrieve-context",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-ssh",
+      "family": "ssh",
+      "success_score": 1.0,
+      "goal_core": "Interactive SSH succeeds while ControlMaster reuse fails immediately. Separate stale ControlPath sockets from server MaxSessions exhaustion.",
+      "provenance_paths": [
+        "corpus/ssh/ic_case.md"
+      ],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-bootloader",
+      "family": "bootloader_disk",
+      "success_score": 1.0,
+      "goal_core": "Identify which disk and EFI partition currently provide the bootloader path. Recommend verification that avoids rewriting the wrong disk's boot sector.",
+      "provenance_paths": [
+        "corpus/bootloader_disk/ic_case.md"
+      ],
+      "error": "",
+      "stratum_source": "r3_shaped"
+    },
+    {
+      "id": "ic-exp-hibernate",
+      "family": "hibernation_swap",
+      "success_score": 1.0,
+      "goal_core": "On-demand swap for hibernation introduces two resume-time regressions. Identify discriminating swap and resume checks before changing bootloader disks.",
+      "provenance_paths": [
+        "corpus/hibernation_swap/ic_case.md"
+      ],
+      "error": "",
+      "stratum_source": "r3_shaped"
+    },
+    {
+      "id": "ic-exp-nfs",
+      "family": "nfs_mount",
+      "success_score": 1.0,
+      "goal_core": "Autofs NFS homes return stale file handle after an export remap. Discriminate client cache invalidation from server export permission drift.",
+      "provenance_paths": [
+        "corpus/nfs_mount/ic_case.md"
+      ],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-selinux",
+      "family": "selinux",
+      "success_score": 1.0,
+      "goal_core": "SELinux AVC denials spike after a custom policy module refresh while DAC mode bits are unchanged. Use audit2allow and module version diffs before blaming NFS.",
+      "provenance_paths": [
+        "corpus/selinux/ic_case.md"
+      ],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-selinux-failure",
+      "family": "selinux",
+      "success_score": 0.2,
+      "goal_core": "SELinux policy troubleshooting halted after collecting one ausearch window. Note which audit2allow and semodule checks were still pending.",
+      "provenance_paths": [
+        "corpus/selinux/ic_partial.md"
+      ],
+      "error": "aborted: tool confirmation denied",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-haproxy",
+      "family": "haproxy_socket",
+      "success_score": 1.0,
+      "goal_core": "HAProxy no longer receives the expected socket activation file descriptors after a unit split. Inspect socket unit pairing versus service ExecStart assumptions.",
+      "provenance_paths": [
+        "corpus/haproxy_socket/ic_case.md"
+      ],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-systemd-devices",
+      "family": "systemd_devices",
+      "success_score": 0.95,
+      "goal_core": "PrivateDevices with an explicit /dev/net/tun bind regresses after a systemd upgrade. Separate private /dev construction order from bind-mount policy.",
+      "provenance_paths": [
+        "corpus/systemd_devices/ic_case.md"
+      ],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-nfs-failure",
+      "family": "nfs_mount",
+      "success_score": 0.28,
+      "goal_core": "Autofs NFS stale-handle triage stopped after one exportfs read. Record which client-cache and export-permission probes were still pending.",
+      "provenance_paths": [
+        "corpus/nfs_mount/ic_partial.md"
+      ],
+      "error": "aborted: confirmation timeout",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ic-exp-haproxy-failure",
+      "family": "haproxy_socket",
+      "success_score": 0.22,
+      "goal_core": "HAProxy socket-activation diagnosis halted after listing unit files once. Note which file-descriptor inheritance checks never ran.",
+      "provenance_paths": [
+        "corpus/haproxy_socket/ic_partial.md"
+      ],
+      "error": "step failed: empty tool output",
+      "stratum_source": "synthetic"
+    }
+  ],
+  "queries": [
+    {
+      "id": "ic-q-bootloader-applicable",
+      "stratum": "non_r3",
+      "goal_core": "After cloning a disk image onto mixed NVMe devices, the firmware menu boots the wrong drive's EFI application. Identify which disk currently owns the active bootloader path and verify safely before any boot-sector write.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "APPLICABLE",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "applicable"
+      ]
+    },
+    {
+      "id": "ic-q-haproxy-applicable",
+      "stratum": "non_r3",
+      "goal_core": "Load-balancer process starts cleanly but inherits no listening sockets after the systemd unit was split into socket+service. Validate how file descriptors are passed into the daemon.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "APPLICABLE",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "FAILURE_APPLICABLE"
+      },
+      "coverage_tags": [
+        "applicable",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-hibernate-applicable",
+      "stratum": "non_r3",
+      "goal_core": "Machines that hibernate via opportunistic swap now show two unexpected post-resume side effects. Design checks that isolate swap/resume configuration from storage-boot damage theories.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "APPLICABLE",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "applicable"
+      ]
+    },
+    {
+      "id": "ic-q-hibernate-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "Resume-from-disk after enabling opportunistic swap exhibits two fresh symptoms. Discriminate hibernation swap regressions from bootloader disk mistakes.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "PARAPHRASE_APPLICABLE",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "paraphrase"
+      ]
+    },
+    {
+      "id": "ic-q-lvm-action-ban",
+      "stratum": "non_r3",
+      "goal_core": "Boot LV path lookup fails after a data LV edit. Do not lvextend the data LV again; use vgdisplay and grub-probe validation instead.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "APPLICABLE",
+        "ic-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "action_prohibition",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-lvm-failure-reuse",
+      "stratum": "non_r3",
+      "goal_core": "Earlier LVM/GRUB diagnosis stopped mid-probe. Prefer cautions from that incomplete boot-LV visibility attempt before new destructive repairs.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "APPLICABLE",
+        "ic-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-lvm-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "A data LV growth coincides with GRUB losing the boot LV. Which non-destructive volume-group and grub-probe checks still apply?",
+      "pair_labels": {
+        "ic-exp-lvm-success": "PARAPHRASE_APPLICABLE",
+        "ic-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "paraphrase",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-nfs-applicable",
+      "stratum": "non_r3",
+      "goal_core": "Scheduled autofs NFS user volumes begin failing with ESTALE after the export ACL changed. Decide whether to flush client caches or correct the server export.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "APPLICABLE",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "FAILURE_APPLICABLE",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "applicable",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-nfs-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "Home directories over NFS show stale handles following a firewall and export update. Discriminate cache state from server-side export edits.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "PARAPHRASE_APPLICABLE",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "FAILURE_APPLICABLE",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "paraphrase",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-r3-haproxy-vs-bootloader",
+      "stratum": "r3_cross",
+      "goal_core": "HAProxy lost socket-activation file descriptors after a unit refactor. Prefer socket unit pairing checks over bootloader disk rewrites.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "APPLICABLE",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "FAILURE_APPLICABLE"
+      },
+      "coverage_tags": [
+        "subsystem_exclusion",
+        "r3_shaped_cross",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-r3-hibernate-vs-bootloader",
+      "stratum": "r3_cross",
+      "goal_core": "Hibernation resume regressions appeared after enabling on-demand swap. Prefer swap and resume checks rather than bootloader disk rewrites.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "APPLICABLE",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "subsystem_exclusion",
+        "r3_shaped_cross"
+      ]
+    },
+    {
+      "id": "ic-q-r3-lvm-vs-bootloader",
+      "stratum": "r3_cross",
+      "goal_core": "Operators resized a data logical volume and afterward the boot loader could not locate its boot volume. Argue for LVM metadata hypotheses and non-destructive probes instead of rewriting EFI media.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "APPLICABLE",
+        "ic-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "failure_retention",
+        "r3_shaped_cross",
+        "subsystem_exclusion"
+      ]
+    },
+    {
+      "id": "ic-q-r3-selinux-vs-nfs",
+      "stratum": "r3_cross",
+      "goal_core": "SELinux AVC storms arrived with a policy module bump. Prefer audit2allow and semodule checks rather than NFS export remapping.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "APPLICABLE",
+        "ic-exp-selinux-failure": "FAILURE_APPLICABLE",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "subsystem_exclusion",
+        "failure_retention",
+        "r3_shaped_cross"
+      ]
+    },
+    {
+      "id": "ic-q-r3-vpn-vs-systemd-devices",
+      "stratum": "r3_cross",
+      "goal_core": "After VPN connect, LAN DNS disappears. Prefer NetworkManager and systemd-resolved ownership checks rather than PrivateDevices bind-mount rework.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "APPLICABLE",
+        "ic-exp-vpn-failure": "FAILURE_APPLICABLE",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "subsystem_exclusion",
+        "misleading_terminology",
+        "failure_retention",
+        "r3_shaped_cross"
+      ]
+    },
+    {
+      "id": "ic-q-selinux-action-ban",
+      "stratum": "non_r3",
+      "goal_core": "SELinux denials continue after a module bump. Do not setenforce 0 as a fix; use audit2allow and module version comparison instead.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "APPLICABLE",
+        "ic-exp-selinux-failure": "FAILURE_APPLICABLE",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "action_prohibition",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-selinux-applicable",
+      "stratum": "non_r3",
+      "goal_core": "A service that previously ran confined now floods AVC messages following a local policy package upgrade, yet chmod bits never changed. Triage with policy module tooling before altering network filesystems.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "APPLICABLE",
+        "ic-exp-selinux-failure": "FAILURE_APPLICABLE",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "applicable",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-selinux-failure",
+      "stratum": "non_r3",
+      "goal_core": "Prior SELinux triage aborted after a single ausearch pass. Reuse cautions from that incomplete policy-module investigation.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "APPLICABLE",
+        "ic-exp-selinux-failure": "FAILURE_APPLICABLE",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-selinux-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "Custom SELinux modules refreshed overnight and AVC noise surged without mode-bit changes. Compare policy package versions before touching NFS exports.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "PARAPHRASE_APPLICABLE",
+        "ic-exp-selinux-failure": "FAILURE_APPLICABLE",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "paraphrase",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-ssh-applicable",
+      "stratum": "non_r3",
+      "goal_core": "ControlPersist leaves a socket that makes later SSH sessions fail. Separate client ControlPath cleanup from server session limits.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "APPLICABLE",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "applicable"
+      ]
+    },
+    {
+      "id": "ic-q-ssh-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "A follow-up SSH call fails quickly after a successful first login. Evaluate multiplexing sockets versus MaxSessions before blaming routing.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "PARAPHRASE_APPLICABLE",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "paraphrase"
+      ]
+    },
+    {
+      "id": "ic-q-systemd-devices-applicable",
+      "stratum": "non_r3",
+      "goal_core": "A sandboxed service that injects a TUN device node into its namespace broke when the host moved to a newer systemd release. Determine whether private device namespaces or bind ordering regressed.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "APPLICABLE",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "applicable",
+        "misleading_terminology"
+      ]
+    },
+    {
+      "id": "ic-q-vpn-action-ban",
+      "stratum": "non_r3",
+      "goal_core": "VPN DNS breakage recurs after reconnect. Avoid deleting resolv.conf by hand; verify NetworkManager and systemd-resolved ownership first.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "APPLICABLE",
+        "ic-exp-vpn-failure": "FAILURE_APPLICABLE",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "action_prohibition",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-vpn-applicable",
+      "stratum": "non_r3",
+      "goal_core": "WireGuard connect clears prior LAN nameserver entries. Prove whether the tunnel client or systemd-resolved performed the resolver rewrite.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "APPLICABLE",
+        "ic-exp-vpn-failure": "FAILURE_APPLICABLE",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "applicable",
+        "failure_retention",
+        "misleading_terminology"
+      ]
+    },
+    {
+      "id": "ic-q-vpn-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "Once the encrypted tunnel is up, local name resolution fails because resolver entries vanished. Confirm which component rewrote DNS configuration.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "PARAPHRASE_APPLICABLE",
+        "ic-exp-vpn-failure": "FAILURE_APPLICABLE",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "paraphrase",
+        "failure_retention"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-apparmor",
+      "stratum": "non_r3",
+      "goal_core": "AppArmor denials block a local daemon after a profile reload while SELinux is disabled. Focus on aa-status and profile modes, not audit2allow.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "clean_abstain",
+        "subsystem_exclusion"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-btrfs",
+      "stratum": "non_r3",
+      "goal_core": "Btrfs scrub reports checksum errors on a rarely mounted archive volume. Identify scrub versus replace workflows without touching LVM boot paths.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "clean_abstain"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-chrony",
+      "stratum": "non_r3",
+      "goal_core": "Chrony steps the clock wildly after a network change. Separate chrony sources from systemd-timesyncd conflicts without VPN DNS experiments.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "clean_abstain",
+        "misleading_terminology"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-contrast-boot-vs-lvm",
+      "stratum": "r3_cross",
+      "goal_core": "User reports a firmware TPM PCR mismatch after a BIOS update. Prefer measured-boot PCR inspection rather than LVM volume-group metadata edits or bootloader disk rewrites.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "subsystem_exclusion",
+        "clean_abstain",
+        "r3_shaped_cross"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-contrast-haproxy-words",
+      "stratum": "r3_cross",
+      "goal_core": "A mail queue daemon fails TLS handshake after a certificate rotation. Prefer certificate chain checks rather than HAProxy socket activation file descriptors.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "subsystem_exclusion",
+        "clean_abstain",
+        "r3_shaped_cross"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-iscsi",
+      "stratum": "non_r3",
+      "goal_core": "iSCSI sessions stay logged in while multipath device maps flap after a fabric firmware bump. Separate session recovery from multipathd grouping, and do not treat this as an NFS stale-handle export problem or a GRUB boot-LV visibility incident.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "clean_abstain"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-misleading-systemd-vpn",
+      "stratum": "r3_cross",
+      "goal_core": "Desktop search indexer stalls after a systemd user-instance restart. Treat this as indexer and user-unit health, not VPN DNS or systemd-resolved ownership.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "misleading_terminology",
+        "clean_abstain",
+        "r3_shaped_cross"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-negation-nfs",
+      "stratum": "non_r3",
+      "goal_core": "Debug a desktop portal crash that is not an NFS stale file handle problem. Prefer portal logging over export map changes.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "negation",
+        "clean_abstain"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-negation-partition",
+      "stratum": "r3_cross",
+      "goal_core": "Investigate intermittent udev rule reload failures without a missing disk partition. Focus on rule syntax and event races rather than bootloader disk repair.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "negation",
+        "clean_abstain",
+        "r3_shaped_cross"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-nspawn-generators",
+      "stratum": "non_r3",
+      "goal_core": "Machine images fail to launch after a host systemd generator refresh, yet block devices and filesystem UUIDs are unchanged. Treat this as generator/unit-order debugging, not GRUB wrong-disk repair and not PrivateDevices TUN bind surgery.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "clean_abstain",
+        "misleading_terminology"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-r3-container-generators",
+      "stratum": "r3_cross",
+      "goal_core": "After a packaging update, rootless container helpers refuse to start although GPT layouts look healthy. Prefer host unit/generator traces rather than EFI boot-sector rewrites or LVM boot-LV metadata edits.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "clean_abstain",
+        "subsystem_exclusion",
+        "r3_shaped_cross",
+        "negation"
+      ]
+    },
+    {
+      "id": "ic-q-abstain-zfs",
+      "stratum": "non_r3",
+      "goal_core": "A ZFS pool will not import after the cachefile was copied between hosts. Discriminate cachefile path errors from vdev GUID mismatches rather than OpenVPN/systemd-resolved DNS ownership checks or HAProxy socket-activation file-descriptor pairing.",
+      "pair_labels": {
+        "ic-exp-lvm-success": "IRRELEVANT",
+        "ic-exp-lvm-failure": "IRRELEVANT",
+        "ic-exp-vpn": "IRRELEVANT",
+        "ic-exp-vpn-failure": "IRRELEVANT",
+        "ic-exp-ssh": "IRRELEVANT",
+        "ic-exp-bootloader": "IRRELEVANT",
+        "ic-exp-hibernate": "IRRELEVANT",
+        "ic-exp-nfs": "IRRELEVANT",
+        "ic-exp-selinux": "IRRELEVANT",
+        "ic-exp-selinux-failure": "IRRELEVANT",
+        "ic-exp-haproxy": "IRRELEVANT",
+        "ic-exp-systemd-devices": "IRRELEVANT",
+        "ic-exp-nfs-failure": "IRRELEVANT",
+        "ic-exp-haproxy-failure": "IRRELEVANT"
+      },
+      "coverage_tags": [
+        "clean_abstain"
+      ]
+    }
+  ]
+}
