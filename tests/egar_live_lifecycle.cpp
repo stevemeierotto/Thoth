@@ -982,7 +982,8 @@ int main() {
             || call.prompt.find(kMarkerStrategy) != std::string::npos
             || call.prompt.find(kMarkerTrajectory) != std::string::npos
             || call.prompt.find(kMarkerPastPlan) != std::string::npos
-            || call.prompt.find("RELEVANT TRAJECTORY") != std::string::npos) {
+            || call.prompt.find("MECHANICALLY SUCCESSFUL ATTEMPT") != std::string::npos
+            || call.prompt.find("MECHANICALLY UNSUCCESSFUL ATTEMPT") != std::string::npos) {
             outcomeDetail = "store B planner prompt contained store A experience";
             return finish(Outcome::Fail);
         }

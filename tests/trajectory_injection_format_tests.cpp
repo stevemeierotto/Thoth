@@ -2,8 +2,9 @@
  * Copyright (c) 2026 Steve Meierotto
  *
  * Thoth — trajectory injection formatting regression.
- * Legacy goal/score layout, prior-synthesis excerpt, unboosted gate, and
- * combined past-experience cap (kMaxTrajectoryChars).
+ * Stage 1 lesson classification (mechanical success / caution / unverified
+ * prior synthesis), goal/case layout, unboosted gate, and combined
+ * past-experience cap (kMaxTrajectoryChars).
  *
  * Licensed under the MIT License (see LICENSE in project root)
  */
@@ -56,12 +57,24 @@ std::string scoreText(float score) {
     return oss.str();
 }
 
-std::string legacyFormat(const std::string& goal, float score) {
+std::string mechanicalSuccessNote(float score) {
     std::ostringstream oss;
-    oss << "[PAST EXPERIENCE — RELEVANT TRAJECTORY]\n";
-    oss << "- Goal: " << Thoth::cleanGoalForStorage(goal) << "\n";
-    oss << "  Success: " << score << "\n";
+    oss << "  Mechanical success: " << score
+        << " (plan execution completed; not proof of diagnostic correctness)\n";
     return oss.str();
+}
+
+std::string mechanicalCautionNote(float score) {
+    std::ostringstream oss;
+    oss << "  Mechanical success: " << score
+        << " (plan execution did not complete successfully; not proof the approach "
+           "was technically wrong)\n";
+    return oss.str();
+}
+
+std::string legacyFormat(const std::string& goal, float score,
+                         const std::string& recorded_errors = "") {
+    return Thoth::formatTrajectoryInjectionLegacy(goal, score, recorded_errors);
 }
 
 const char* kInstruction =
@@ -123,16 +136,20 @@ void testValidExtraction() {
           section.has_value() && *section == evidence);
 
     const std::string formatted = Thoth::formatTrajectoryInjection(goal, score);
-    check("valid block keeps the trajectory header",
-          formatted.find("[PAST EXPERIENCE — RELEVANT TRAJECTORY]\n") == 0);
-    check("valid block keeps the stored score",
-          formatted.find("  Success: " + scoreText(score) + "\n") != std::string::npos);
+    check("valid block uses mechanically successful header",
+          formatted.find("[PAST EXPERIENCE — MECHANICALLY SUCCESSFUL ATTEMPT]\n") == 0);
+    check("valid block keeps the stored score as mechanical success",
+          formatted.find(mechanicalSuccessNote(score)) != std::string::npos);
+    check("valid block states verified outcome is not recorded",
+          formatted.find("Verified diagnostic outcome: not recorded") != std::string::npos);
     check("valid block carries the case text",
           formatted.find("- Case: " + evidence + "\n") != std::string::npos);
     check("valid block omits the shared instruction",
           formatted.find("Investigate the following Linux problem") == std::string::npos);
     check("valid block does not use the full-goal line",
           formatted.find("- Goal:") == std::string::npos);
+    check("valid block does not use legacy Success line",
+          formatted.find("  Success: ") == std::string::npos);
 
     const std::string crlf = "Shared preamble\r\nProblem:\r\n" + evidence;
     const auto crlfSection = Thoth::standaloneProblemSection(crlf);
@@ -197,7 +214,7 @@ void testScoreRetentionAndLongCase() {
 
     const float score = 0.85f;
     const std::string formatted = Thoth::formatTrajectoryInjection(goal, score);
-    const auto scorePos = formatted.find("  Success: " + scoreText(score));
+    const auto scorePos = formatted.find(mechanicalSuccessNote(score));
     const auto casePos = formatted.find(evidenceStart);
     check("score is formatted before the case text",
           scorePos != std::string::npos && casePos != std::string::npos && scorePos < casePos);
@@ -209,8 +226,8 @@ void testScoreRetentionAndLongCase() {
           capped.size() == kept.size() + std::string("\n...(truncated)...").size());
     check("kept trajectory prefix matches kMaxTrajectoryChars",
           kept.size() == Thoth::PlannerInjection::kMaxTrajectoryChars);
-    check("truncated block retains the score",
-          kept.find("  Success: " + scoreText(score)) != std::string::npos);
+    check("truncated block retains the mechanical success line",
+          kept.find(mechanicalSuccessNote(score)) != std::string::npos);
     check("truncated block retains the start of the case",
           kept.find(evidenceStart) != std::string::npos);
     check("truncated block drops the tail of the case",
@@ -268,16 +285,20 @@ void testPriorSynthesisExtractionAndLabels() {
 
     const std::string enriched = Thoth::formatTrajectoryInjection(
         goal, 1.0f, json, true, Thoth::PlannerInjection::kMaxPriorSynthesisChars);
+    check("enriched block uses mechanically successful header",
+          enriched.find("[PAST EXPERIENCE — MECHANICALLY SUCCESSFUL ATTEMPT]\n") == 0);
     check("enriched block includes prior synthesis label",
           enriched.find("Prior synthesis (unverified experience, excerpt): " + diagnosis)
               != std::string::npos);
-    check("enriched block labels mechanical success",
-          enriched.find("Mechanical success: 1") != std::string::npos
-              && enriched.find("not diagnostic verification") != std::string::npos);
+    check("enriched block labels mechanical success without proving diagnosis",
+          enriched.find(mechanicalSuccessNote(1.0f)) != std::string::npos);
     check("enriched block states verified outcome is not recorded",
           enriched.find("Verified diagnostic outcome: not recorded") != std::string::npos);
     check("enriched block does not use legacy Success line",
           enriched.find("  Success: ") == std::string::npos);
+    check("classify marks score 1.0 as mechanically successful",
+          Thoth::classifyTrajectoryLessonRole(1.0f)
+              == Thoth::TrajectoryLessonRole::MechanicallySuccessfulAttempt);
 
     std::string longResponse(Thoth::PlannerInjection::kMaxPriorSynthesisChars + 200, 'A');
     longResponse.replace(0, 12, "SYNTH-START-");
@@ -332,6 +353,79 @@ void testRelevanceGateAndMalformedFallback() {
 
     check("empty extract on malformed json",
           Thoth::extractPriorSynthesisExcerpt("{", 64).empty());
+}
+
+void testStage1LessonClassification() {
+    check("floor matches plan-reuse min success",
+          Thoth::PlanReuse::kMinSuccessScore == 0.6f);
+    check("score at floor is mechanically successful",
+          Thoth::classifyTrajectoryLessonRole(0.6f)
+              == Thoth::TrajectoryLessonRole::MechanicallySuccessfulAttempt);
+    check("score just below floor is caution",
+          Thoth::classifyTrajectoryLessonRole(0.59f)
+              == Thoth::TrajectoryLessonRole::MechanicallyUnsuccessfulCaution);
+
+    const std::string goal = "Diagnose VPN DNS overwrite";
+    const std::string successBlock = Thoth::formatTrajectoryInjection(goal, 0.9f);
+    check("successful attempt header",
+          successBlock.find("[PAST EXPERIENCE — MECHANICALLY SUCCESSFUL ATTEMPT]\n") == 0);
+    check("successful attempt disclaimer",
+          successBlock.find(mechanicalSuccessNote(0.9f)) != std::string::npos);
+    check("successful attempt has no recorded-errors line",
+          successBlock.find("Recorded step errors:") == std::string::npos);
+
+    nlohmann::json failed;
+    failed["steps"] = nlohmann::json::array({
+        {{"step_id", "synthesize"},
+         {"type", 2},
+         {"error", "timeout waiting for LLM"},
+         {"result", {{"status", "error"}}}}
+    });
+    const std::string cautionJson = failed.dump();
+    const std::string cautionBlock = Thoth::formatTrajectoryInjection(
+        goal, 0.2f, cautionJson, false, Thoth::PlannerInjection::kMaxPriorSynthesisChars);
+    check("unsuccessful attempt caution header",
+          cautionBlock.find(
+              "[PAST EXPERIENCE — CAUTION: MECHANICALLY UNSUCCESSFUL ATTEMPT]\n")
+              == 0);
+    check("unsuccessful attempt disclaimer",
+          cautionBlock.find(mechanicalCautionNote(0.2f)) != std::string::npos);
+    check("unsuccessful attempt surfaces recorded errors",
+          cautionBlock.find("Recorded step errors: synthesize: timeout waiting for LLM")
+              != std::string::npos);
+    check("caution does not claim diagnostic wrongness beyond mechanical failure",
+          cautionBlock.find("not proof the approach was technically wrong") != std::string::npos);
+    check("role name for caution",
+          std::string(Thoth::trajectoryLessonRoleName(
+              Thoth::TrajectoryLessonRole::MechanicallyUnsuccessfulCaution))
+              == "mechanically_unsuccessful_caution");
+
+    const std::string diagnosis =
+        "VPN profiles often rewrite resolv.conf; check NetworkManager and systemd-resolved.";
+    const std::string unverified = Thoth::formatTrajectoryInjection(
+        goal,
+        1.0f,
+        sampleTrajectoryJson(diagnosis),
+        true,
+        Thoth::PlannerInjection::kMaxPriorSynthesisChars);
+    check("prior LLM conclusion stays labeled unverified",
+          unverified.find("Prior synthesis (unverified experience, excerpt): " + diagnosis)
+              != std::string::npos);
+    check("unverified conclusion coexists with mechanical success labels",
+          unverified.find(mechanicalSuccessNote(1.0f)) != std::string::npos
+              && unverified.find("Verified diagnostic outcome: not recorded") != std::string::npos);
+
+    const std::string gatedOff = Thoth::formatTrajectoryInjection(
+        goal,
+        1.0f,
+        sampleTrajectoryJson(diagnosis),
+        false,
+        Thoth::PlannerInjection::kMaxPriorSynthesisChars);
+    check("existing gate still withholds prior synthesis when false",
+          gatedOff.find("Prior synthesis") == std::string::npos
+              && gatedOff == legacyFormat(goal, 1.0f));
+    check("existing injection still includes synthesis when gated on",
+          unverified.find(diagnosis) != std::string::npos);
 }
 
 class UnusedPlanner : public IPlanner {
@@ -440,6 +534,7 @@ int main() {
     testCombinedBudget();
     testPriorSynthesisExtractionAndLabels();
     testRelevanceGateAndMalformedFallback();
+    testStage1LessonClassification();
     testObservedPayloadOrder();
     if (failures != 0) {
         std::cerr << failures << " trajectory injection formatting checks failed\n";

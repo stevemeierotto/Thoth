@@ -94,7 +94,8 @@ std::string planJson(const char* llmStepId) {
 bool hasAllThreeBlocks(const std::string& prompt) {
     return prompt.find(kMarkerStrategy) != std::string::npos
         && prompt.find(kMarkerTrajectory) != std::string::npos
-        && prompt.find("RELEVANT TRAJECTORY") != std::string::npos
+        && (prompt.find("MECHANICALLY SUCCESSFUL ATTEMPT") != std::string::npos
+            || prompt.find("MECHANICALLY UNSUCCESSFUL ATTEMPT") != std::string::npos)
         && prompt.find(kMarkerPastPlan) != std::string::npos;
 }
 
@@ -677,7 +678,8 @@ int main() {
     if (hasAllThreeBlocks(storeBPrompt) || storeBPrompt.find(strategyId) != std::string::npos
         || storeBPrompt.find(kMarkerStrategy) != std::string::npos
         || storeBPrompt.find(kMarkerPastPlan) != std::string::npos
-        || storeBPrompt.find("RELEVANT TRAJECTORY") != std::string::npos) {
+        || storeBPrompt.find("MECHANICALLY SUCCESSFUL ATTEMPT") != std::string::npos
+        || storeBPrompt.find("MECHANICALLY UNSUCCESSFUL ATTEMPT") != std::string::npos) {
         fail("store B prompt contained experience from store A");
         return finish(1);
     }
