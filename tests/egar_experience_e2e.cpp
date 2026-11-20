@@ -554,10 +554,11 @@ int main() {
     structuredGoal["type"] = "goal";
     structuredGoal["content"] = goalFour;
     const auto pastPlanVector = ragA->engine->embed(structuredGoal.dump());
+    const std::string livePin = ragA->engine->makeCompatibilityId();
     const auto eligiblePlans =
-        memoryA->retrieveSimilarPlans(pastPlanVector, Thoth::PlanReuse::kDefaultRetrieveLimit);
+        memoryA->retrieveSimilarPlans(pastPlanVector, Thoth::PlanReuse::kDefaultRetrieveLimit, livePin);
     const auto eligibleTrajectories =
-        memoryA->retrieveSimilarTrajectories(goalVector, Thoth::PlannerInjection::kMaxTrajectoryInject);
+        memoryA->retrieveSimilarTrajectories(goalVector, Thoth::PlannerInjection::kMaxTrajectoryInject, livePin);
     if (eligiblePlans.size() != 1 || eligibleTrajectories.size() != 1) {
         fail("goal 4 retrieval did not return one past plan and one trajectory");
         return finish(1);

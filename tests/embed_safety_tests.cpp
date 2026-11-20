@@ -355,7 +355,8 @@ void testEgarPersistenceRejectsInvalidEmbedding() {
     expect(all[0].goal == invalid.goal, "goal text preserved");
     expect(all[0].goal_embedding.empty(), "invalid embedding not stored as retrievable vector");
 
-    const auto hits = memory.retrieveSimilarPlans(std::vector<float>(768, 0.1f), 5);
+    const std::string livePin = engine.makeCompatibilityId();
+    const auto hits = memory.retrieveSimilarPlans(std::vector<float>(768, 0.1f), 5, livePin);
     expect(hits.empty(), "empty embedding is not EGAR-retrievable");
 
     Memory::PastPlanRecord healthy;
@@ -365,12 +366,13 @@ void testEgarPersistenceRejectsInvalidEmbedding() {
     healthy.success_score = 0.95f;
     healthy.goal_embedding = std::vector<float>(768, 0.1f);
     healthy.plan_origin = "model";
+    healthy.embedding_compat_id = livePin;
     expect(engine.acceptsStoredEmbedding(healthy.goal_embedding),
            "healthy External embedding accepted");
     expect(memory.storePastPlan(healthy), "healthy past plan stores");
 
     const auto healthyHits =
-        memory.retrieveSimilarPlans(std::vector<float>(768, 0.1f), 5);
+        memory.retrieveSimilarPlans(std::vector<float>(768, 0.1f), 5, livePin);
     expect(!healthyHits.empty() && healthyHits[0].plan_id == "plan-healthy",
            "healthy External embedding is EGAR-retrievable");
 
@@ -527,13 +529,19 @@ void testWarmConsolidationHealthyAndSearchSkip() {
     expect(warm[0].embedding.size() == 768, "healthy warm embedding is 768");
     expect(engine.acceptsStoredEmbedding(warm[0].embedding),
            "healthy warm embedding accepted");
+    expect(!warm[0].embedding_compat_id.empty(), "healthy warm row stamps compat id");
+    expect(EmbeddingEngine::compatibilityIdsEqual(warm[0].embedding_compat_id,
+                                                   engine.makeCompatibilityId()),
+           "healthy warm compat id matches live engine");
 
+    const std::string livePin = engine.makeCompatibilityId();
     const auto hits = repo->searchWarmMemoryByEmbedding(
         sid,
         Thoth::MemoryScope::SESSION,
         std::vector<float>(768, 0.1f),
         5,
-        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion);
+        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion,
+        livePin);
     expect(!hits.empty(), "same-dimension warm search returns the row");
 
     // Historical incompatible row: plant via consolidation API (no migration/delete).
@@ -564,7 +572,8 @@ void testWarmConsolidationHealthyAndSearchSkip() {
         Thoth::MemoryScope::SESSION,
         std::vector<float>(768, 0.1f),
         5,
-        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion);
+        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion,
+        livePin);
     expect(skipped.empty(), "dim-mismatched warm rows excluded before ranking");
 
     restore("THOTH_EMBED_STRICT", savedStrict);
@@ -590,6 +599,10 @@ void testWarmMixedSearchReturnsValidExcludesIncompatible() {
     repo->appendMessage(sid, {"user", "valid warm turn", 3000});
     repo->appendMessage(sid, {"user", "incompatible warm turn", 3001});
 
+    Config cfgPin;
+    EmbeddingEngine pinEngine(EmbeddingEngine::Method::External, &cfgPin);
+    const std::string livePin = pinEngine.makeCompatibilityId();
+
     Thoth::MemoryRepository::WarmMemoryRecord valid;
     valid.id = "warm-mixed-valid";
     valid.session_id = sid;
@@ -598,6 +611,7 @@ void testWarmMixedSearchReturnsValidExcludesIncompatible() {
     valid.derived_from_hash = "valid-digest";
     valid.embedding = std::vector<float>(768, 0.1f);
     valid.embedding_version = Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion;
+    valid.embedding_compat_id = livePin;
     valid.created_at_ms = 3000;
     valid.importance = 0.9f;
 
@@ -632,7 +646,8 @@ void testWarmMixedSearchReturnsValidExcludesIncompatible() {
         Thoth::MemoryScope::SESSION,
         std::vector<float>(768, 0.1f),
         5,
-        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion);
+        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion,
+        livePin);
     expect(hits.size() == 1, "mixed search returns only the compatible row");
     expect(!hits.empty() && hits[0].id == "warm-mixed-valid",
            "mixed search returns the valid 768 row");
@@ -765,6 +780,214 @@ void testCognateSavePlanHealthyExternalAndIntentionalTfIdf() {
     restore("THOTH_EMBED_STRICT", savedStrict);
 }
 
+
+void testCompatibilityIdFormatAndExactCompare() {
+    Config cfgA;
+    cfgA.embedding_model = "nomic-embed-text:v1.5";
+    EmbeddingEngine externalA(EmbeddingEngine::Method::External, &cfgA);
+    const std::string pinA = externalA.makeCompatibilityId();
+    expect(pinA.find("ecid1|External|768|2|") == 0, "ecid1 External pin prefix");
+    expect(pinA.find("nomic-embed-text:v1.5") != std::string::npos,
+           "ecid1 preserves colon in model name");
+    expect(EmbeddingEngine::compatibilityIdsEqual(pinA, pinA), "identical pins equal");
+
+    Config cfgB;
+    cfgB.embedding_model = "other-embed:v9";
+    EmbeddingEngine externalB(EmbeddingEngine::Method::External, &cfgB);
+    const std::string pinB = externalB.makeCompatibilityId();
+    expect(!EmbeddingEngine::compatibilityIdsEqual(pinA, pinB),
+           "same-dim different model pins unequal");
+    expect(!EmbeddingEngine::compatibilityIdsEqual("", pinA), "empty pin not equal");
+
+    EmbeddingEngine tfidf(EmbeddingEngine::Method::TfIdf);
+    const std::string pinT = tfidf.makeCompatibilityId();
+    expect(pinT.find("ecid1|TfIdf|10000|2|") == 0, "ecid1 TfIdf pin prefix");
+    expect(!EmbeddingEngine::compatibilityIdsEqual(pinA, pinT),
+           "External and TfIdf pins unequal");
+}
+
+void testEgarSameDimModelMismatchAndLegacyNull() {
+    char tmpl[] = "/tmp/thoth-r2-egar-XXXXXX";
+    char* dir = ::mkdtemp(tmpl);
+    if (!dir) {
+        expect(false, "mkdtemp for Repair 2 EGAR");
+        return;
+    }
+    const fs::path root = dir;
+    Config cfg;
+    cfg.database_path = (root / "memory.db").string();
+    cfg.embedding_model = "nomic-embed-text:v1.5";
+    Memory memory(cfg);
+    EmbeddingEngine live(EmbeddingEngine::Method::External, &cfg);
+    const std::string livePin = live.makeCompatibilityId();
+
+    Config cfgOther;
+    cfgOther.embedding_model = "other-embed:v9";
+    EmbeddingEngine other(EmbeddingEngine::Method::External, &cfgOther);
+    const std::string otherPin = other.makeCompatibilityId();
+
+    Memory::PastPlanRecord mismatch;
+    mismatch.plan_id = "plan-mismatch";
+    mismatch.goal = "Investigate cache relay failure and recover the workspace.";
+    mismatch.outline = R"({"steps":[{"step_id":"s1","type":"RETRIEVAL"}]})";
+    mismatch.success_score = 0.95f;
+    mismatch.goal_embedding = std::vector<float>(768, 0.1f);
+    mismatch.plan_origin = "model";
+    mismatch.embedding_compat_id = otherPin;
+    expect(memory.storePastPlan(mismatch), "store same-dim mismatched model past plan");
+
+    Memory::PastPlanRecord legacy;
+    legacy.plan_id = "plan-legacy";
+    legacy.goal = mismatch.goal;
+    legacy.outline = mismatch.outline;
+    legacy.success_score = 0.95f;
+    legacy.goal_embedding = std::vector<float>(768, 0.1f);
+    legacy.plan_origin = "model";
+    // embedding_compat_id left empty (legacy)
+    expect(memory.storePastPlan(legacy), "store legacy NULL-pin past plan");
+
+    Memory::PastPlanRecord ok;
+    ok.plan_id = "plan-ok";
+    ok.goal = mismatch.goal;
+    ok.outline = mismatch.outline;
+    ok.success_score = 0.95f;
+    ok.goal_embedding = std::vector<float>(768, 0.1f);
+    ok.plan_origin = "model";
+    ok.embedding_compat_id = livePin;
+    expect(memory.storePastPlan(ok), "store compatible past plan");
+
+    const auto all = memory.getAllPastPlans();
+    expect(all.size() == 3, "all past plan history rows retained");
+
+    const auto hits = memory.retrieveSimilarPlans(std::vector<float>(768, 0.1f), 5, livePin);
+    expect(hits.size() == 1 && hits[0].plan_id == "plan-ok",
+           "EGAR past-plan ranking returns only compatible pin");
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+void testTrajectoryIndexFiltersByCompatId() {
+    char tmpl[] = "/tmp/thoth-r2-traj-XXXXXX";
+    char* dir = ::mkdtemp(tmpl);
+    if (!dir) {
+        expect(false, "mkdtemp for Repair 2 trajectory index");
+        return;
+    }
+    const fs::path root = dir;
+    Config cfg;
+    cfg.database_path = (root / "memory.db").string();
+    cfg.embedding_model = "nomic-embed-text:v1.5";
+    Memory memory(cfg);
+    EmbeddingEngine live(EmbeddingEngine::Method::External, &cfg);
+    const std::string livePin = live.makeCompatibilityId();
+
+    Config cfgOther;
+    cfgOther.embedding_model = "other-embed:v9";
+    const std::string otherPin =
+        EmbeddingEngine(EmbeddingEngine::Method::External, &cfgOther).makeCompatibilityId();
+
+    auto plant = [&](const std::string& id, const std::string& pin) {
+        Memory::CognateTrajectoryRecord rec;
+        rec.trajectory_id = id;
+        rec.goal = "Investigate cache relay failure and recover the workspace.";
+        rec.trajectory_json = R"({"steps":[]})";
+        rec.success_score = 0.95f;
+        rec.embedding = std::vector<float>(768, 0.1f);
+        rec.created_at = 1000;
+        rec.plan_origin = "model";
+        rec.embedding_compat_id = pin;
+        expect(memory.saveTrajectory(rec), "save trajectory " + id);
+    };
+    plant("traj-ok", livePin);
+    plant("traj-mismatch", otherPin);
+    plant("traj-legacy", "");
+
+    const auto hits =
+        memory.retrieveSimilarTrajectories(std::vector<float>(768, 0.1f), 5, livePin);
+    expect(hits.size() == 1 && hits[0].trajectory_id == "traj-ok",
+           "trajectory index ranking returns only compatible pin");
+    expect(memory.getAllTrajectories().size() == 3,
+           "trajectory history rows retained including untagged");
+
+    // Fallback query (wrong dim for External) must not retrieve TfIdf-dim rows either.
+    const auto fallbackHits =
+        memory.retrieveSimilarTrajectories(std::vector<float>(10000, 0.01f), 5, livePin);
+    expect(fallbackHits.empty(), "dim-mismatched fallback query excluded before ranking");
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+void testWarmLegacyNullExcludedCompatibleRetrieved() {
+    char tmpl[] = "/tmp/thoth-r2-warm-XXXXXX";
+    char* dir = ::mkdtemp(tmpl);
+    if (!dir) {
+        expect(false, "mkdtemp for Repair 2 warm");
+        return;
+    }
+    const fs::path root = dir;
+    Config cfg;
+    cfg.database_path = (root / "memory.db").string();
+    cfg.embedding_model = "nomic-embed-text:v1.5";
+    auto repo = std::make_unique<Thoth::SQLiteMemoryRepository>(cfg.database_path);
+    EmbeddingEngine live(EmbeddingEngine::Method::External, &cfg);
+    const std::string livePin = live.makeCompatibilityId();
+
+    const std::string sid = "warm-r2";
+    repo->createSession(sid, 4000);
+    repo->appendMessage(sid, {"user", "compat warm", 4000});
+    repo->appendMessage(sid, {"user", "legacy warm", 4001});
+
+    Thoth::MemoryRepository::WarmMemoryRecord ok;
+    ok.id = "warm-r2-ok";
+    ok.session_id = sid;
+    ok.scope = Thoth::MemoryScope::SESSION;
+    ok.rendered_summary = "compatible warm";
+    ok.derived_from_hash = "ok";
+    ok.embedding = std::vector<float>(768, 0.1f);
+    ok.embedding_version = Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion;
+    ok.embedding_compat_id = livePin;
+    ok.created_at_ms = 4000;
+    ok.importance = 0.9f;
+    Thoth::MemoryRepository::MemoryConsolidationRequest okReq;
+    okReq.session_id = sid;
+    okReq.messages_to_archive = {{"user", "compat warm", 4000}};
+    okReq.warm = ok;
+    expect(repo->consolidateSessionBatch(okReq), "plant stamped warm row");
+
+    Thoth::MemoryRepository::WarmMemoryRecord legacy;
+    legacy.id = "warm-r2-legacy";
+    legacy.session_id = sid;
+    legacy.scope = Thoth::MemoryScope::SESSION;
+    legacy.rendered_summary = "legacy untagged warm";
+    legacy.derived_from_hash = "legacy";
+    legacy.embedding = std::vector<float>(768, 0.1f);
+    legacy.embedding_version = Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion;
+    legacy.created_at_ms = 4001;
+    legacy.importance = 1.0f;
+    Thoth::MemoryRepository::MemoryConsolidationRequest legacyReq;
+    legacyReq.session_id = sid;
+    legacyReq.messages_to_archive = {{"user", "legacy warm", 4001}};
+    legacyReq.warm = legacy;
+    expect(repo->consolidateSessionBatch(legacyReq), "plant legacy NULL-pin warm row");
+
+    expect(repo->getRecentWarmMemory(sid, 10).size() == 2,
+           "non-vector warm listing retains legacy row");
+    const auto hits = repo->searchWarmMemoryByEmbedding(
+        sid,
+        Thoth::MemoryScope::SESSION,
+        std::vector<float>(768, 0.1f),
+        5,
+        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion,
+        livePin);
+    expect(hits.size() == 1 && hits[0].id == "warm-r2-ok",
+           "warm vector search returns only stamped compatible row");
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -783,6 +1006,10 @@ int main() {
     testWarmMixedSearchReturnsValidExcludesIncompatible();
     testCognateSavePlanRejectsIncompatibleExternal();
     testCognateSavePlanHealthyExternalAndIntentionalTfIdf();
+    testCompatibilityIdFormatAndExactCompare();
+    testEgarSameDimModelMismatchAndLegacyNull();
+    testTrajectoryIndexFiltersByCompatId();
+    testWarmLegacyNullExcludedCompatibleRetrieved();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " embed-safety assertion(s) failed\n";

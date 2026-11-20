@@ -6004,8 +6004,10 @@ static bool testPastPlanRetrieval() {
     good.goal = goodGoal;
     good.outline = R"({"steps":[{"step_id":"s1"}]})";
     good.success_score = 0.9f;
+    const std::string livePin = engine->makeCompatibilityId();
     good.goal_embedding = embed(goodGoal);
     good.plan_origin = "model";
+    good.embedding_compat_id = livePin;
     memory.storePastPlan(good);
 
     Memory::PastPlanRecord low;
@@ -6015,6 +6017,7 @@ static bool testPastPlanRetrieval() {
     low.success_score = 0.3f;
     low.goal_embedding = embed(lowGoal);
     low.plan_origin = "model";
+    low.embedding_compat_id = livePin;
     memory.storePastPlan(low);
 
     Memory::PastPlanRecord unrelated;
@@ -6024,10 +6027,11 @@ static bool testPastPlanRetrieval() {
     unrelated.success_score = 0.95f;
     unrelated.goal_embedding = embed(unrelatedGoal);
     unrelated.plan_origin = "model";
+    unrelated.embedding_compat_id = livePin;
     memory.storePastPlan(unrelated);
 
     auto query = embed(queryGoal);
-    auto results = memory.retrieveSimilarPlans(query, 2);
+    auto results = memory.retrieveSimilarPlans(query, 2, livePin);
 
     if (results.empty() || results[0].plan_id != "plan-good") {
         std::cerr << "testPastPlanRetrieval: expected plan-good first, got "
@@ -6176,7 +6180,7 @@ static bool testEpisodicRetrievalEndToEnd() {
     }
 
     const std::vector<float> queryEmb = engine->embed("What is my dog's name?");
-    const auto warmHits = memory.searchWarmMemory(queryEmb, 3);
+    const auto warmHits = memory.searchWarmMemory(queryEmb, 3, engine->makeCompatibilityId());
     if (warmHits.empty() || warmHits.front().rendered_summary.find("Apollo") == std::string::npos) {
         std::cerr << "testEpisodicRetrievalEndToEnd: warm search missed Apollo\n";
         fs::remove(cfg.database_path);
@@ -6222,7 +6226,7 @@ static bool testEpisodicMemoryBenchmarkNegative() {
         return false;
     }
 
-    const auto dogHits = memory.searchWarmMemory(engine->embed("What is my dog's name?"), 1);
+    const auto dogHits = memory.searchWarmMemory(engine->embed("What is my dog's name?"), 1, engine->makeCompatibilityId());
     if (dogHits.empty() || dogHits.front().rendered_summary.find("Apollo") == std::string::npos) {
         std::cerr << "testEpisodicMemoryBenchmarkNegative: positive control failed (no Apollo warm)\n";
         fs::remove(cfg.database_path);
@@ -6230,7 +6234,7 @@ static bool testEpisodicMemoryBenchmarkNegative() {
     }
 
     const auto unrelatedHits =
-        memory.searchWarmMemory(engine->embed("What is the capital of France?"), 3);
+        memory.searchWarmMemory(engine->embed("What is the capital of France?"), 3, engine->makeCompatibilityId());
     for (const auto& row : unrelatedHits) {
         if (row.rendered_summary.find("Paris") != std::string::npos) {
             std::cerr << "testEpisodicMemoryBenchmarkNegative: warm memory leaked unrelated fact (Paris)\n";
@@ -25249,6 +25253,7 @@ static bool testExperienceProvenance() {
         Config cfg;
         cfg.database_path = makeTempPath("provenance_rank.db").string();
         auto memory = std::make_shared<Memory>(cfg);
+        const std::string livePin = "ecid1|Test|3|2|4|Test";
         auto storePlan = [&](const std::string& id, const std::string& origin, const std::vector<float>& embedding) {
             Memory::PastPlanRecord plan;
             plan.plan_id = id;
@@ -25257,13 +25262,14 @@ static bool testExperienceProvenance() {
             plan.success_score = 1.0f;
             plan.goal_embedding = embedding;
             plan.plan_origin = origin;
+            plan.embedding_compat_id = livePin;
             return memory->storePastPlan(plan);
         };
         check("rank fixtures",
               storePlan("high-fallback", "fallback", {1.0f, 0.0f, 0.0f})
                   && storePlan("high-unknown", "unknown", {1.0f, 0.0f, 0.0f})
                   && storePlan("lower-model", "model", {0.8f, 0.6f, 0.0f}));
-        const auto ranked = memory->retrieveSimilarPlans({1.0f, 0.0f, 0.0f}, 1);
+        const auto ranked = memory->retrieveSimilarPlans({1.0f, 0.0f, 0.0f}, 1, livePin);
         check("eligible plan remains below an ineligible top rank",
               ranked.size() == 1 && ranked[0].plan_id == "lower-model");
         auto planner = std::make_shared<P0CountingPlanner>();
@@ -25303,6 +25309,7 @@ static bool testExperienceProvenance() {
             : GragScorer::cosine_similarity(goalEmbedding, lower);
         check("perturbed trajectory stays eligible by similarity", lowerCosine >= 0.55f && lowerCosine < 1.0f);
 
+        const std::string livePin = rag->engine->makeCompatibilityId();
         Memory::CognateTrajectoryRecord high;
         high.trajectory_id = "traj-fallback-high";
         high.goal = "FALLBACK_TRAJECTORY_MARKER";
@@ -25310,17 +25317,20 @@ static bool testExperienceProvenance() {
         high.success_score = 1.0f;
         high.plan_origin = "fallback";
         high.embedding = goalEmbedding;
+        high.embedding_compat_id = livePin;
         high.created_at = 1;
         Memory::CognateTrajectoryRecord eligible = high;
         eligible.trajectory_id = "traj-model-lower";
         eligible.goal = "MODEL_TRAJECTORY_MARKER";
         eligible.plan_origin = "model";
         eligible.embedding = lower;
+        eligible.embedding_compat_id = livePin;
         eligible.created_at = 2;
         Memory::CognateTrajectoryRecord unknown = high;
         unknown.trajectory_id = "traj-unknown-high";
         unknown.goal = "UNKNOWN_TRAJECTORY_MARKER";
         unknown.plan_origin = "unknown";
+        unknown.embedding_compat_id = livePin;
         check("planner trajectory fixtures",
               memory->saveTrajectory(high) && memory->saveTrajectory(eligible) && memory->saveTrajectory(unknown));
 
@@ -25343,14 +25353,16 @@ static bool testExperienceProvenance() {
         fallbackPlan.success_score = 1.0f;
         fallbackPlan.goal_embedding = goalEmbedding;
         fallbackPlan.plan_origin = "fallback";
+        fallbackPlan.embedding_compat_id = livePin;
         Memory::PastPlanRecord modelPlan = fallbackPlan;
         modelPlan.plan_id = "plan-model-lower";
         modelPlan.outline = R"({"plan_origin":"model"})";
         modelPlan.goal_embedding = lower;
         modelPlan.plan_origin = "model";
+        modelPlan.embedding_compat_id = livePin;
         check("planner past-plan fixtures",
               memory->storePastPlan(fallbackPlan) && memory->storePastPlan(modelPlan));
-        const auto injectedPlans = memory->retrieveSimilarPlans(goalEmbedding, 1);
+        const auto injectedPlans = memory->retrieveSimilarPlans(goalEmbedding, 1, livePin);
         const std::string reuse = prompts->buildRevisionPrompt(goal, "{}", "{}", nullptr);
         check("revision prompt does not inject experience",
               reuse.find("PAST EXPERIENCE") == std::string::npos

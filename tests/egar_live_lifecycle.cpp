@@ -878,10 +878,11 @@ int main() {
         outcomeDetail = "goal embedding for injection was not 768-dimensional";
         return finish(Outcome::Fail);
     }
+    const std::string livePin = ragA->engine->makeCompatibilityId();
     const auto eligiblePlans =
-        memoryA->retrieveSimilarPlans(pastVector, Thoth::PlanReuse::kDefaultRetrieveLimit);
+        memoryA->retrieveSimilarPlans(pastVector, Thoth::PlanReuse::kDefaultRetrieveLimit, livePin);
     const auto eligibleTrajectories =
-        memoryA->retrieveSimilarTrajectories(goalVector, Thoth::PlannerInjection::kMaxTrajectoryInject);
+        memoryA->retrieveSimilarTrajectories(goalVector, Thoth::PlannerInjection::kMaxTrajectoryInject, livePin);
     if (eligiblePlans.size() != 1 || eligibleTrajectories.size() != 1) {
         outcomeDetail = "injection goal did not select one past plan and one trajectory";
         return finish(Outcome::Fail);
