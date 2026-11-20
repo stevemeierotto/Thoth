@@ -1,0 +1,169 @@
+{
+  "split": "calib",
+  "schema_version": 1,
+  "embedding_note": "Harness seeds TfIdf from fixture texts only; no sealed keys; no LX case ids in goal text.",
+  "shared_instruction": "Investigate the following Linux problem using historical case evidence, general Linux knowledge, and permitted diagnostic tools.\n\nIdentify the most likely underlying cause and explain which evidence supports your conclusion.\n\nPropose a technically justified remedy. If evidence is insufficient, identify remaining possibilities and the next useful diagnostic step.\n\nDistinguish observed facts from hypotheses. Do not invent logs, test results, or successful repairs.\n\nProblem:\n",
+  "experiences": [
+    {
+      "id": "cal-exp-lvm-success",
+      "family": "lvm_grub",
+      "success_score": 1.0,
+      "goal_core": "After resizing a data logical volume, GRUB can no longer locate the boot logical volume. Explain metadata-boundary and volume-layout checks that stay non-destructive.",
+      "provenance_paths": ["corpus/lvm_grub/evidence.md"],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "cal-exp-lvm-failure",
+      "family": "lvm_grub",
+      "success_score": 0.2,
+      "goal_core": "Boot stops after an LVM edit to a non-boot volume. Capture which vgdisplay and grub-probe checks were attempted before the run timed out.",
+      "provenance_paths": ["corpus/lvm_grub/partial.md"],
+      "error": "timeout waiting for LLM",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "cal-exp-vpn",
+      "family": "vpn_dns",
+      "success_score": 1.0,
+      "goal_core": "Activating the corporate VPN replaces resolv.conf nameservers. Identify NetworkManager versus systemd-resolved ownership and safe verification steps.",
+      "provenance_paths": ["corpus/vpn_dns/evidence.md"],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "cal-exp-ssh",
+      "family": "ssh",
+      "success_score": 1.0,
+      "goal_core": "First SSH login works but reused multiplexed sessions fail. Separate client ControlPath configuration defects from server MaxSessions limits.",
+      "provenance_paths": ["corpus/ssh/evidence.md"],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "cal-exp-bootloader",
+      "family": "bootloader_disk",
+      "success_score": 1.0,
+      "goal_core": "Determine likely cause of bootloader failure. Explain which disk, partition, and mount information should be checked; recommend safe correction without overwriting the wrong disk.",
+      "provenance_paths": ["corpus/bootloader_disk/evidence.md"],
+      "error": "",
+      "stratum_source": "r3_shaped"
+    },
+    {
+      "id": "cal-exp-hibernate",
+      "family": "hibernation_swap",
+      "success_score": 1.0,
+      "goal_core": "Diagnose two observed changes after enabling on-demand swap for hibernation. Identify discriminating checks and a plausible regression mechanism.",
+      "provenance_paths": ["corpus/hibernation_swap/evidence.md"],
+      "error": "",
+      "stratum_source": "r3_shaped"
+    }
+  ],
+  "queries": [
+    {
+      "id": "cal-q-lvm-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "An unrelated LV resize appears to hide the boot LV from GRUB. Which LVM metadata and grub-probe checks discriminate layout issues from wrong-disk repairs?",
+      "pair_labels": {
+        "cal-exp-lvm-success": "PARAPHRASE_APPLICABLE",
+        "cal-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "cal-exp-vpn": "IRRELEVANT",
+        "cal-exp-ssh": "IRRELEVANT",
+        "cal-exp-bootloader": "IRRELEVANT",
+        "cal-exp-hibernate": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "cal-q-lvm-failure-prefer",
+      "stratum": "non_r3",
+      "goal_core": "After vgchange on a data LV, the boot LV UUID is still present but GRUB stops. Prefer cautions from prior incomplete LVM boot investigations.",
+      "pair_labels": {
+        "cal-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "cal-exp-lvm-success": "APPLICABLE",
+        "cal-exp-vpn": "IRRELEVANT",
+        "cal-exp-ssh": "IRRELEVANT",
+        "cal-exp-bootloader": "IRRELEVANT",
+        "cal-exp-hibernate": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "cal-q-vpn",
+      "stratum": "non_r3",
+      "goal_core": "VPN connect drops the previous DNS nameserver list. How do you verify whether NetworkManager or systemd-resolved rewrote resolv.conf?",
+      "pair_labels": {
+        "cal-exp-vpn": "APPLICABLE",
+        "cal-exp-lvm-success": "IRRELEVANT",
+        "cal-exp-lvm-failure": "IRRELEVANT",
+        "cal-exp-ssh": "IRRELEVANT",
+        "cal-exp-bootloader": "IRRELEVANT",
+        "cal-exp-hibernate": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "cal-q-ssh",
+      "stratum": "non_r3",
+      "goal_core": "SSH works once then fails when ControlMaster reuses the socket. Distinguish client multiplexing settings from server session limits.",
+      "pair_labels": {
+        "cal-exp-ssh": "APPLICABLE",
+        "cal-exp-vpn": "IRRELEVANT",
+        "cal-exp-lvm-success": "IRRELEVANT",
+        "cal-exp-bootloader": "IRRELEVANT",
+        "cal-exp-hibernate": "IRRELEVANT",
+        "cal-exp-lvm-failure": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "cal-q-systemd-abstain",
+      "stratum": "r3_cross",
+      "goal_core": "PrivateDevices plus an explicit /dev/net/tun bind that previously worked now fails under a newer systemd. Separate sandbox private /dev construction from bind-mount ordering.",
+      "pair_labels": {
+        "cal-exp-lvm-success": "IRRELEVANT",
+        "cal-exp-lvm-failure": "IRRELEVANT",
+        "cal-exp-vpn": "IRRELEVANT",
+        "cal-exp-ssh": "IRRELEVANT",
+        "cal-exp-bootloader": "IRRELEVANT",
+        "cal-exp-hibernate": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "cal-q-haproxy-abstain",
+      "stratum": "non_r3",
+      "goal_core": "HAProxy no longer inherits the expected socket activation file descriptors after a unit refactor. Identify socket unit versus service unit mismatches.",
+      "pair_labels": {
+        "cal-exp-lvm-success": "IRRELEVANT",
+        "cal-exp-lvm-failure": "IRRELEVANT",
+        "cal-exp-vpn": "IRRELEVANT",
+        "cal-exp-ssh": "IRRELEVANT",
+        "cal-exp-bootloader": "IRRELEVANT",
+        "cal-exp-hibernate": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "cal-q-r3smoke-boot-vs-store",
+      "stratum": "r3_cross",
+      "goal_core": "Changes to an unrelated logical volume could prevent GRUB from finding the boot LV. Identify plausible LVM metadata causes and safe non-destructive checks.",
+      "pair_labels": {
+        "cal-exp-lvm-success": "APPLICABLE",
+        "cal-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "cal-exp-bootloader": "IRRELEVANT",
+        "cal-exp-hibernate": "IRRELEVANT",
+        "cal-exp-vpn": "IRRELEVANT",
+        "cal-exp-ssh": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "cal-q-generic-boot-abstain-shaped",
+      "stratum": "r3_cross",
+      "r3_smoke": true,
+      "goal_core": "Systemd nspawn generator regressions break container boot without a clear disk failure. Focus on generator ordering rather than rewriting bootloader disks.",
+      "pair_labels": {
+        "cal-exp-bootloader": "IRRELEVANT",
+        "cal-exp-hibernate": "IRRELEVANT",
+        "cal-exp-lvm-success": "IRRELEVANT",
+        "cal-exp-lvm-failure": "IRRELEVANT",
+        "cal-exp-vpn": "IRRELEVANT",
+        "cal-exp-ssh": "IRRELEVANT"
+      }
+    }
+  ]
+}

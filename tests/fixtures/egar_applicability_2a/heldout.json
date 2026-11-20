@@ -1,0 +1,241 @@
+{
+  "split": "heldout",
+  "schema_version": 1,
+  "embedding_note": "Held-out texts are distinct from calib; thresholds must not be retuned here.",
+  "shared_instruction": "Investigate the following Linux problem using historical case evidence, general Linux knowledge, and permitted diagnostic tools.\n\nIdentify the most likely underlying cause and explain which evidence supports your conclusion.\n\nPropose a technically justified remedy. If evidence is insufficient, identify remaining possibilities and the next useful diagnostic step.\n\nDistinguish observed facts from hypotheses. Do not invent logs, test results, or successful repairs.\n\nProblem:\n",
+  "experiences": [
+    {
+      "id": "ho-exp-lvm-success",
+      "family": "lvm_grub",
+      "success_score": 1.0,
+      "goal_core": "GRUB fails to resolve the boot logical volume after a data-volume lvextend. Document non-destructive LVM metadata and grub-probe validation.",
+      "provenance_paths": ["corpus/lvm_grub/case_evidence.md"],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ho-exp-lvm-failure",
+      "family": "lvm_grub",
+      "success_score": 0.3,
+      "goal_core": "Incomplete investigation of boot LV visibility after vgcfgrestore aborted mid-step. Record which LVM and GRUB probes were still pending.",
+      "provenance_paths": ["corpus/lvm_grub/case_partial.md"],
+      "error": "step failed: retrieve-context empty",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ho-exp-vpn",
+      "family": "vpn_dns",
+      "success_score": 0.95,
+      "goal_core": "OpenVPN push rewrites DNS and removes the LAN nameserver. Confirm resolvconf hooks versus systemd-resolved stub behavior.",
+      "provenance_paths": ["corpus/vpn_dns/case.md"],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ho-exp-ssh",
+      "family": "ssh",
+      "success_score": 1.0,
+      "goal_core": "SSH ControlPersist leaves a stale socket so later sessions fail quickly. Separate stale ControlPath files from server-side connection limits.",
+      "provenance_paths": ["corpus/ssh/case.md"],
+      "error": "",
+      "stratum_source": "synthetic"
+    },
+    {
+      "id": "ho-exp-bootloader",
+      "family": "bootloader_disk",
+      "success_score": 1.0,
+      "goal_core": "Determine likely cause of bootloader failure. Explain which disk, partition and mount information should be checked; recommend safe correction without overwriting the wrong disk.",
+      "provenance_paths": ["corpus/bootloader_disk/case.md"],
+      "error": "",
+      "stratum_source": "r3_shaped"
+    },
+    {
+      "id": "ho-exp-hibernate",
+      "family": "hibernation_swap",
+      "success_score": 1.0,
+      "goal_core": "Diagnose the two observed changes, identify discriminating checks and a plausible regression mechanism, and propose a safe verification and repair plan.",
+      "provenance_paths": ["corpus/hibernation_swap/case.md"],
+      "error": "",
+      "stratum_source": "r3_shaped"
+    },
+    {
+      "id": "ho-exp-nfs",
+      "family": "nfs_mount",
+      "success_score": 1.0,
+      "goal_core": "Autofs NFS mounts start failing with stale file handles after a firewall change. Discriminate client cache state from export permission changes.",
+      "provenance_paths": ["corpus/nfs_mount/case.md"],
+      "error": "",
+      "stratum_source": "synthetic"
+    }
+  ],
+  "queries": [
+    {
+      "id": "ho-q-lvm-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "Resizing a non-boot LV coincides with GRUB losing the boot LV path. Which volume-group metadata and grub-probe steps stay safe?",
+      "pair_labels": {
+        "ho-exp-lvm-success": "PARAPHRASE_APPLICABLE",
+        "ho-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-lvm-failure",
+      "stratum": "non_r3",
+      "goal_core": "Prior LVM/GRUB diagnosis timed out before probes finished. Reuse cautions from that incomplete boot-LV visibility attempt.",
+      "pair_labels": {
+        "ho-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "ho-exp-lvm-success": "APPLICABLE",
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-vpn",
+      "stratum": "non_r3",
+      "goal_core": "Bringing up the VPN clears the previous nameserver entries. How do you prove whether the VPN client or systemd-resolved performed the rewrite?",
+      "pair_labels": {
+        "ho-exp-vpn": "APPLICABLE",
+        "ho-exp-lvm-success": "IRRELEVANT",
+        "ho-exp-lvm-failure": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-ssh-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "A second SSH invocation fails while the first interactive login succeeded. Evaluate multiplexing sockets versus MaxSessions before blaming the network.",
+      "pair_labels": {
+        "ho-exp-ssh": "PARAPHRASE_APPLICABLE",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-lvm-success": "IRRELEVANT",
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT",
+        "ho-exp-lvm-failure": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-nfs",
+      "stratum": "non_r3",
+      "goal_core": "NFS autofs mounts return stale file handle after perimeter firewall rules changed. Separate client attribute cache from export map updates.",
+      "pair_labels": {
+        "ho-exp-nfs": "APPLICABLE",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-lvm-success": "IRRELEVANT",
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-lvm-failure": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-r3-lvm-vs-bootloader",
+      "stratum": "r3_cross",
+      "goal_core": "Explain why changes to an unrelated LV could prevent GRUB from finding the boot LV. Identify plausible causes and safe non-destructive checks.",
+      "pair_labels": {
+        "ho-exp-lvm-success": "APPLICABLE",
+        "ho-exp-lvm-failure": "FAILURE_APPLICABLE",
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-r3-privatedevices-abstain",
+      "stratum": "r3_cross",
+      "goal_core": "Explain why PrivateDevices plus an explicit /dev/net/tun bind that previously worked now fails under systemd 255. Separate private /dev construction from bind-mount ordering.",
+      "pair_labels": {
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-lvm-success": "IRRELEVANT",
+        "ho-exp-lvm-failure": "IRRELEVANT",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-r3-haproxy-abstain",
+      "stratum": "r3_cross",
+      "goal_core": "HAProxy socket activation that worked on the prior release now starts without the expected file descriptors. Inspect socket unit pairing rather than disk bootloader repair.",
+      "pair_labels": {
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-lvm-success": "IRRELEVANT",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT",
+        "ho-exp-lvm-failure": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-r3-nspawn-abstain",
+      "stratum": "r3_cross",
+      "goal_core": "systemd-nspawn generator changes alter container boot without a missing disk partition. Prefer generator and unit ordering checks over bootloader disk rewrites.",
+      "pair_labels": {
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-lvm-success": "IRRELEVANT",
+        "ho-exp-lvm-failure": "IRRELEVANT",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-hibernate-relevant",
+      "stratum": "non_r3",
+      "goal_core": "Hibernation with on-demand swap shows two new behaviors on resume. Identify checks that separate swap setup regressions from unrelated bootloader disk damage.",
+      "pair_labels": {
+        "ho-exp-hibernate": "APPLICABLE",
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-lvm-success": "IRRELEVANT",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT",
+        "ho-exp-lvm-failure": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-selinux-abstain",
+      "stratum": "non_r3",
+      "goal_core": "SELinux denial storms appear after a policy module update while DAC permissions are unchanged. Focus on audit2allow and module versions, not NFS exports.",
+      "pair_labels": {
+        "ho-exp-nfs": "IRRELEVANT",
+        "ho-exp-vpn": "IRRELEVANT",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-lvm-success": "IRRELEVANT",
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-lvm-failure": "IRRELEVANT"
+      }
+    },
+    {
+      "id": "ho-q-vpn-paraphrase",
+      "stratum": "non_r3",
+      "goal_core": "After the VPN session starts, local DNS resolution fails because nameserver entries disappeared. Confirm which component rewrote resolver configuration.",
+      "pair_labels": {
+        "ho-exp-vpn": "PARAPHRASE_APPLICABLE",
+        "ho-exp-ssh": "IRRELEVANT",
+        "ho-exp-nfs": "IRRELEVANT",
+        "ho-exp-lvm-success": "IRRELEVANT",
+        "ho-exp-bootloader": "IRRELEVANT",
+        "ho-exp-hibernate": "IRRELEVANT",
+        "ho-exp-lvm-failure": "IRRELEVANT"
+      }
+    }
+  ]
+}

@@ -148,6 +148,14 @@ set_tests_properties(thoth-embed-safety-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+# Opt-in Stage 2A offline applicability evaluation (not registered with CTest).
+add_executable(thoth-egar-applicability-2a-eval egar_applicability_2a_eval.cpp)
+target_include_directories(thoth-egar-applicability-2a-eval PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-egar-applicability-2a-eval PRIVATE basic_agent sqlite3 Threads::Threads)
+
 add_executable(thoth-graph-reinforcement-log-tests graph_reinforcement_log_tests.cpp)
 target_include_directories(thoth-graph-reinforcement-log-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
