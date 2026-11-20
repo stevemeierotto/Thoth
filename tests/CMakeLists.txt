@@ -135,6 +135,19 @@ set_tests_properties(thoth-trajectory-injection-format-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-embed-safety-tests embed_safety_tests.cpp)
+target_include_directories(thoth-embed-safety-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-embed-safety-tests PRIVATE basic_agent sqlite3 Threads::Threads)
+add_test(NAME thoth-embed-safety-tests COMMAND thoth-embed-safety-tests)
+set_tests_properties(thoth-embed-safety-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-graph-reinforcement-log-tests graph_reinforcement_log_tests.cpp)
 target_include_directories(thoth-graph-reinforcement-log-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
