@@ -1,16 +1,21 @@
 /*
  * Copyright (c) 2026 Steve Meierotto
  *
- * Thoth — Repair 1: External embedding strict/dim and persistence safety.
+ * Thoth — Repair 1 / 1b: External embedding strict/dim and persistence safety.
  *
  * Licensed under the MIT License (see LICENSE in project root)
  */
 
+#include "chat_retrieval_goal.h"
 #include "config.h"
 #include "embedding_engine.h"
 #include "index_manager.h"
 #include "memory.h"
+#include "memory_consolidation_config.h"
+#include "memory_pruner.h"
+#include "memory_pruning_config.h"
 #include "mock_inference_client.h"
+#include "sqlite_memory_repository.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -342,6 +347,274 @@ void testEgarPersistenceRejectsInvalidEmbedding() {
     fs::remove_all(root, ec);
 }
 
+void testSessionGoalRejectsIncompatibleEmbedding() {
+    const EnvSlot savedStrict = capture("THOTH_EMBED_STRICT");
+    unsetenv("THOTH_EMBED_STRICT");
+
+    Config cfg;
+    EmbeddingEngine engine(EmbeddingEngine::Method::External, &cfg);
+    engine.setInferenceClientForTests(makeFailingEmbedClient());
+
+    Thoth::SessionGoalEmbedCache cache;
+    const auto result = Thoth::resolveChatRetrievalGoal(
+        nullptr, "session-1b", std::string("Build a recovery checklist"), cache, &engine);
+
+    expect(result.source == "session", "session source retained on rejected embed");
+    expect(result.embedding.empty(), "rejected session embed leaves empty vector");
+    expect(result.error.find("dimension rejected") != std::string::npos,
+           "session embed reports dimension rejected");
+    // Non-strict External failure yields TfIdf then dimension reject.
+    expect(cache.entryCountForSession("session-1b") == 0,
+           "incompatible session embed is not cached");
+
+    // Poison cache manually, then ensure lookup is rejected and re-embed fails cleanly.
+    cache.store("session-1b",
+                Thoth::normalizeSessionGoalText("Build a recovery checklist"),
+                std::vector<float>(10000, 0.01f),
+                1);
+    const auto afterPoison = Thoth::resolveChatRetrievalGoal(
+        nullptr, "session-1b", std::string("Build a recovery checklist"), cache, &engine);
+    expect(afterPoison.embedding.empty(), "poisoned cache hit is not returned as valid");
+    expect(afterPoison.error.find("dimension rejected") != std::string::npos,
+           "poisoned cache re-embed reports dimension rejected");
+
+    restore("THOTH_EMBED_STRICT", savedStrict);
+}
+
+void testSessionGoalHealthyAndIntentionalTfIdf() {
+    const EnvSlot savedStrict = capture("THOTH_EMBED_STRICT");
+    unsetenv("THOTH_EMBED_STRICT");
+
+    {
+        Config cfg;
+        EmbeddingEngine engine(EmbeddingEngine::Method::External, &cfg);
+        engine.setInferenceClientForTests(makeHealthyClient());
+        Thoth::SessionGoalEmbedCache cache;
+        const auto result = Thoth::resolveChatRetrievalGoal(
+            nullptr, "session-ok", std::string("Investigate cache relay"), cache, &engine);
+        expect(result.source == "session", "healthy session source");
+        expect(result.embedding.size() == 768, "healthy session embedding is 768");
+        expect(result.error.empty(), "healthy session has no error");
+        expect(engine.acceptsStoredEmbedding(result.embedding),
+               "healthy session embedding accepted");
+        expect(cache.entryCountForSession("session-ok") == 1, "healthy session embedding cached");
+    }
+
+    {
+        EmbeddingEngine tfidf(EmbeddingEngine::Method::TfIdf);
+        Thoth::SessionGoalEmbedCache cache;
+        const auto result = Thoth::resolveChatRetrievalGoal(
+            nullptr, "session-tfidf", std::string("Investigate cache relay"), cache, &tfidf);
+        expect(result.source == "session", "intentional TfIdf session source");
+        expect(tfidf.acceptsStoredEmbedding(result.embedding),
+               "intentional TfIdf session embedding accepted");
+        expect(result.error.empty(), "intentional TfIdf session has no error");
+    }
+
+    restore("THOTH_EMBED_STRICT", savedStrict);
+}
+
+void testWarmConsolidationRejectsIncompatibleEmbedding() {
+    const EnvSlot savedStrict = capture("THOTH_EMBED_STRICT");
+    const EnvSlot savedEpisodic = capture("THOTH_MOCK_EPISODIC");
+    unsetenv("THOTH_EMBED_STRICT");
+    setenv("THOTH_MOCK_EPISODIC", "1", 1);
+
+    char tmpl[] = "/tmp/thoth-warm-embed-XXXXXX";
+    char* dir = ::mkdtemp(tmpl);
+    if (!dir) {
+        expect(false, "mkdtemp for warm consolidation");
+        restore("THOTH_EMBED_STRICT", savedStrict);
+        restore("THOTH_MOCK_EPISODIC", savedEpisodic);
+        return;
+    }
+    const fs::path root = dir;
+    Config cfg;
+    cfg.database_path = (root / "memory.db").string();
+    auto repo = std::make_unique<Thoth::SQLiteMemoryRepository>(cfg.database_path);
+
+    EmbeddingEngine engine(EmbeddingEngine::Method::External, &cfg);
+    engine.setInferenceClientForTests(makeFailingEmbedClient());
+
+    const std::string sid = "warm-reject";
+    repo->createSession(sid, 1000);
+    for (int i = 0; i < 60; ++i) {
+        repo->appendMessage(sid, {"user", "msg " + std::to_string(i), 1000 + i});
+    }
+
+    Thoth::PruningPolicy policy;
+    Thoth::MemoryPruner pruner(*repo, policy, nullptr, &engine);
+    const int archived = pruner.consolidateOneBatch(sid);
+
+    expect(archived == 0, "incompatible warm embed aborts archive");
+    expect(repo->getHotMessageCount(sid) == 60, "hot tier preserved on warm embed reject");
+    expect(repo->getRecentWarmMemory(sid, 1).empty(),
+           "no warm row created for incompatible embedding");
+
+    restore("THOTH_EMBED_STRICT", savedStrict);
+    restore("THOTH_MOCK_EPISODIC", savedEpisodic);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+void testWarmConsolidationHealthyAndSearchSkip() {
+    const EnvSlot savedStrict = capture("THOTH_EMBED_STRICT");
+    const EnvSlot savedEpisodic = capture("THOTH_MOCK_EPISODIC");
+    unsetenv("THOTH_EMBED_STRICT");
+    setenv("THOTH_MOCK_EPISODIC", "1", 1);
+
+    char tmpl[] = "/tmp/thoth-warm-ok-XXXXXX";
+    char* dir = ::mkdtemp(tmpl);
+    if (!dir) {
+        expect(false, "mkdtemp for warm healthy");
+        restore("THOTH_EMBED_STRICT", savedStrict);
+        restore("THOTH_MOCK_EPISODIC", savedEpisodic);
+        return;
+    }
+    const fs::path root = dir;
+    Config cfg;
+    cfg.database_path = (root / "memory.db").string();
+    auto repo = std::make_unique<Thoth::SQLiteMemoryRepository>(cfg.database_path);
+
+    EmbeddingEngine engine(EmbeddingEngine::Method::External, &cfg);
+    engine.setInferenceClientForTests(makeHealthyClient());
+
+    const std::string sid = "warm-ok";
+    repo->createSession(sid, 1000);
+    for (int i = 0; i < 60; ++i) {
+        repo->appendMessage(sid, {"user", "msg " + std::to_string(i), 1000 + i});
+    }
+
+    Thoth::PruningPolicy policy;
+    Thoth::MemoryPruner pruner(*repo, policy, nullptr, &engine);
+    const int archived = pruner.consolidateOneBatch(sid);
+    expect(archived == static_cast<int>(Thoth::MemoryPruning::kPruneBatchSize),
+           "healthy External warm consolidation archives a batch");
+
+    const auto warm = repo->getRecentWarmMemory(sid, 5);
+    expect(!warm.empty(), "healthy warm row created");
+    expect(warm[0].embedding.size() == 768, "healthy warm embedding is 768");
+    expect(engine.acceptsStoredEmbedding(warm[0].embedding),
+           "healthy warm embedding accepted");
+
+    const auto hits = repo->searchWarmMemoryByEmbedding(
+        sid,
+        Thoth::MemoryScope::SESSION,
+        std::vector<float>(768, 0.1f),
+        5,
+        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion);
+    expect(!hits.empty(), "same-dimension warm search returns the row");
+
+    // Historical incompatible row: plant via consolidation API (no migration/delete).
+    const std::string sidHist = "warm-hist";
+    repo->createSession(sidHist, 2000);
+    repo->appendMessage(sidHist, {"user", "historical turn", 2000});
+
+    Thoth::MemoryRepository::WarmMemoryRecord poison;
+    poison.id = "warm-hist-poison";
+    poison.session_id = sidHist;
+    poison.scope = Thoth::MemoryScope::SESSION;
+    poison.rendered_summary = "historical incompatible warm summary";
+    poison.derived_from_hash = "hist-digest";
+    poison.embedding = std::vector<float>(10000, 0.01f);
+    poison.embedding_version = Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion;
+    poison.created_at_ms = 2000;
+
+    Thoth::MemoryRepository::MemoryConsolidationRequest req;
+    req.session_id = sidHist;
+    req.messages_to_archive = {{"user", "historical turn", 2000}};
+    req.warm = poison;
+    expect(repo->consolidateSessionBatch(req), "historical wrong-dim warm row can still exist");
+    expect(!repo->getRecentWarmMemory(sidHist, 1).empty(),
+           "non-vector warm listing still sees historical row");
+
+    const auto skipped = repo->searchWarmMemoryByEmbedding(
+        sidHist,
+        Thoth::MemoryScope::SESSION,
+        std::vector<float>(768, 0.1f),
+        5,
+        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion);
+    expect(skipped.empty(), "dim-mismatched warm rows excluded before ranking");
+
+    restore("THOTH_EMBED_STRICT", savedStrict);
+    restore("THOTH_MOCK_EPISODIC", savedEpisodic);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+void testWarmMixedSearchReturnsValidExcludesIncompatible() {
+    char tmpl[] = "/tmp/thoth-warm-mixed-XXXXXX";
+    char* dir = ::mkdtemp(tmpl);
+    if (!dir) {
+        expect(false, "mkdtemp for mixed warm search");
+        return;
+    }
+    const fs::path root = dir;
+    Config cfg;
+    cfg.database_path = (root / "memory.db").string();
+    auto repo = std::make_unique<Thoth::SQLiteMemoryRepository>(cfg.database_path);
+
+    const std::string sid = "warm-mixed";
+    repo->createSession(sid, 3000);
+    repo->appendMessage(sid, {"user", "valid warm turn", 3000});
+    repo->appendMessage(sid, {"user", "incompatible warm turn", 3001});
+
+    Thoth::MemoryRepository::WarmMemoryRecord valid;
+    valid.id = "warm-mixed-valid";
+    valid.session_id = sid;
+    valid.scope = Thoth::MemoryScope::SESSION;
+    valid.rendered_summary = "valid 768 warm summary";
+    valid.derived_from_hash = "valid-digest";
+    valid.embedding = std::vector<float>(768, 0.1f);
+    valid.embedding_version = Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion;
+    valid.created_at_ms = 3000;
+    valid.importance = 0.9f;
+
+    Thoth::MemoryRepository::MemoryConsolidationRequest validReq;
+    validReq.session_id = sid;
+    validReq.messages_to_archive = {{"user", "valid warm turn", 3000}};
+    validReq.warm = valid;
+    expect(repo->consolidateSessionBatch(validReq), "plant valid 768 warm row");
+
+    Thoth::MemoryRepository::WarmMemoryRecord poison;
+    poison.id = "warm-mixed-poison";
+    poison.session_id = sid;
+    poison.scope = Thoth::MemoryScope::SESSION;
+    poison.rendered_summary = "incompatible 10000 warm summary";
+    poison.derived_from_hash = "poison-digest";
+    poison.embedding = std::vector<float>(10000, 0.01f);
+    poison.embedding_version = Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion;
+    poison.created_at_ms = 3001;
+    poison.importance = 1.0f;
+
+    Thoth::MemoryRepository::MemoryConsolidationRequest poisonReq;
+    poisonReq.session_id = sid;
+    poisonReq.messages_to_archive = {{"user", "incompatible warm turn", 3001}};
+    poisonReq.warm = poison;
+    expect(repo->consolidateSessionBatch(poisonReq), "plant incompatible 10000 warm row");
+
+    const auto listed = repo->getRecentWarmMemory(sid, 10);
+    expect(listed.size() == 2, "mixed session lists both warm rows");
+
+    const auto hits = repo->searchWarmMemoryByEmbedding(
+        sid,
+        Thoth::MemoryScope::SESSION,
+        std::vector<float>(768, 0.1f),
+        5,
+        Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion);
+    expect(hits.size() == 1, "mixed search returns only the compatible row");
+    expect(!hits.empty() && hits[0].id == "warm-mixed-valid",
+           "mixed search returns the valid 768 row");
+    expect(!hits.empty() && hits[0].embedding.size() == 768,
+           "returned mixed-search row stays 768-dimensional");
+    for (const auto& hit : hits) {
+        expect(hit.id != "warm-mixed-poison", "mixed search excludes the incompatible row");
+    }
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -353,6 +626,11 @@ int main() {
     testIndexManagerRejectsInvalidExternalEmbedding();
     testIndexManagerHealthyExternalPersists();
     testEgarPersistenceRejectsInvalidEmbedding();
+    testSessionGoalRejectsIncompatibleEmbedding();
+    testSessionGoalHealthyAndIntentionalTfIdf();
+    testWarmConsolidationRejectsIncompatibleEmbedding();
+    testWarmConsolidationHealthyAndSearchSkip();
+    testWarmMixedSearchReturnsValidExcludesIncompatible();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " embed-safety assertion(s) failed\n";
