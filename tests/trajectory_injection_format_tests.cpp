@@ -15,15 +15,21 @@
 #include "goal_text_utils.h"
 #include "index_manager.h"
 #include "json.hpp"
+#include "llm_interface.h"
+#include "llm_planner.h"
 #include "memory.h"
+#include "plan.h"
 #include "plan_reuse_config.h"
+#include "plan_validator.h"
 #include "planner_injection_config.h"
 #include "prompt_factory.h"
 #include "rag.h"
+#include "robustness_mock_responses.h"
 #include "tools.h"
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -667,6 +673,205 @@ void testAcquisitionExcerptSurvivesPlannerAssembly() {
     fs::remove_all(workspace);
 }
 
+std::string makePlanTemplate(const std::string& rulesBody, const std::string& schemaBody) {
+    std::ostringstream oss;
+    oss << "Rules:\n" << rulesBody << "Schema:\n" << schemaBody << "Goal: {{goal}}\n"
+        << "{{strategy_context}}\n{{past_experience}}\n";
+    return oss.str();
+}
+
+std::string makeRevisionTemplate(const std::string& rulesBody, const std::string& schemaBody) {
+    std::ostringstream oss;
+    oss << "Rules:\n" << rulesBody << "Schema:\n" << schemaBody
+        << "Goal: {{goal}}\nExisting Plan: {{existing_plan}}\n"
+        << "Failed Step Result: {{failed_step_result}}\n";
+    return oss.str();
+}
+
+/**
+ * Phase 3: Rules/Schema are never silently truncated; soft thresholds flag only;
+ * core > budget fail-closes without an LLM call.
+ */
+void testRulesSchemaIntegrityAndCoreOverflow() {
+    check("Phase 0 still locks prior synthesis at 4096",
+          Thoth::PlannerInjection::kMaxPriorSynthesisChars == 4096);
+    check("Phase 0 still locks trajectory section at 5120",
+          Thoth::PlannerInjection::kMaxTrajectoryChars == 5120);
+    check("Phase 1 floor remains 16384",
+          Thoth::PlannerInjection::kMinPlanPromptBudget == 16384);
+
+    const fs::path workspace = fs::temp_directory_path() / "thoth-rules-schema-integrity";
+    fs::remove_all(workspace);
+    fs::create_directories(workspace / "prompt_templates");
+    const char* previousWorkspace = std::getenv("THOTH_WORKSPACE_PATH");
+    const std::string savedWorkspace = previousWorkspace ? previousWorkspace : "";
+    const bool hadWorkspace = previousWorkspace != nullptr;
+    setenv("THOTH_WORKSPACE_PATH", workspace.string().c_str(), 1);
+
+    const std::string rulesTail = "RULES-TAIL-TOKEN-NEVER-SILENT-CUT";
+    std::string softRules(Thoth::PlannerInjection::kMaxRulesChars + 200, 'R');
+    softRules += rulesTail + "\n";
+    const std::string schemaTail = "SCHEMA-TAIL-TOKEN-INTACT-JSON";
+    std::string softSchema = std::string("{\"plan\":[],\"marker\":\"") + schemaTail + "\",\"pad\":\""
+        + std::string(Thoth::PlannerInjection::kMaxSchemaChars, 'x') + "\"}\n";
+
+    {
+        std::ofstream gen(workspace / "prompt_templates" / "plan_generation.tmpl");
+        gen << makePlanTemplate(softRules, softSchema);
+    }
+
+    Config cfg;
+    cfg.database_path = (workspace / "memory.db").string();
+    auto memory = std::make_shared<Memory>(cfg);
+    auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+    auto* index = new IndexManager(engine.get());
+    auto rag = std::make_shared<RAGPipeline>(std::move(engine), index);
+    PromptFactory prompts(*memory, *rag);
+
+    Thoth::PlannerPromptMetrics softMetrics;
+    const std::string softPrompt =
+        prompts.buildPlanPrompt("soft-threshold goal", "", "past experience block", &softMetrics);
+    check("soft-threshold Rules appear complete without truncation marker in Rules",
+          softPrompt.find(rulesTail) != std::string::npos
+              && softPrompt.find("Rules:\n") == 0);
+    check("soft-threshold Schema tail remains intact",
+          softPrompt.find(schemaTail) != std::string::npos);
+    check("soft-threshold flags Rules exceedance", softMetrics.rules_soft_threshold_exceeded);
+    check("soft-threshold flags Schema exceedance", softMetrics.schema_soft_threshold_exceeded);
+    check("soft-threshold core still fits under Anubis floor", !softMetrics.core_exceeds_budget);
+    check("soft-threshold path can still carry experience when core fits",
+          !softMetrics.experience_dropped
+              && softPrompt.find("past experience block") != std::string::npos);
+
+    // Force core > budget with a Rules body larger than the min planner budget.
+    const std::string overflowTail = "OVERFLOW-RULES-TAIL-MUST-SURVIVE";
+    std::string hugeRules(Thoth::PlannerInjection::kMinPlanPromptBudget + 1000, 'H');
+    hugeRules += overflowTail + "\n";
+    {
+        std::ofstream gen(workspace / "prompt_templates" / "plan_generation.tmpl");
+        gen << makePlanTemplate(hugeRules, "{\"plan\":[]}\n");
+        std::ofstream rev(workspace / "prompt_templates" / "plan_revision.tmpl");
+        rev << makeRevisionTemplate(hugeRules, "{\"plan\":[]}\n");
+    }
+
+    // Rebuild factory so templates reload from disk (PromptFactory caches? loadTemplate each call)
+    PromptFactory overflowPrompts(*memory, *rag);
+    Thoth::PlannerPromptMetrics overflowMetrics;
+    const std::string overflowPrompt =
+        overflowPrompts.buildPlanPrompt("overflow goal", "[STRATEGY]", "[EXPERIENCE]", &overflowMetrics);
+    check("overflow Rules tail is preserved (no silent cut)",
+          overflowPrompt.find(overflowTail) != std::string::npos);
+    check("overflow sets core_exceeds_budget", overflowMetrics.core_exceeds_budget);
+    check("overflow drops experience subordinate to core",
+          overflowMetrics.experience_dropped
+              && overflowPrompt.find("[EXPERIENCE]") == std::string::npos
+              && overflowPrompt.find("[STRATEGY]") == std::string::npos);
+
+    Thoth::PlannerPromptMetrics revisionMetrics;
+    const std::string revisionPrompt = overflowPrompts.buildRevisionPrompt(
+        "overflow revision goal", "{\"plan\":[]}", "{\"status\":\"error\"}", &revisionMetrics);
+    check("revision overflow preserves Rules tail",
+          revisionPrompt.find(overflowTail) != std::string::npos);
+    check("revision overflow sets core_exceeds_budget", revisionMetrics.core_exceeds_budget);
+
+    // Default template path still injects experience under the floor.
+    fs::remove(workspace / "prompt_templates" / "plan_generation.tmpl");
+    PromptFactory defaultPrompts(*memory, *rag);
+    std::string diagnosis(2500, 'D');
+    const std::string formatted = Thoth::formatTrajectoryInjection(
+        "default path goal",
+        1.0f,
+        sampleTrajectoryJson(diagnosis),
+        true,
+        Thoth::PlannerInjection::kMaxPriorSynthesisChars);
+    Thoth::PlannerPromptMetrics defaultMetrics;
+    const std::string defaultPrompt =
+        defaultPrompts.buildPlanPrompt("default path goal", "", formatted, &defaultMetrics);
+    check("default path has no soft-threshold flags",
+          !defaultMetrics.rules_soft_threshold_exceeded
+              && !defaultMetrics.schema_soft_threshold_exceeded);
+    check("default path does not exceed core budget", !defaultMetrics.core_exceeds_budget);
+    check("default path keeps experience under floor",
+          !defaultMetrics.experience_dropped && defaultPrompt.find(diagnosis) != std::string::npos);
+
+    // LLMPlanner create_plan fail-closed: mock would succeed if generateCall ran.
+    {
+        std::ofstream gen(workspace / "prompt_templates" / "plan_generation.tmpl");
+        gen << makePlanTemplate(hugeRules, "{\"plan\":[]}\n");
+    }
+    auto promptsShared = std::make_shared<PromptFactory>(*memory, *rag);
+    Thoth::RobustnessMockResponses::reset();
+    const std::string mockPlan =
+        R"({"plan":[{"step_id":"retrieve-context","step_type":"RETRIEVAL","description":"Retrieve","payload":{"query":"mock-should-not-run","top_k":5}},{"step_id":"synthesize","step_type":"LLM","description":"Summarize","depends_on":["retrieve-context"],"payload":{}}]})";
+    Thoth::RobustnessMockResponses::push(mockPlan);
+    check("create_plan overflow starts with one scripted mock",
+          Thoth::RobustnessMockResponses::size() == 1);
+    LLMInterface llm(LLMBackend::Ollama, &cfg);
+    LLMPlanner planner(memory, rag, promptsShared, &llm);
+    const Plan created = planner.create_plan("core overflow create");
+    check("create_plan overflow uses fallback origin", created.plan_origin == "fallback");
+    check("create_plan overflow is RETRIEVAL then LLM only",
+          created.steps.size() == 2
+              && created.steps[0].type == StepType::RETRIEVAL
+              && created.steps[1].type == StepType::LLM
+              && created.steps[0].type != StepType::TOOL);
+    check("create_plan overflow does not call LLM (mock unused)",
+          created.steps[0].payload.value("query", "") != "mock-should-not-run");
+    check("create_plan overflow leaves scripted mock unconsumed",
+          Thoth::RobustnessMockResponses::size() == 1);
+    // Consume would leave queue empty; push another and create with default template.
+    Thoth::RobustnessMockResponses::reset();
+    fs::remove(workspace / "prompt_templates" / "plan_generation.tmpl");
+    auto okPrompts = std::make_shared<PromptFactory>(*memory, *rag);
+    Thoth::RobustnessMockResponses::push(mockPlan);
+    LLMPlanner okPlanner(memory, rag, okPrompts, &llm);
+    const Plan okPlan = okPlanner.create_plan("normal create");
+    check("normal create_plan still reaches LLM mock",
+          okPlan.plan_origin == "model"
+              && okPlan.steps[0].payload.value("query", "") == "mock-should-not-run");
+    check("normal create_plan consumes the scripted mock",
+          Thoth::RobustnessMockResponses::size() == 0);
+
+    // Revision fail-closed keeps existing plan and does not consume mock.
+    // ExecutiveController's revise path (revisions_count++ / PLAN_REVISED / IDLE)
+    // matches pre-existing revision_fallback_kept keep-existing behavior: the
+    // failed step stays FAILED, so decide_transition terminates rather than
+    // re-entering revise in a loop.
+    {
+        std::ofstream rev(workspace / "prompt_templates" / "plan_revision.tmpl");
+        rev << makeRevisionTemplate(hugeRules, "{\"plan\":[]}\n");
+    }
+    auto revPrompts = std::make_shared<PromptFactory>(*memory, *rag);
+    Plan existing = Thoth::PlanValidator::createFallbackPlan("plan-rev-1", "keep me");
+    existing.plan_origin = "model";
+    existing.steps[0].payload["query"] = "original-query";
+    existing.steps[0].status = StepStatus::FAILED;
+    existing.steps[1].status = StepStatus::PENDING;
+    Thoth::RobustnessMockResponses::reset();
+    Thoth::RobustnessMockResponses::push(mockPlan);
+    check("revision overflow starts with one scripted mock",
+          Thoth::RobustnessMockResponses::size() == 1);
+    LLMPlanner revPlanner(memory, rag, revPrompts, &llm);
+    const Plan revised = revPlanner.revise_plan(existing, nlohmann::json{{"status", "error"}});
+    check("revision overflow keeps existing plan id and query",
+          revised.plan_id == existing.plan_id
+              && revised.steps[0].payload.value("query", "") == "original-query");
+    check("revision overflow does not adopt mock query",
+          revised.steps[0].payload.value("query", "") != "mock-should-not-run");
+    check("revision overflow leaves scripted mock unconsumed (no LLM call)",
+          Thoth::RobustnessMockResponses::size() == 1);
+    check("revision overflow preserves failed-step status for termination",
+          revised.steps[0].status == StepStatus::FAILED);
+    Thoth::RobustnessMockResponses::reset();
+
+    if (hadWorkspace) {
+        setenv("THOTH_WORKSPACE_PATH", savedWorkspace.c_str(), 1);
+    } else {
+        unsetenv("THOTH_WORKSPACE_PATH");
+    }
+    fs::remove_all(workspace);
+}
+
 } // namespace
 
 int main() {
@@ -680,6 +885,7 @@ int main() {
     testObservedPayloadOrder();
     testAnubisPlannerWindowConstantsAndCompounding();
     testAcquisitionExcerptSurvivesPlannerAssembly();
+    testRulesSchemaIntegrityAndCoreOverflow();
     if (failures != 0) {
         std::cerr << failures << " trajectory injection formatting checks failed\n";
         return 1;

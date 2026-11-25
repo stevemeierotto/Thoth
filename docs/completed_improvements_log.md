@@ -1,6 +1,16 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-25 (Anubis planner windows Phases 0–2)
+Last updated: 2026-11-25 (Phase 3 Rules/Schema integrity)
+
+## 2026-11-25 — Phase 3 Rules/Schema integrity
+
+**Status:** Committed locally. Phases 4–7 not started.
+
+**Change:** Removed silent `capCoreSection` truncation of planner Rules/Schema. `kMaxRulesChars` / `kMaxSchemaChars` are soft authoring thresholds (metrics + warn logs). When assembled core (Rules+Schema+Goal) exceeds the planner application budget, `LLMPlanner` skips the LLM call: `create_plan` uses programmatic RETRIEVAL→LLM fallback; `revise_plan` keeps the existing plan. Overflow is logged (`PLANNER_CORE_EXCEEDS_BUDGET`, `core_exceeds_budget` on assembly metrics). Experience remains subordinate (`experience_dropped`). Regression asserts scripted mock queue remains unconsumed for both create and revise overflow paths.
+
+**Tests:** `trajectory_injection_format_tests` — `testRulesSchemaIntegrityAndCoreOverflow`.
+
+**Preserved:** Phases 0–2 window constants (4096/5120/16384/2048). No revision JSON shaping, chat, Docker, retrieval, ranking, or promotion changes.
 
 ## 2026-11-25 — Anubis planner information windows Phases 0–2
 
