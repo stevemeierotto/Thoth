@@ -201,12 +201,13 @@ void testMissingAndEmptyMarker() {
 }
 
 void testScoreRetentionAndLongCase() {
-    check("trajectory budget is 1536", Thoth::PlannerInjection::kMaxTrajectoryChars == 1536);
-    check("prior synthesis budget is 768", Thoth::PlannerInjection::kMaxPriorSynthesisChars == 768);
+    check("trajectory budget is 5120", Thoth::PlannerInjection::kMaxTrajectoryChars == 5120);
+    check("prior synthesis budget is 4096", Thoth::PlannerInjection::kMaxPriorSynthesisChars == 4096);
 
     const std::string evidenceStart = "CASE-TOKEN-START journal stops before login prompts";
     std::string evidence = evidenceStart;
-    evidence.append(4000, 'x');
+    // Exceed kMaxTrajectoryChars after formatting headers so the section cap still truncates.
+    evidence.append(Thoth::PlannerInjection::kMaxTrajectoryChars + 2000, 'x');
     evidence += "CASE-TOKEN-END";
     const std::string goal = std::string(kInstruction) + evidence;
     check("shared instruction is shorter than the injection budget",
@@ -239,7 +240,7 @@ void testScoreRetentionAndLongCase() {
 void testCombinedBudget() {
     const std::string evidenceStart = "CASE-TOKEN-START journal stops before login prompts";
     std::string evidence = evidenceStart;
-    evidence.append(4000, 'y');
+    evidence.append(Thoth::PlannerInjection::kMaxTrajectoryChars + 2000, 'y');
     const std::string goal = std::string(kInstruction) + evidence;
     const float score = 0.85f;
     const std::string formatted = Thoth::formatTrajectoryInjection(goal, score);
@@ -504,17 +505,112 @@ void testObservedPayloadOrder() {
               prompt.find(diagnosis) != std::string::npos);
         check("experience budget drop stays separate from the section cap",
               !metrics.experience_dropped);
-        check("trajectory section cap remains configured at 1536",
-              Thoth::PlannerInjection::kMaxTrajectoryChars == 1536);
+        check("trajectory section cap remains configured at 5120",
+              Thoth::PlannerInjection::kMaxTrajectoryChars == 5120);
 
-        // Assembly budget: core + 1536 experience must fit under kMinPlanPromptBudget.
+        // Assembly budget: leftover experience room under min budget must fit a full
+        // prior-synthesis excerpt (4096) after core Rules/Schema/Goal.
         const std::size_t coreBytes = metrics.rules_bytes + metrics.schema_bytes + metrics.goal_bytes;
-        check("core prompt bytes leave room for 1536 experience under min budget",
-              coreBytes + Thoth::PlannerInjection::kMaxTrajectoryChars
-                  < Thoth::PlannerInjection::kMinPlanPromptBudget);
+        check("core prompt bytes leave room for a full prior-synthesis excerpt under min budget",
+              Thoth::PlannerInjection::kMinPlanPromptBudget > coreBytes
+                  && (Thoth::PlannerInjection::kMinPlanPromptBudget - coreBytes)
+                         >= Thoth::PlannerInjection::kMaxPriorSynthesisChars);
         check("assembled prompt does not drop experience under min budget",
               !metrics.experience_dropped
                   && metrics.total_bytes > metrics.rules_bytes + metrics.schema_bytes);
+    }
+
+    if (hadWorkspace) {
+        setenv("THOTH_WORKSPACE_PATH", savedWorkspace.c_str(), 1);
+    } else {
+        unsetenv("THOTH_WORKSPACE_PATH");
+    }
+    fs::remove_all(workspace);
+}
+
+/**
+ * Representative ~2.5k acquisition diagnosis must survive extract → format →
+ * kMaxTrajectoryChars → buildPlanPrompt when the total budget is sufficient, and
+ * must be truncated/dropped when the assembly budget is intentionally tiny.
+ */
+void testAcquisitionExcerptSurvivesPlannerAssembly() {
+    check("prior synthesis budget is 4096",
+          Thoth::PlannerInjection::kMaxPriorSynthesisChars == 4096);
+    check("trajectory section budget is 5120",
+          Thoth::PlannerInjection::kMaxTrajectoryChars == 5120);
+
+    std::string diagnosis =
+        "The likely component responsible for removing the existing nameserver when the "
+        "VPN is activated is NetworkManager. It rewrites resolver configuration for the "
+        "tunnel interface. Verify with resolvectl status, nmcli connection show, and the "
+        "active resolv.conf contents before and after connect. Prefer restoring DNS via "
+        "NetworkManager dns= settings rather than manually editing resolv.conf.\n";
+    while (diagnosis.size() < 2500) {
+        diagnosis +=
+            "Confirm the VPN profile does not force dns=none without a replacement resolver; "
+            "document whether systemd-resolved or the VPN pushed DNS servers won the race. ";
+    }
+    check("representative diagnosis exceeds the old 768-char Apollo cap",
+          diagnosis.size() > 768 && diagnosis.size() < Thoth::PlannerInjection::kMaxPriorSynthesisChars);
+
+    const std::string extracted = Thoth::extractPriorSynthesisExcerpt(
+        sampleTrajectoryJson(diagnosis), Thoth::PlannerInjection::kMaxPriorSynthesisChars);
+    check("extract keeps the full representative diagnosis without truncation marker",
+          extracted == diagnosis && extracted.find("...(truncated)...") == std::string::npos);
+
+    const std::string goal = "Determine why activating the VPN removes the existing nameserver.";
+    const std::string formatted = Thoth::formatTrajectoryInjection(
+        goal,
+        1.0f,
+        sampleTrajectoryJson(diagnosis),
+        true,
+        Thoth::PlannerInjection::kMaxPriorSynthesisChars);
+    check("formatted block embeds the complete diagnosis",
+          formatted.find(diagnosis) != std::string::npos
+              && formatted.find("...(truncated)...") == std::string::npos);
+
+    const std::string sectionCapped =
+        Thoth::capInjectionText(formatted, Thoth::PlannerInjection::kMaxTrajectoryChars);
+    check("kMaxTrajectoryChars does not re-truncate a full enriched diagnosis block",
+          sectionCapped.find(diagnosis) != std::string::npos
+              && sectionCapped.find("...(truncated)...") == std::string::npos);
+
+    const fs::path workspace = fs::temp_directory_path() / "thoth-trajectory-excerpt-survive";
+    fs::remove_all(workspace);
+    fs::create_directories(workspace);
+    const char* previousWorkspace = std::getenv("THOTH_WORKSPACE_PATH");
+    const std::string savedWorkspace = previousWorkspace ? previousWorkspace : "";
+    const bool hadWorkspace = previousWorkspace != nullptr;
+    setenv("THOTH_WORKSPACE_PATH", workspace.string().c_str(), 1);
+
+    {
+        Config cfg;
+        cfg.database_path = (workspace / "memory.db").string();
+        auto memory = std::make_shared<Memory>(cfg);
+        auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+        auto* index = new IndexManager(engine.get());
+        auto rag = std::make_shared<RAGPipeline>(std::move(engine), index);
+        PromptFactory prompts(*memory, *rag);
+        Thoth::PlannerPromptMetrics metrics;
+        const std::string prompt =
+            prompts.buildPlanPrompt("evaluation goal", "", sectionCapped, &metrics);
+        check("sufficient-budget planner assembly keeps the complete diagnosis",
+              prompt.find(diagnosis) != std::string::npos
+                  && prompt.find("...(truncated)...") == std::string::npos);
+        check("sufficient-budget planner assembly does not drop experience",
+              !metrics.experience_dropped);
+
+        // Insufficient leftover room: same helper assemblePlannerPrompt uses when the
+        // remaining experience budget is smaller than the formatted block.
+        const std::string forcedTinyPast =
+            Thoth::capInjectionText(sectionCapped, 200);
+        check("tight leftover budget truncates the diagnosis body",
+              forcedTinyPast.find(diagnosis) == std::string::npos
+                  && forcedTinyPast.find("...(truncated)...") != std::string::npos);
+        check("tight leftover budget still keeps a mechanical-success prefix",
+              forcedTinyPast.find("MECHANICALLY SUCCESSFUL") != std::string::npos
+                  || forcedTinyPast.find("success_score") != std::string::npos
+                  || forcedTinyPast.find("[PAST EXPERIENCE") != std::string::npos);
     }
 
     if (hadWorkspace) {
@@ -536,6 +632,7 @@ int main() {
     testRelevanceGateAndMalformedFallback();
     testStage1LessonClassification();
     testObservedPayloadOrder();
+    testAcquisitionExcerptSurvivesPlannerAssembly();
     if (failures != 0) {
         std::cerr << failures << " trajectory injection formatting checks failed\n";
         return 1;
