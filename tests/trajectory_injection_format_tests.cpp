@@ -529,6 +529,52 @@ void testObservedPayloadOrder() {
 }
 
 /**
+ * Phases 0–2 Anubis planner windows: preserve committed 4096/5120 excerpt and
+ * trajectory caps; floor 16384; Goal and Strategy slots 2048 each.
+ */
+void testAnubisPlannerWindowConstantsAndCompounding() {
+    check("Phase 0: prior synthesis remains 4096",
+          Thoth::PlannerInjection::kMaxPriorSynthesisChars == 4096);
+    check("Phase 0: trajectory section remains 5120",
+          Thoth::PlannerInjection::kMaxTrajectoryChars == 5120);
+    check("Phase 1: planner min budget is 16384",
+          Thoth::PlannerInjection::kMinPlanPromptBudget == 16384);
+    check("Phase 2: goal window is 2048",
+          Thoth::PlannerInjection::kMaxGoalChars == 2048);
+    check("Phase 2: strategy window is 2048",
+          Thoth::PlannerInjection::kMaxStrategyContextChars == 2048);
+    check("plan-reuse slot unchanged at 1024",
+          Thoth::PlannerInjection::kMaxPlanReuseChars == 1024);
+
+    std::string longGoal(1800, 'G');
+    const std::string cappedGoal =
+        Thoth::capInjectionText(longGoal, Thoth::PlannerInjection::kMaxGoalChars);
+    check("1800-char goal fits Goal 2048 without truncation marker",
+          cappedGoal == longGoal && cappedGoal.find("...(truncated)...") == std::string::npos);
+
+    std::string longStrategy(1800, 'S');
+    const std::string cappedStrategy =
+        Thoth::capInjectionText(longStrategy, Thoth::PlannerInjection::kMaxStrategyContextChars);
+    check("1800-char strategy fits Strategy 2048 without truncation marker",
+          cappedStrategy == longStrategy
+              && cappedStrategy.find("...(truncated)...") == std::string::npos);
+
+    // Compounded headroom: even if Goal and Strategy slots are filled to their
+    // caps, min budget must still leave room for a full prior-synthesis excerpt.
+    const std::size_t reservedCoreGuess =
+        Thoth::PlannerInjection::kMaxRulesChars + Thoth::PlannerInjection::kMaxSchemaChars
+        + Thoth::PlannerInjection::kMaxGoalChars + 64; // section labels
+    check("min budget leaves room for full prior-synthesis after max Rules/Schema/Goal",
+          Thoth::PlannerInjection::kMinPlanPromptBudget > reservedCoreGuess
+              && (Thoth::PlannerInjection::kMinPlanPromptBudget - reservedCoreGuess)
+                     >= Thoth::PlannerInjection::kMaxPriorSynthesisChars);
+    check("min budget leaves room for Strategy 2048 plus prior-synthesis after modest core",
+          Thoth::PlannerInjection::kMinPlanPromptBudget
+              >= (800 + Thoth::PlannerInjection::kMaxStrategyContextChars
+                  + Thoth::PlannerInjection::kMaxPriorSynthesisChars));
+}
+
+/**
  * Representative ~2.5k acquisition diagnosis must survive extract → format →
  * kMaxTrajectoryChars → buildPlanPrompt when the total budget is sufficient, and
  * must be truncated/dropped when the assembly budget is intentionally tiny.
@@ -632,6 +678,7 @@ int main() {
     testRelevanceGateAndMalformedFallback();
     testStage1LessonClassification();
     testObservedPayloadOrder();
+    testAnubisPlannerWindowConstantsAndCompounding();
     testAcquisitionExcerptSurvivesPlannerAssembly();
     if (failures != 0) {
         std::cerr << failures << " trajectory injection formatting checks failed\n";

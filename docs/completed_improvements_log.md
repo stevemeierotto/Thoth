@@ -1,6 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-10-19 (Phase 9B, Phase 10, and this completed-work log committed)
+Last updated: 2026-11-25 (Anubis planner windows Phases 0–2)
+
+## 2026-11-25 — Anubis planner information windows Phases 0–2
+
+**Status:** Committed locally (Phases 0–2). Phases 3–7 (Rules/Schema integrity, revision shaping, chat restore, compose) not started.
+
+**Scope (approved Phases 0–2 only):**
+
+- **Phase 0:** Preserved committed `kMaxPriorSynthesisChars=4096` and `kMaxTrajectoryChars=5120` and their regression asserts.
+- **Phase 1:** `kMinPlanPromptBudget` raised **8192 → 16384** (`planner_injection_config.h`); plugin sync already uses this floor.
+- **Phase 2:** `kMaxGoalChars` **1024 → 2048**; `kMaxStrategyContextChars` **512 → 2048**. Plan-reuse slot remains 1024. No change to retrieval, ranking, promotion, Rules/Schema truncation, revision, chat, or Docker.
+
+**Tests:** `trajectory_injection_format_tests` — new `testAnubisPlannerWindowConstantsAndCompounding`; existing 4096/5120 and assembly/`experience_dropped` coverage retained.
+
+**Out of scope this change:** Rules/Schema handling, revision JSON, `chat_max_context_chars`, compose `n_ctx`, EGAR ranking/promotion.
 
 ## 2026-10-19 — Phase 10 recovery checkpoint committed
 
