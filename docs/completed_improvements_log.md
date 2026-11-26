@@ -1,10 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-26 (Phase 6 chat budget restore committed; Phase 5 accepted; Phase 7 not started)
+Last updated: 2026-11-26 (Phase 7 compose chat n_ctx 8192 committed)
+
+## 2026-11-26 — Phase 7 compose chat n_ctx aligned to Anubis
+
+**Status:** Committed locally. Running inference service not modified by this commit.
+
+**Change:** Default Compose chat `llama-server` `-c` raised **2048 → 8192** via `${LLAMA_CHAT_CTX:-8192}` in `docker-compose.yml`, matching Phase 5 verified Anubis capacity. Documented in `docker/README.md` and `docker/embed.env.example`. Embedding server `-c` **512** unchanged. `compose.token-char.yml` already used 8192; P100 overlay does not set chat `-c` (Anubis is external). No engine/code, ranking, or EGAR changes.
+
+**Validation:** `docker compose config` (base and with P100 / token-char overlays) — no container recreate or restart.
+
+**Ops note:** Existing CPU `llama-server` containers keep their previous `n_ctx` until recreated. Hosts that relied on 2048 may need more RAM/VRAM at 8192; override with `LLAMA_CHAT_CTX` if required.
 
 ## 2026-11-26 — Phase 6 restore chat_max_context_chars
 
-**Status:** Committed locally. Phase 5 verification accepted. Phase 7 (compose `n_ctx`) not started.
+**Status:** Committed locally. Phase 5 verification accepted. Phase 7 compose `n_ctx` committed.
 
 **Change:** Restored `Config::chat_max_context_chars` default **16384**, independent of generation `max_tokens` / `ChatPrompt::kChatMaxTokens` (**512**). `CommandProcessor::syncPromptConfig` syncs `PromptFactory::PromptConfig::maxContextLength` from `chat_max_context_chars` (non-positive falls back to `kDefaultChatMaxContextChars`). `PromptConfig::maxContextLength` default raised **4000 → 16384**. JSON load/save/get/set wired. Existing RAG fit/`buildChatPrompt` budget machinery reused; inference overflow / generation ceiling paths untouched. No Docker, runtime context, retrieval ranking, or EGAR changes. Planner Phases 0–3 constants preserved.
 
@@ -14,11 +24,11 @@ Last updated: 2026-11-26 (Phase 6 chat budget restore committed; Phase 5 accepte
 
 ## 2026-11-25 — Phase 5 Anubis live n_ctx verification (accepted)
 
-**Status:** Verification accepted 2026-11-26. No code change in Phase 5. Live Anubis slot `n_ctx` observed at **8192** (compose remains historical; not updated here).
+**Status:** Verification accepted 2026-11-26. No code change in Phase 5. Live Anubis slot `n_ctx` observed at **8192**. Repository Compose default aligned in Phase 7.
 
 ## 2026-11-25 — Phase 3 Rules/Schema integrity
 
-**Status:** Committed locally. Phase 4 deferred; Phase 5 accepted; Phase 6 committed; Phase 7 not started.
+**Status:** Committed locally. Phase 4 deferred; Phase 5 accepted; Phase 6 committed; Phase 7 committed.
 
 **Change:** Removed silent `capCoreSection` truncation of planner Rules/Schema. `kMaxRulesChars` / `kMaxSchemaChars` are soft authoring thresholds (metrics + warn logs). When assembled core (Rules+Schema+Goal) exceeds the planner application budget, `LLMPlanner` skips the LLM call: `create_plan` uses programmatic RETRIEVAL→LLM fallback; `revise_plan` keeps the existing plan. Overflow is logged (`PLANNER_CORE_EXCEEDS_BUDGET`, `core_exceeds_budget` on assembly metrics). Experience remains subordinate (`experience_dropped`). Regression asserts scripted mock queue remains unconsumed for both create and revise overflow paths.
 

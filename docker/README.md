@@ -60,6 +60,7 @@ Chat and embeddings use **separate GGUF files** on the shared `llama-models` vol
 | Variable | Default | Role |
 |----------|---------|------|
 | `LLAMA_CHAT_MODEL` | `/models/chat.gguf` | Chat / completion model path inside volume |
+| `LLAMA_CHAT_CTX` | `8192` | Chat `llama-server` `-c` / `n_ctx` (aligned with verified Anubis capacity) |
 | `LLAMA_EMBED_MODEL` | `/models/nomic-embed-text.gguf` | Embedding model path inside volume |
 | `OLLAMA_MODEL` | `chat` | API model name passed to llama-server for chat |
 | `OLLAMA_EMBED_MODEL` | `nomic-embed-text` | API model name passed for embeddings (also `THOTH_EMBEDDING_MODEL`) |
@@ -105,6 +106,7 @@ Example `.env` (optional, do not commit secrets):
 ```bash
 THOTH_ENGINE_PUBLISH_PORT=8090
 LLAMA_CHAT_MODEL=/models/qwen2.5-3b-instruct-q4_k_m.gguf
+# LLAMA_CHAT_CTX=8192   # optional; compose default is already 8192
 LLAMA_EMBED_MODEL=/models/nomic-embed-text.gguf
 OLLAMA_MODEL=chat
 OLLAMA_EMBED_MODEL=nomic-embed-text
