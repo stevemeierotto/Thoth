@@ -1,10 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-25 (Phase 3 Rules/Schema integrity)
+Last updated: 2026-11-26 (Phase 6 chat budget restore committed; Phase 5 accepted; Phase 7 not started)
+
+## 2026-11-26 — Phase 6 restore chat_max_context_chars
+
+**Status:** Committed locally. Phase 5 verification accepted. Phase 7 (compose `n_ctx`) not started.
+
+**Change:** Restored `Config::chat_max_context_chars` default **16384**, independent of generation `max_tokens` / `ChatPrompt::kChatMaxTokens` (**512**). `CommandProcessor::syncPromptConfig` syncs `PromptFactory::PromptConfig::maxContextLength` from `chat_max_context_chars` (non-positive falls back to `kDefaultChatMaxContextChars`). `PromptConfig::maxContextLength` default raised **4000 → 16384**. JSON load/save/get/set wired. Existing RAG fit/`buildChatPrompt` budget machinery reused; inference overflow / generation ceiling paths untouched. No Docker, runtime context, retrieval ranking, or EGAR changes. Planner Phases 0–3 constants preserved.
+
+**Tests:** `thoth-chat-context-budget-tests` — defaults independence, JSON round-trip, sync vs `max_tokens*4`, assembly under 16384 / small budget. Dependent rebuild also covers `thoth-trajectory-injection-format-tests`, `thoth-synthesis-output-guard-tests`, and `thoth-synthesis-prompt-tests`.
+
+**ABI note (investigation accepted):** A pre-existing `thoth-synthesis-output-guard-tests` binary (mtime 2026-11-22) segfaulted (exit 139) after Phase 6 rebuilt `libbasic_agent.so`. Root cause: `Config` layout change (`chat_max_context_chars` inserted before `max_results`) made the stale test binary ABI-incompatible with the new shared library — gdb showed `max_results == 16384` (misread of the new field) and crash in `testExecuteLlmRejectsRepetitiveResponse` / `runExecuteStepCase`. Not a Phase 6 chat-budget logic defect and not caused by unrelated uncommitted synthesis/workflow edits. Fresh rebuild of the guard test against the current library **PASS**; preserved stale binary still **SIGSEGV**. Dependent targets that compile against `Config` must be rebuilt after this field insert.
+
+## 2026-11-25 — Phase 5 Anubis live n_ctx verification (accepted)
+
+**Status:** Verification accepted 2026-11-26. No code change in Phase 5. Live Anubis slot `n_ctx` observed at **8192** (compose remains historical; not updated here).
 
 ## 2026-11-25 — Phase 3 Rules/Schema integrity
 
-**Status:** Committed locally. Phases 4–7 not started.
+**Status:** Committed locally. Phase 4 deferred; Phase 5 accepted; Phase 6 committed; Phase 7 not started.
 
 **Change:** Removed silent `capCoreSection` truncation of planner Rules/Schema. `kMaxRulesChars` / `kMaxSchemaChars` are soft authoring thresholds (metrics + warn logs). When assembled core (Rules+Schema+Goal) exceeds the planner application budget, `LLMPlanner` skips the LLM call: `create_plan` uses programmatic RETRIEVAL→LLM fallback; `revise_plan` keeps the existing plan. Overflow is logged (`PLANNER_CORE_EXCEEDS_BUDGET`, `core_exceeds_budget` on assembly metrics). Experience remains subordinate (`experience_dropped`). Regression asserts scripted mock queue remains unconsumed for both create and revise overflow paths.
 

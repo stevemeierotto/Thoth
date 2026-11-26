@@ -135,6 +135,21 @@ set_tests_properties(thoth-trajectory-injection-format-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+
+add_executable(thoth-chat-context-budget-tests chat_context_budget_tests.cpp)
+target_include_directories(thoth-chat-context-budget-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-chat-context-budget-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-chat-context-budget-tests COMMAND thoth-chat-context-budget-tests)
+set_tests_properties(thoth-chat-context-budget-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
+
 add_executable(thoth-embed-safety-tests embed_safety_tests.cpp)
 target_include_directories(thoth-embed-safety-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
