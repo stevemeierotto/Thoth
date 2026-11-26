@@ -1,6 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-26 (Phase 7 compose chat n_ctx 8192 committed)
+Last updated: 2026-11-26 (EGAR Stage 1 experience capture committed)
+
+## 2026-11-26 — EGAR Stage 1 experience capture
+
+**Status:** Committed locally (engine + parent). No push. Stage 2 not started.
+
+**Change:** Additive capture on existing `Trajectory` / `Plan` / `RecordedStep` envelopes — no parallel episode store, schema migration, or retrieval ranking/promotion changes. Prompt-delivered `included_evidence` refs (same inclusion loop as synthesis truncation); planner `observed_planner_context` selected vs delivered plus `inference_delivery` (assembled experience ≠ successful model inference); forward-only reflection `predecessor_*` on successors with `reflection_observed` / mechanical completion on history write; `verified_outcome` omitted; conclusions tagged `model_generated`.
+
+**Engine:** `1a639317779642095a03dc60f8573c3a83200418` on `fix/g1e-trajectory-default` (`experience_capture.h`, Plan/Trajectory capture fields, workflow evidence refs, planner stamp, executive reflection linkage).
+
+**Tests:** `thoth-egar-stage1-capture-tests` — truncation/resolvable refs, selected-vs-delivered, epistemic labels, reflection forward link + resume, legacy load. Adjacent rebuilds: reflection-recovery, trajectory-injection-format, synthesis-prompt.
+
+**Isolation:** Mixed working-tree files (`workflow_engine`, `executive_controller`, `plan` serde extras, parent `CMakeLists`) selectively staged so Stage 1 does not include EV-1 / fixed-plan / synthesis-injection / embedding-deadlock work.
 
 ## 2026-11-26 — Phase 7 compose chat n_ctx aligned to Anubis
 

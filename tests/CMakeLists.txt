@@ -135,6 +135,20 @@ set_tests_properties(thoth-trajectory-injection-format-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-egar-stage1-capture-tests egar_stage1_capture_tests.cpp)
+target_include_directories(thoth-egar-stage1-capture-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-egar-stage1-capture-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-egar-stage1-capture-tests COMMAND thoth-egar-stage1-capture-tests)
+set_tests_properties(thoth-egar-stage1-capture-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
+
 
 add_executable(thoth-chat-context-budget-tests chat_context_budget_tests.cpp)
 target_include_directories(thoth-chat-context-budget-tests PRIVATE
