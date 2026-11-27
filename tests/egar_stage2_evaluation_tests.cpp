@@ -215,6 +215,8 @@ void testAutonomousInferAndFailClosed() {
         "\"learning_value\":{\"polarity\":\"positive\",\"confidence\":\"low\","
         "\"rationale\":\"reusable pattern\"}}";
     Thoth::RobustnessMockResponses::push(good);
+    // Separate Stage 3.1 skeleton extraction call (honest empty).
+    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     expect(runSuccessfulPlan(memory, config, "p-auto", "s2-auto", &llm),
            "auto: traj durable");
@@ -249,6 +251,8 @@ void testAutonomousInferAndFailClosed() {
     auto memory2 = std::make_shared<Memory>(config2);
     LLMInterface llm2(LLMBackend::Ollama, &config2);
     Thoth::RobustnessMockResponses::push("not-json-at-all");
+    // Skeleton call is independent; also fail-closed.
+    Thoth::RobustnessMockResponses::push("also-not-json");
     expect(runSuccessfulPlan(memory2, config2, "p-fail", "s2-fail", &llm2),
            "fail: traj durable");
     traj = loadTraj(*memory2, "traj-p-fail");

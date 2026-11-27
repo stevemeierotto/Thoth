@@ -1,10 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-27 (EGAR Stage 2 experience evaluation committed)
+Last updated: 2026-11-27 (EGAR Stage 3.1 skeleton extraction verified)
+
+## 2026-11-27 — EGAR Stage 3 Increment 1: reasoning skeleton extraction
+
+**Status:** Engine committed locally (ab4348f). Stage 1–3 regression suites PASS. No push. No StrategyEngine, cross-experience accumulation, promotion, runtime injection, Scientific Mode, retrieval, or ranking changes.
+
+**Change:** Additive `capture.reasoning_skeletons` on trajectory envelopes. Separate budgeted `generateCall` (`experience_skeleton`) after Stage 2 assessment — does not combine JSON with Stage 2 axes. Every history-stored experience is eligible (including unsuccessful). Open-ended `structure` / summary (no method vocabulary). Mechanical evidence-ref validation only; semantic grounding marked provisional. Honest empty `reasoning_skeletons:[]` → `status=provisional` with empty list. Idempotent `skeleton_extract:` / `skeleton_extract_failed:` keys independent of Stage 2 infer keys so interrupted skeleton saves recover without disturbing completed assessments. Persistence via existing `saveTrajectoryEvaluationJson`.
+
+**Tests:** `thoth-egar-stage3-skeleton-tests`. Stage 1 and Stage 2 suites required for compatibility (Stage 2 mocks updated for the extra generation call).
+
+**Limitations:** Interrupted extraction recovers on evaluator re-entry; no automatic startup scan for orphaned extractions. Live 7B extraction quality remains unverified.
 
 ## 2026-11-27 — EGAR Stage 2 experience evaluation (refined corrections)
 
-**Status:** Committed locally (engine + parent). No push. No CM2, Stage 3, retrieval, ranking, or promotion changes.
+**Status:** Committed locally (engine + parent). No push. Stage 3.1 extraction implemented separately (see above). No CM2, retrieval, ranking, or promotion changes.
 
 **Change:** Additive `capture.evaluation` on trajectory envelopes. Mechanical `success_score` unchanged and never treated as outcome quality / learning value. Both axes stamp `unevaluated` at history store. Autonomous `generateCall` (never verified) assesses provisional outcome + learning. CM1 user feedback / verified labels are durable observational evidence: transactional outcome merge only; learning is **not** auto-assigned from CM1 mappers. Learning-value updates use the same autonomous evaluator via `Memory::runPendingLearningReevaluations` with budgeted episode context and **accumulated** CM1 evidence (plus prior assessments), not only the newest event. Evidence-key idempotency blocks redundant reevaluation; failed reevaluation records `autonomous_reeval_failed:*` without rolling back CM1; interrupted evaluation saves leave no durable reeval marker so the next run recovers. Contradictory verified assessments preserve both history entries, keep latest verified polarity, and set `verified_conflict` (does **not** invent `polarity=mixed`). Prompt assembly reuses synthesis fill-until-budget (`Config::synthesis_max_context_chars` / `kEvalMinBudgetChars=8192`); optional body truncates with `eval_context_truncated`; mandatory-core overflow skips inference fail-soft. Eval char floor fits Anubis chat `n_ctx=8192` tokens.
 
