@@ -1,10 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-26 (EGAR Stage 1 experience capture committed)
+Last updated: 2026-11-27 (EGAR Stage 2 experience evaluation committed)
+
+## 2026-11-27 — EGAR Stage 2 experience evaluation (refined corrections)
+
+**Status:** Committed locally (engine + parent). No push. No CM2, Stage 3, retrieval, ranking, or promotion changes.
+
+**Change:** Additive `capture.evaluation` on trajectory envelopes. Mechanical `success_score` unchanged and never treated as outcome quality / learning value. Both axes stamp `unevaluated` at history store. Autonomous `generateCall` (never verified) assesses provisional outcome + learning. CM1 user feedback / verified labels are durable observational evidence: transactional outcome merge only; learning is **not** auto-assigned from CM1 mappers. Learning-value updates use the same autonomous evaluator via `Memory::runPendingLearningReevaluations` with budgeted episode context and **accumulated** CM1 evidence (plus prior assessments), not only the newest event. Evidence-key idempotency blocks redundant reevaluation; failed reevaluation records `autonomous_reeval_failed:*` without rolling back CM1; interrupted evaluation saves leave no durable reeval marker so the next run recovers. Contradictory verified assessments preserve both history entries, keep latest verified polarity, and set `verified_conflict` (does **not** invent `polarity=mixed`). Prompt assembly reuses synthesis fill-until-budget (`Config::synthesis_max_context_chars` / `kEvalMinBudgetChars=8192`); optional body truncates with `eval_context_truncated`; mandatory-core overflow skips inference fail-soft. Eval char floor fits Anubis chat `n_ctx=8192` tokens.
+
+**Deferred confidence estimator (explicit):** No active answer-time / goal-confidence estimator is implemented. CM1 remains `estimator_status=none_active`. CM2 is out of scope. Surprise / learning-from-prior-confidence awaits a durable prior confidence signal and a separate approved design. Stage 2 confidence strings on axes are categorical model/label fields only — not an estimator.
+
+**Engine:** `5cabb861f25a16c15f42de4590eb4ceedf4f1583` on `fix/g1e-trajectory-default`. Parent commit records the gitlink, Stage 2 regressions, and this log entry.
+
+**Tests:** `thoth-egar-stage2-evaluation-tests` — unevaluated init, autonomous infer/fail-closed, CM1 atomic/idempotent/reconcile, verified conflict vs genuine mixed, budget truncation/core overflow + Anubis floor, learning reeval idempotent + fail-safe, late-evidence reconcile→reeval, interrupted-reeval recovery. Stage 1 suite required for compatibility.
+
+**Preserved:** Unrelated working-tree work (fixed-plan, embedding-deadlock, synthesis/workflow, EV-1 docs) left uncommitted.
 
 ## 2026-11-26 — EGAR Stage 1 experience capture
 
-**Status:** Committed locally (engine + parent). No push. Stage 2 not started.
+**Status:** Committed locally (engine + parent). No push. Stage 2 evaluation committed separately (see 2026-11-27).
 
 **Change:** Additive capture on existing `Trajectory` / `Plan` / `RecordedStep` envelopes — no parallel episode store, schema migration, or retrieval ranking/promotion changes. Prompt-delivered `included_evidence` refs (same inclusion loop as synthesis truncation); planner `observed_planner_context` selected vs delivered plus `inference_delivery` (assembled experience ≠ successful model inference); forward-only reflection `predecessor_*` on successors with `reflection_observed` / mechanical completion on history write; `verified_outcome` omitted; conclusions tagged `model_generated`.
 
