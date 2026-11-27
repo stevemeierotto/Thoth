@@ -249,6 +249,19 @@ set_tests_properties(thoth-synthesis-output-guard-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+
+add_executable(thoth-generate-call-chat-routing-tests generate_call_chat_routing_tests.cpp)
+target_include_directories(thoth-generate-call-chat-routing-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+)
+target_link_libraries(thoth-generate-call-chat-routing-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-generate-call-chat-routing-tests COMMAND thoth-generate-call-chat-routing-tests)
+set_tests_properties(thoth-generate-call-chat-routing-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-cm1-tests cm1_telemetry_tests.cpp)
 target_include_directories(thoth-cm1-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

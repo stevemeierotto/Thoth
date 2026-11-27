@@ -3440,11 +3440,8 @@ public:
         return result;
     }
 
-    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest&) override {
-        Thoth::InferenceGenerateResult result;
-        result.ok = false;
-        result.error = "EgarLoopInferenceClient does not serve chat";
-        return result;
+    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest& request) override {
+        return generate(Thoth::chatRequestAsGenerateRequest(request));
     }
 
     Thoth::InferenceEmbedResult embed(const Thoth::InferenceEmbedRequest&) override {
@@ -3505,11 +3502,8 @@ public:
         return result;
     }
 
-    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest&) override {
-        Thoth::InferenceGenerateResult result;
-        result.ok = false;
-        result.error = "SpineChainInferenceClient does not serve chat";
-        return result;
+    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest& request) override {
+        return generate(Thoth::chatRequestAsGenerateRequest(request));
     }
 
     Thoth::InferenceEmbedResult embed(const Thoth::InferenceEmbedRequest&) override {
@@ -3571,11 +3565,8 @@ public:
         return result;
     }
 
-    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest&) override {
-        Thoth::InferenceGenerateResult result;
-        result.ok = false;
-        result.error = "SpineFailureInferenceClient does not serve chat";
-        return result;
+    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest& request) override {
+        return generate(Thoth::chatRequestAsGenerateRequest(request));
     }
 
     Thoth::InferenceEmbedResult embed(const Thoth::InferenceEmbedRequest&) override {
@@ -3654,11 +3645,8 @@ public:
         return result;
     }
 
-    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest&) override {
-        Thoth::InferenceGenerateResult result;
-        result.ok = false;
-        result.error = "SpineRevisionInferenceClient does not serve chat";
-        return result;
+    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest& request) override {
+        return generate(Thoth::chatRequestAsGenerateRequest(request));
     }
 
     Thoth::InferenceEmbedResult embed(const Thoth::InferenceEmbedRequest&) override {

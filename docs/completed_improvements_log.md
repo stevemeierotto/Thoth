@@ -1,6 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-27 (EGAR Stage 3.1 skeleton extraction verified)
+Last updated: 2026-11-27 (generateCall chat-formatting correction committed locally; not pushed)
+
+## 2026-11-27 — Shared `generateCall` native chat formatting
+
+**Status:** Engine + parent committed locally. No push. No prompt/parser/structured-output/lifecycle changes. No service restart. Production `memory.db` unchanged. Provenance not repaired in this increment.
+
+**Engine:** `6a3d212e7b8b8ca111d210ae61f7adcb2cdf252e` on `fix/g1e-trajectory-default`.
+
+**Change:** Default `LLMInterface::generateCall` routes through existing `/v1/chat/completions` as a single unchanged `user` message (server native chat template). Caller stops/temp/timeout/max_tokens/seed preserved. CM1 `discoveryMustYield` + chat timeout parity added. Ollama / `THOTH_GENERATE_CALL_INFERENCE_MODE=completions` selected **before** inference (no post-failure completions retry). `MockInferenceClient` bridges `generateChat`→`generate` for legacy tests; dedicated `thoth-generate-call-chat-routing-tests` assert routing without that bridge.
+
+**Verification:** Isolated tree (parent `7328740` + engine `ab4348f` + this patch only): routing 7/7 PASS; synthesis-guard, cm1-telemetry, cm1-twin, egar-stage3-skeleton, embed-safety PASS. Isolated live Anubis verify PASS (planning, synthesis, Stage2 durable, Stage3.1 durable, conversational `queryDetailedChat`). Full `thoth-core-tests` on that isolate: 1 failure in `testExperienceProvenance` (2 checks) — **identical failure on clean HEAD without this patch**; pre-existing, out of scope here.
+
+**Tests:** `thoth-generate-call-chat-routing-tests`; fake-client bridges in core/EGAR/CM1 suites.
 
 ## 2026-11-27 — EGAR Stage 3 Increment 1: reasoning skeleton extraction
 

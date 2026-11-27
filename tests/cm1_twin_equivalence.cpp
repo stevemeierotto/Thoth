@@ -17,6 +17,7 @@
 #include "file_handler.h"
 #include "index_manager.h"
 #include "inference_client.h"
+#include "mock_inference_client.h"
 #include "llm_interface.h"
 #include "llm_planner.h"
 #include "memory.h"
@@ -131,11 +132,8 @@ public:
         return result;
     }
 
-    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest&) override {
-        Thoth::InferenceGenerateResult result;
-        result.ok = false;
-        result.error = "TwinFakeClient does not serve chat";
-        return result;
+    Thoth::InferenceGenerateResult generateChat(const Thoth::InferenceChatRequest& request) override {
+        return generate(Thoth::chatRequestAsGenerateRequest(request));
     }
 
     Thoth::InferenceEmbedResult embed(const Thoth::InferenceEmbedRequest&) override {
