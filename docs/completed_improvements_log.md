@@ -1,6 +1,26 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-27 (generateCall chat-formatting correction committed locally; not pushed)
+Last updated: 2026-11-28 (synthesis-context: trajectory injection, LLM continuity, footer/stop; committed locally; not pushed)
+
+## 2026-11-28 — Synthesis context: trajectory injection, LLM→LLM continuity, footer and stop controls
+
+**Status:** Engine + parent committed locally. No push. No deploy. Trajectory injection remains **disabled by default**. No planner/retrieval/G/C/T/Scientific Mode/EGAR Stage 2–3.1 changes.
+
+**Engine:** `e4002f886733326af7707ea1dbe52a93aee30be4` on `fix/g1e-trajectory-default` (`workflow_engine.cpp` only).
+
+**Change:**
+- Optional synthesis trajectory injection via `THOTH_SYNTHESIS_TRAJECTORY_INJECTION=off|on|sham` (unset/empty/unknown → **off**). Evidence budget never shrinks for experience; experience is leftover-budget subordinate.
+- In-episode LLM→LLM continuity: later LLM steps may receive provisional prior LLM conclusions from `prior_steps`, labeled model-generated; conflict guidance requires examining evidence and reconsidering rather than auto-accepting either source. Provenance records `full|partial|omitted` delivery with `content_sha256` of the full source and `delivered_chars` of the prompt prefix. Single-LLM prompts stay byte-identical when no prior LLM text exists.
+- `THOTH_SYNTHESIS_FOOTER_VARIANT=legacy|revised` — unset/unknown → **revised**.
+- `THOTH_SYNTHESIS_STOP_ON_ANSWER=1` forwards `{"\nStop."}` stop sequences; unset/other → empty (production default).
+
+**Verification:** Isolated submodule (only `workflow_engine.cpp`) + commit-isolated `synthesis_output_guard_tests` (stop/incomplete result-path coverage; metrics-propagation test excluded). Suites PASS: `thoth-synthesis-output-guard-tests`, `thoth-synthesis-prompt-tests`, `thoth-trajectory-injection-format-tests`, `thoth-egar-stage1-capture-tests`.
+
+**Tests:** `thoth-synthesis-prompt-tests` (footer, trajectory injection, continuity incl. exact partial prefix + Memory SQLite reload); `thoth-synthesis-output-guard-tests` (stop-on-answer + executeLLM incomplete flags); adjacent Stage 1 / trajectory-injection-format.
+
+**Limitations:** Continuity injects all prior successful LLM conclusions (not dependency-scoped). Partial delivery has no separate delivered-slice hash. Controller→cognitive-metrics propagation of `synthesis_output_incomplete` remains uncommitted with its guard regression. Heavy retrieval can omit or truncate intermediate conclusions by design (evidence priority).
+
+**Preserved uncommitted:** Metrics propagation (`plan`/`executive`/`cognitive_metrics`), fixed-plan, embedding-deadlock, EV-1 docs/log entry, CMake EV-1/fixed-plan targets, and the metrics-dependent `testControllerPropagatesIncompleteToCognitiveMetrics` working-tree test.
 
 ## 2026-11-27 — Shared `generateCall` native chat formatting
 

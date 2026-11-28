@@ -95,6 +95,7 @@ struct EnvSnapshot {
     const char* test_suite = nullptr;
     const char* workspace = nullptr;
     const char* logs = nullptr;
+    const char* synth_stop = nullptr;
     std::string root;
 
     EnvSnapshot() {
@@ -102,6 +103,7 @@ struct EnvSnapshot {
         test_suite = std::getenv("THOTH_TEST_SUITE_DEV");
         workspace = std::getenv("THOTH_WORKSPACE_PATH");
         logs = std::getenv("THOTH_LOGS_PATH");
+        synth_stop = std::getenv("THOTH_SYNTHESIS_STOP_ON_ANSWER");
         root = "/tmp/thoth-synth-guard-" +
                std::to_string(
                    std::chrono::steady_clock::now().time_since_epoch().count());
@@ -112,6 +114,8 @@ struct EnvSnapshot {
         // Real generateCall path — these env flags would bypass the guard.
         unsetenv("THOTH_MOCK_LLM");
         unsetenv("THOTH_TEST_SUITE_DEV");
+        // Production default for synthesis stop control.
+        unsetenv("THOTH_SYNTHESIS_STOP_ON_ANSWER");
     }
 
     ~EnvSnapshot() {
@@ -119,6 +123,7 @@ struct EnvSnapshot {
         restore("THOTH_TEST_SUITE_DEV", test_suite);
         restore("THOTH_WORKSPACE_PATH", workspace);
         restore("THOTH_LOGS_PATH", logs);
+        restore("THOTH_SYNTHESIS_STOP_ON_ANSWER", synth_stop);
         std::error_code ec;
         std::filesystem::remove_all(root, ec);
     }
@@ -142,17 +147,20 @@ PlanStep makeLlmStep() {
     return step;
 }
 
-std::unique_ptr<Thoth::MockInferenceClient> makeClient(std::string response) {
+std::unique_ptr<Thoth::MockInferenceClient> makeClient(std::string response,
+                                                      std::string finish_reason = "length") {
     auto client = std::make_unique<Thoth::MockInferenceClient>();
-    client->on_generate = [response = std::move(response)](const Thoth::InferenceGenerateRequest&) {
+    client->on_generate = [response = std::move(response),
+                           finish_reason = std::move(finish_reason)](
+                              const Thoth::InferenceGenerateRequest&) {
         Thoth::InferenceGenerateResult out;
         out.ok = true;
         out.text = response;
-        out.finish_reason = "length";
+        out.finish_reason = finish_reason;
         out.provider_usage_reported = true;
         out.token_usage.prompt_tokens = 100;
-        out.token_usage.completion_tokens = 512;
-        out.token_usage.total_tokens = 612;
+        out.token_usage.completion_tokens = (finish_reason == "length") ? 512 : 200;
+        out.token_usage.total_tokens = out.token_usage.prompt_tokens + out.token_usage.completion_tokens;
         return out;
     };
     client->on_embed = [](const Thoth::InferenceEmbedRequest& req) {
@@ -309,12 +317,17 @@ bool testExecuteLlmWiresGuard() {
     return true;
 }
 
-bool runExecuteStepCase(const std::string& response, bool expect_success, const char* label) {
+bool runExecuteStepCase(const std::string& response,
+                        bool expect_success,
+                        const char* label,
+                        const std::string& finish_reason = "length",
+                        bool expect_incomplete = false,
+                        const std::string& expect_finish_reason = "") {
     EnvSnapshot env;
     Config cfg;
     cfg.database_path = env.root + "/metrics.db";
     LLMInterface llm(LLMBackend::Ollama, &cfg);
-    llm.setInferenceClientForTests(makeClient(response));
+    llm.setInferenceClientForTests(makeClient(response, finish_reason));
 
     auto tools = std::make_shared<ToolRegistry>();
     auto metrics = std::make_shared<Thoth::StepMetricsRepository>(cfg.database_path);
@@ -339,17 +352,62 @@ bool runExecuteStepCase(const std::string& response, bool expect_success, const 
             return false;
         }
     }
+    if (!expect_finish_reason.empty()) {
+        const std::string got_fr = result.data.value("finish_reason", "");
+        if (got_fr != expect_finish_reason) {
+            std::cerr << label << ": expected finish_reason=" << expect_finish_reason
+                      << " got " << got_fr << "\n";
+            return false;
+        }
+        const bool got_incomplete = result.data.value("synthesis_output_incomplete", false);
+        if (got_incomplete != expect_incomplete) {
+            std::cerr << label << ": expected synthesis_output_incomplete=" << expect_incomplete
+                      << " got " << got_incomplete << "\n";
+            return false;
+        }
+    }
+    if (expect_success) {
+        const std::string body = result.data.contains("data") && result.data["data"].is_object()
+            ? result.data["data"].value("response", "")
+            : "";
+        if (body != response) {
+            std::cerr << label << ": response text was not preserved\n";
+            return false;
+        }
+    }
     return true;
 }
 
 bool testExecuteLlmRejectsRepetitiveResponse() {
     return runExecuteStepCase(makeInstructionLoop(20), false,
-                              "testExecuteLlmRejectsRepetitiveResponse");
+                              "testExecuteLlmRejectsRepetitiveResponse",
+                              "length",
+                              true,
+                              "length");
 }
 
 bool testExecuteLlmAcceptsDiagnosticResponse() {
     return runExecuteStepCase(makeDiagnosticAnswer(), true,
-                              "testExecuteLlmAcceptsDiagnosticResponse");
+                              "testExecuteLlmAcceptsDiagnosticResponse",
+                              "stop",
+                              false,
+                              "stop");
+}
+
+bool testExecuteLlmLengthMarksIncompleteButSucceeds() {
+    return runExecuteStepCase(makeDiagnosticAnswer(), true,
+                              "testExecuteLlmLengthMarksIncompleteButSucceeds",
+                              "length",
+                              true,
+                              "length");
+}
+
+bool testExecuteLlmStopMarksComplete() {
+    return runExecuteStepCase(makeDiagnosticAnswer(), true,
+                              "testExecuteLlmStopMarksComplete",
+                              "stop",
+                              false,
+                              "stop");
 }
 
 bool testControllerRejectsRepetitiveAsReusableExperience() {
@@ -462,6 +520,116 @@ bool testControllerRejectsRepetitiveAsReusableExperience() {
     return true;
 }
 
+bool runStopSequenceCaptureCase(const char* env_value,
+                                const std::vector<std::string>& expect_stops,
+                                const char* label,
+                                const std::string& finish_reason = "stop",
+                                bool expect_incomplete = false) {
+    EnvSnapshot env;
+    if (env_value == nullptr) {
+        unsetenv("THOTH_SYNTHESIS_STOP_ON_ANSWER");
+    } else {
+        setenv("THOTH_SYNTHESIS_STOP_ON_ANSWER", env_value, 1);
+    }
+
+    Config cfg;
+    cfg.database_path = env.root + "/metrics.db";
+    LLMInterface llm(LLMBackend::Ollama, &cfg);
+
+    auto captured = std::make_shared<std::vector<std::string>>();
+    auto client = std::make_unique<Thoth::MockInferenceClient>();
+    client->on_generate = [captured, finish_reason](const Thoth::InferenceGenerateRequest& req) {
+        *captured = req.stop_sequences;
+        Thoth::InferenceGenerateResult out;
+        out.ok = true;
+        out.text = makeDiagnosticAnswer();
+        out.finish_reason = finish_reason;
+        out.provider_usage_reported = true;
+        out.token_usage.prompt_tokens = 100;
+        out.token_usage.completion_tokens = 200;
+        out.token_usage.total_tokens = 300;
+        return out;
+    };
+    client->on_embed = [](const Thoth::InferenceEmbedRequest& req) {
+        Thoth::InferenceEmbedResult out;
+        out.ok = true;
+        out.embeddings.assign(req.inputs.size(), std::vector<float>(8, 0.1f));
+        return out;
+    };
+    llm.setInferenceClientForTests(std::move(client));
+
+    auto tools = std::make_shared<ToolRegistry>();
+    auto metrics = std::make_shared<Thoth::StepMetricsRepository>(cfg.database_path);
+    Thoth::WorkflowEngine engine(tools, nullptr, nullptr, metrics, &llm);
+    engine.setConfig(&cfg);
+
+    PlanStep step = makeLlmStep();
+    Thoth::StepExecutionContext ctx;
+    ctx.goal = "Explain why unrelated LV changes can hide the boot LV. Identify checks and recovery.";
+    const Thoth::StepResult result = engine.executeStep(step, "plan-synth-stop", ctx);
+
+    if (!result.success) {
+        std::cerr << label << ": expected success, error=" << result.error_message << "\n";
+        return false;
+    }
+    if (*captured != expect_stops) {
+        std::cerr << label << ": unexpected stop_sequences size=" << captured->size();
+        for (const auto& s : *captured) {
+            std::cerr << " [" << s << "]";
+        }
+        std::cerr << "\n";
+        return false;
+    }
+    const std::string got_fr = result.data.value("finish_reason", "");
+    if (got_fr != finish_reason) {
+        std::cerr << label << ": expected finish_reason=" << finish_reason
+                  << " got " << got_fr << "\n";
+        return false;
+    }
+    const bool got_incomplete = result.data.value("synthesis_output_incomplete", false);
+    if (got_incomplete != expect_incomplete) {
+        std::cerr << label << ": expected synthesis_output_incomplete=" << expect_incomplete
+                  << " got " << got_incomplete << "\n";
+        return false;
+    }
+    const std::string body = result.data.contains("data") && result.data["data"].is_object()
+        ? result.data["data"].value("response", "")
+        : "";
+    if (body != makeDiagnosticAnswer()) {
+        std::cerr << label << ": response text was altered\n";
+        return false;
+    }
+    return true;
+}
+
+bool testSynthesisStopOnAnswerUnsetPassesEmptyStops() {
+    return runStopSequenceCaptureCase(
+        nullptr, {}, "testSynthesisStopOnAnswerUnsetPassesEmptyStops", "stop", false);
+}
+
+bool testSynthesisStopOnAnswerDisabledByNonOne() {
+    return runStopSequenceCaptureCase(
+        "0", {}, "testSynthesisStopOnAnswerDisabledByNonOne", "stop", false);
+}
+
+bool testSynthesisStopOnAnswerEnabledForwardsNewlineStop() {
+    return runStopSequenceCaptureCase(
+        "1",
+        {"\nStop."},
+        "testSynthesisStopOnAnswerEnabledForwardsNewlineStop",
+        "stop",
+        false);
+}
+
+bool testSynthesisStopOnAnswerEnabledPreservesLengthMetadata() {
+    return runStopSequenceCaptureCase(
+        "1",
+        {"\nStop."},
+        "testSynthesisStopOnAnswerEnabledPreservesLengthMetadata",
+        "length",
+        true);
+}
+
 bool testControllerAcceptsDiagnosticWithoutFalseFail() {
     EnvSnapshot env;
     Config cfg;
@@ -530,8 +698,14 @@ int main() {
     if (!testExecuteLlmWiresGuard()) failures++;
     if (!testExecuteLlmRejectsRepetitiveResponse()) failures++;
     if (!testExecuteLlmAcceptsDiagnosticResponse()) failures++;
+    if (!testExecuteLlmLengthMarksIncompleteButSucceeds()) failures++;
+    if (!testExecuteLlmStopMarksComplete()) failures++;
     if (!testControllerRejectsRepetitiveAsReusableExperience()) failures++;
     if (!testControllerAcceptsDiagnosticWithoutFalseFail()) failures++;
+    if (!testSynthesisStopOnAnswerUnsetPassesEmptyStops()) failures++;
+    if (!testSynthesisStopOnAnswerDisabledByNonOne()) failures++;
+    if (!testSynthesisStopOnAnswerEnabledForwardsNewlineStop()) failures++;
+    if (!testSynthesisStopOnAnswerEnabledPreservesLengthMetadata()) failures++;
 
     if (failures == 0) {
         std::cout << "All synthesis_output_guard tests passed.\n";
