@@ -1,6 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-28 (synthesis_output_incomplete cognitive-metrics propagation; committed locally; not pushed)
+Last updated: 2026-11-28 (embedding-failure deadlock deferred emit; committed locally; not pushed)
+
+## 2026-11-28 — Defer EMBEDDING_FAILED emission outside controller mutex
+
+**Status:** Engine + parent committed locally. No push. Soft observability only — empty rejected embeddings, goal still accepted; no event dedupe or embedBatch early-return changes.
+
+**Engine:** `e5ddf69fe185c22e1328b8b9d782993b6965158b` on `fix/g1e-trajectory-default`.
+
+**Change:** Embedding helpers collect `EmbeddingFailureNotice` under `mutex_` and emit `EMBEDDING_FAILED` only after release (`execute_goal`, `resume_from_plan`, `handle_step_completion`, public `update_goal_embedding` / `update_current_embedding`), fixing nested-lock deadlock on failed embeds.
+
+**Tests:** `thoth-embedding-failure-deadlock-tests` — live_fail, healthy, resume_fail, current_fail, goal_fail, step_fail. `fixed_fail` preserved deferred under `#if 0` for fixed-plan verification.
+
+**Preserved uncommitted:** Fixed-plan, GRAG C-direction harness/artifacts, EV-1 docs/log entry, and related CMake targets.
 
 ## 2026-11-28 — Propagate `synthesis_output_incomplete` into cognitive metrics
 

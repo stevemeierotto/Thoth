@@ -371,6 +371,30 @@ set_tests_properties(
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-embedding-failure-deadlock-tests embedding_failure_deadlock_tests.cpp)
+target_include_directories(thoth-embedding-failure-deadlock-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-embedding-failure-deadlock-tests PRIVATE basic_agent Threads::Threads)
+# fixed_fail deferred to fixed-plan verification (source preserved under #if 0).
+foreach(case IN ITEMS live_fail healthy resume_fail current_fail goal_fail step_fail)
+    add_test(NAME embed-deadlock-${case}
+        COMMAND thoth-embedding-failure-deadlock-tests ${case})
+endforeach()
+set_tests_properties(
+    embed-deadlock-live_fail
+    embed-deadlock-healthy
+    embed-deadlock-resume_fail
+    embed-deadlock-current_fail
+    embed-deadlock-goal_fail
+    embed-deadlock-step_fail
+    PROPERTIES
+        LABELS "pr;unit;embed-deadlock"
+        TIMEOUT 30
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-workspace-index-tests workspace_index_run_tests.cpp)
 target_include_directories(thoth-workspace-index-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
