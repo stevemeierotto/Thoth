@@ -1,6 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-28 (synthesis-context: trajectory injection, LLM continuity, footer/stop; committed locally; not pushed)
+Last updated: 2026-11-28 (synthesis_output_incomplete cognitive-metrics propagation; committed locally; not pushed)
+
+## 2026-11-28 — Propagate `synthesis_output_incomplete` into cognitive metrics
+
+**Status:** Engine + parent committed locally. No push. Soft recognition only — does not demote success_score or change retrieval/EGAR.
+
+**Engine:** `59fc80b1c23ec8fba436e7f1339e2d1e285294b6` on `fix/g1e-trajectory-default`.
+
+**Change:** Controller reads `synthesis_output_incomplete` from LLM step results (`finish_reason=length`, already emitted by `workflow_engine`), stores it on `GoalMetricsCheckpoint`, restores it across plan JSON, and includes it in emitted cognitive-metrics JSONL via `CognitiveMetricsLogger`.
+
+**Tests:** `thoth-synthesis-output-guard-tests` — truncated synthesis asserts emitted metrics `true`; normal `stop` completion asserts `false`; preserves STEP_COMPLETED, checkpoint serde, and no score demotion.
+
+**Preserved uncommitted:** Fixed-plan, embedding-deadlock, GRAG C-direction harness/artifacts, EV-1 docs/log entry, and related CMake targets.
 
 ## 2026-11-28 — Synthesis context: trajectory injection, LLM→LLM continuity, footer and stop controls
 
@@ -18,9 +30,9 @@ Last updated: 2026-11-28 (synthesis-context: trajectory injection, LLM continuit
 
 **Tests:** `thoth-synthesis-prompt-tests` (footer, trajectory injection, continuity incl. exact partial prefix + Memory SQLite reload); `thoth-synthesis-output-guard-tests` (stop-on-answer + executeLLM incomplete flags); adjacent Stage 1 / trajectory-injection-format.
 
-**Limitations:** Continuity injects all prior successful LLM conclusions (not dependency-scoped). Partial delivery has no separate delivered-slice hash. Controller→cognitive-metrics propagation of `synthesis_output_incomplete` remains uncommitted with its guard regression. Heavy retrieval can omit or truncate intermediate conclusions by design (evidence priority).
+**Limitations:** Continuity injects all prior successful LLM conclusions (not dependency-scoped). Partial delivery has no separate delivered-slice hash. Controller→cognitive-metrics propagation of `synthesis_output_incomplete` completed in a follow-on commit (see above). Heavy retrieval can omit or truncate intermediate conclusions by design (evidence priority).
 
-**Preserved uncommitted:** Metrics propagation (`plan`/`executive`/`cognitive_metrics`), fixed-plan, embedding-deadlock, EV-1 docs/log entry, CMake EV-1/fixed-plan targets, and the metrics-dependent `testControllerPropagatesIncompleteToCognitiveMetrics` working-tree test.
+**Preserved uncommitted (at continuity commit):** Fixed-plan, embedding-deadlock, EV-1 docs/log entry, CMake EV-1/fixed-plan targets. Metrics propagation was still open then; closed above.
 
 ## 2026-11-27 — Shared `generateCall` native chat formatting
 

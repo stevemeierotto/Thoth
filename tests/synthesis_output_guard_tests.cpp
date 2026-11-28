@@ -8,6 +8,7 @@
 
 #include "synthesis_output_guard.h"
 
+#include "cognitive_metrics.h"
 #include "config.h"
 #include "controller_event.h"
 #include "executive_controller.h"
@@ -20,6 +21,8 @@
 #include "step_metrics_repository.h"
 #include "tools.h"
 #include "workflow_engine.h"
+
+#include "json.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -96,7 +99,9 @@ struct EnvSnapshot {
     const char* workspace = nullptr;
     const char* logs = nullptr;
     const char* synth_stop = nullptr;
+    const char* cognitive_metrics = nullptr;
     std::string root;
+    std::string metrics_log;
 
     EnvSnapshot() {
         mock_llm = std::getenv("THOTH_MOCK_LLM");
@@ -104,13 +109,16 @@ struct EnvSnapshot {
         workspace = std::getenv("THOTH_WORKSPACE_PATH");
         logs = std::getenv("THOTH_LOGS_PATH");
         synth_stop = std::getenv("THOTH_SYNTHESIS_STOP_ON_ANSWER");
+        cognitive_metrics = std::getenv("THOTH_COGNITIVE_METRICS_LOG");
         root = "/tmp/thoth-synth-guard-" +
                std::to_string(
                    std::chrono::steady_clock::now().time_since_epoch().count());
         std::filesystem::create_directories(root + "/workspace");
         std::filesystem::create_directories(root + "/logs");
+        metrics_log = root + "/logs/cognitive_metrics.jsonl";
         setenv("THOTH_WORKSPACE_PATH", (root + "/workspace").c_str(), 1);
         setenv("THOTH_LOGS_PATH", (root + "/logs").c_str(), 1);
+        setenv("THOTH_COGNITIVE_METRICS_LOG", metrics_log.c_str(), 1);
         // Real generateCall path — these env flags would bypass the guard.
         unsetenv("THOTH_MOCK_LLM");
         unsetenv("THOTH_TEST_SUITE_DEV");
@@ -124,6 +132,7 @@ struct EnvSnapshot {
         restore("THOTH_WORKSPACE_PATH", workspace);
         restore("THOTH_LOGS_PATH", logs);
         restore("THOTH_SYNTHESIS_STOP_ON_ANSWER", synth_stop);
+        restore("THOTH_COGNITIVE_METRICS_LOG", cognitive_metrics);
         std::error_code ec;
         std::filesystem::remove_all(root, ec);
     }
@@ -408,6 +417,146 @@ bool testExecuteLlmStopMarksComplete() {
                               "stop",
                               false,
                               "stop");
+}
+
+bool findEmittedCognitiveMetrics(const std::string& metrics_log,
+                                 const std::string& plan_id,
+                                 nlohmann::json& out_row) {
+    std::ifstream in(metrics_log);
+    if (!in) {
+        return false;
+    }
+    std::string line;
+    bool found = false;
+    while (std::getline(in, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        nlohmann::json row = nlohmann::json::parse(line, nullptr, false);
+        if (!row.is_object()) {
+            continue;
+        }
+        if (row.value("plan_id", "") == plan_id) {
+            out_row = std::move(row);
+            found = true;
+        }
+    }
+    return found;
+}
+
+bool runControllerIncompletePropagationCase(const std::string& label,
+                                            const std::string& finish_reason,
+                                            bool expect_incomplete) {
+    EnvSnapshot env;
+    Config cfg;
+    cfg.database_path = env.root + "/controller-" + label + ".db";
+
+    LLMInterface llm(LLMBackend::Ollama, &cfg);
+    llm.setInferenceClientForTests(makeClient(makeDiagnosticAnswer(), finish_reason));
+
+    auto memory = std::make_shared<Memory>(cfg);
+    auto tools = std::make_shared<ToolRegistry>();
+    auto planner = std::make_shared<ScriptPlanner>();
+    Plan plan;
+    plan.plan_id = "synth-" + label + "-plan";
+    plan.goal = "Explain why unrelated LV changes can hide the boot LV.";
+    plan.plan_origin = "model";
+    plan.steps = {makeLlmStep()};
+    planner->plan = plan;
+
+    Thoth::ExecutiveController controller(planner, tools, nullptr, memory);
+    controller.set_config(&cfg);
+    controller.set_llm_interface(&llm);
+    controller.set_session_id("synth-" + label + "-session");
+    controller.set_max_reflections(0);
+
+    nlohmann::json step_meta;
+    std::atomic<bool> saw_step{false};
+    controller.set_event_callback([&](const ControllerEvent& ev) {
+        if (ev.type == EventType::STEP_COMPLETED) {
+            step_meta = ev.metadata;
+            saw_step.store(true, std::memory_order_relaxed);
+        }
+    });
+
+    controller.execute_goal(plan.goal);
+    if (!waitFor([&]() {
+            return controller.get_state() == Thoth::ControllerState::COMPLETED ||
+                   controller.get_state() == Thoth::ControllerState::FAILED;
+        })) {
+        std::cerr << label << ": timed out\n";
+        return false;
+    }
+    if (controller.get_state() != Thoth::ControllerState::COMPLETED) {
+        std::cerr << label << ": expected COMPLETED\n";
+        return false;
+    }
+    if (!waitFor([&]() { return saw_step.load(); })) {
+        std::cerr << label << ": missing STEP_COMPLETED\n";
+        return false;
+    }
+
+    // Decision-trace path: STEP_COMPLETED metadata.result carries the observability fields.
+    const auto& result = step_meta.contains("result") ? step_meta["result"] : nlohmann::json();
+    if (!result.is_object() || result.value("finish_reason", "") != finish_reason ||
+        result.value("synthesis_output_incomplete", !expect_incomplete) != expect_incomplete) {
+        std::cerr << label << ": STEP_COMPLETED flags missing/mismatch "
+                  << result.dump() << "\n";
+        return false;
+    }
+
+    const Plan done = controller.get_current_plan();
+    if (!done.goal_metrics.present ||
+        done.goal_metrics.synthesis_output_incomplete != expect_incomplete) {
+        std::cerr << label << ": checkpoint flag missing/mismatch\n";
+        return false;
+    }
+
+    // Checkpoint serialize/restore: Plan JSON is the resume path for goal_metrics.
+    const Plan restored = Plan::from_json(done.to_json());
+    if (!restored.goal_metrics.present ||
+        restored.goal_metrics.synthesis_output_incomplete != expect_incomplete) {
+        std::cerr << label << ": flag lost across Plan to_json/from_json\n";
+        return false;
+    }
+
+    // Emitted cognitive-metrics record (JSONL) must carry the same flag.
+    nlohmann::json metrics_row;
+    if (!waitFor([&]() {
+            return findEmittedCognitiveMetrics(env.metrics_log, plan.plan_id, metrics_row);
+        })) {
+        std::cerr << label << ": emitted cognitive-metrics row missing for " << plan.plan_id
+                  << " path=" << env.metrics_log << "\n";
+        return false;
+    }
+    if (!metrics_row.contains("synthesis_output_incomplete") ||
+        !metrics_row["synthesis_output_incomplete"].is_boolean() ||
+        metrics_row["synthesis_output_incomplete"].get<bool>() != expect_incomplete) {
+        std::cerr << label << ": emitted cognitive-metrics synthesis_output_incomplete mismatch "
+                  << metrics_row.dump() << "\n";
+        return false;
+    }
+
+    // success_score / eligibility unchanged by soft recognition.
+    const auto past = memory->getAllPastPlans();
+    for (const auto& p : past) {
+        if (p.plan_id == plan.plan_id &&
+            p.success_score < Thoth::PlanReuse::kMinSuccessScore) {
+            std::cerr << label << ": unexpected score demotion\n";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool testControllerPropagatesIncompleteToCognitiveMetrics() {
+    return runControllerIncompletePropagationCase(
+        "incomplete-length", "length", /*expect_incomplete=*/true);
+}
+
+bool testControllerPropagatesCompleteToCognitiveMetrics() {
+    return runControllerIncompletePropagationCase(
+        "complete-stop", "stop", /*expect_incomplete=*/false);
 }
 
 bool testControllerRejectsRepetitiveAsReusableExperience() {
@@ -700,6 +849,8 @@ int main() {
     if (!testExecuteLlmAcceptsDiagnosticResponse()) failures++;
     if (!testExecuteLlmLengthMarksIncompleteButSucceeds()) failures++;
     if (!testExecuteLlmStopMarksComplete()) failures++;
+    if (!testControllerPropagatesIncompleteToCognitiveMetrics()) failures++;
+    if (!testControllerPropagatesCompleteToCognitiveMetrics()) failures++;
     if (!testControllerRejectsRepetitiveAsReusableExperience()) failures++;
     if (!testControllerAcceptsDiagnosticWithoutFalseFail()) failures++;
     if (!testSynthesisStopOnAnswerUnsetPassesEmptyStops()) failures++;
