@@ -1,9 +1,17 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-29 (EGAR Stage 2 Slice C assessment-guided continuation; committed locally; not pushed)
+Last updated: 2026-11-29 (Continuation Validation v1 frozen; package commit pending/local; not executed; not pushed)
 
 
 
+
+## 2026-11-29 — Continuation Validation pilot v1 prepared (not executed)
+
+**Status:** Protocol + freeze completed locally. **No scored cells. No production config change.** Package committed when freeze commit lands. PROTOCOL.md frozen (no post-freeze edits).
+
+**Package:** `docs/continuation_validation_v1/` (includes completed `freeze/FREEZE_RECORD.md`, `ARTIFACTS.md`, harvest script). **Sealed keys:** home + archive under `egar_research_sealed/continuation_validation_v1_2026-11-29/` (outside git / agent workspace).
+
+**Arms:** Slice C OFF vs ON; both `THOTH_MAX_REFLECTIONS=2`. Live planner only (fixed-plan forbidden). Subject: parent `dc10d52` / engine `dd5d6b5`.
 
 ## 2026-11-29 — EGAR Stage 2 Slice C: assessment-guided bounded continuation (default OFF)
 

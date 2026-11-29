@@ -1,0 +1,5 @@
+Host inventory snapshot (offline export) — relay-west-2
+Last recorded intended kernel package: 6.14.0-thoth1
+Export timestamp: 2025-11-01T00:00:00Z
+Note: This export is not a live uname probe. No running kernel string is included.
+To verify the running kernel on the host, an on-box shell check (for example uname -r) or an approved test harness would be required.

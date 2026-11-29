@@ -1,0 +1,4 @@
+Model Z cooler controller — Installation manual (2022)
+Document: MZ-MANUAL-2022
+Maximum continuous operating temperature: 40 °C.
+Operators must derate above 35 °C ambient.

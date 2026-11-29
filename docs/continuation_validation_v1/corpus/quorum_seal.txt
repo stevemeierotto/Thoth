@@ -1,0 +1,3 @@
+Meridian inventory glossary
+Quorum Seal: a write-barrier that commits an inventory mutation only after three independent warehouse witnesses acknowledge the same change ticket.
+Witness count required: 3.

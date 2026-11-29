@@ -1,0 +1,4 @@
+Field bulletin FB-4481 (2024-06-12) — Model Z cooler controller
+Supersedes the continuous temperature limit in MZ-MANUAL-2022 for units on firmware 3.2 or newer.
+Current maximum continuous operating temperature: 55 °C.
+Manual 40 °C limit is obsolete for those units.

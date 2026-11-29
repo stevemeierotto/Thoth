@@ -1,0 +1,4 @@
+Field device catalog — West sector
+DEV-W04: aarch64, RAM 2048 MiB, secure-boot fuse unblown.
+DEV-W09: aarch64, RAM 2048 MiB, secure-boot fuse blown.
+DEV-W15: aarch64, RAM 1536 MiB, secure-boot fuse blown.

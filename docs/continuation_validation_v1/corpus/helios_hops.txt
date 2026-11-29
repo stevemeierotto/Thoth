@@ -1,0 +1,4 @@
+Helios Relay Protocol v3 — Routing limits (excerpt)
+Document: HRP-v3-ROUTE
+The maximum hop count for Helios Relay Protocol v3 is 7 hops end-to-end.
+Mesh formation timers are not covered in this excerpt.
