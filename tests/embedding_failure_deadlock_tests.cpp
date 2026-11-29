@@ -10,6 +10,7 @@
 
 #include "../external/basic_agent/include/config.h"
 #include "../external/basic_agent/include/executive_controller.h"
+#include "../external/basic_agent/include/fixed_plan_run.h"
 #include "../external/basic_agent/include/index_manager.h"
 #include "../external/basic_agent/include/iplanner.h"
 #include "../external/basic_agent/include/memory.h"
@@ -436,9 +437,6 @@ bool testFailEmbedHandleStepCompletion() {
     return true;
 }
 
-#if 0  // Deferred to fixed-plan verification — preserve for later enablement.
-#include "../external/basic_agent/include/fixed_plan_run.h"
-
 Plan makeTwoStepFixedPlan(const std::string& goal) {
     Plan plan;
     plan.plan_id = "fixed-plan-experimental";
@@ -520,14 +518,13 @@ bool testFailEmbedFixedPlan() {
     (void)waitUntilNotRunning(*harness.controller, std::chrono::seconds(5));
     return true;
 }
-#endif
 
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::cerr << "usage: thoth-embedding-failure-deadlock-tests "
-                     "<live_fail|healthy|resume_fail|current_fail|goal_fail|step_fail>\n";
+                     "<live_fail|healthy|resume_fail|current_fail|goal_fail|step_fail|fixed_fail>\n";
         return 2;
     }
     const std::string id = argv[1];
@@ -538,10 +535,8 @@ int main(int argc, char** argv) {
     else if (id == "current_fail") ok = testFailEmbedPublicCurrentWrapper();
     else if (id == "goal_fail") ok = testFailEmbedPublicGoalWrapper();
     else if (id == "step_fail") ok = testFailEmbedHandleStepCompletion();
-    else if (id == "fixed_fail") {
-        std::cerr << "fixed_fail deferred to fixed-plan verification\n";
-        return 2;
-    } else {
+    else if (id == "fixed_fail") ok = testFailEmbedFixedPlan();
+    else {
         std::cerr << "unknown case: " << id << "\n";
         return 2;
     }

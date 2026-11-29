@@ -1,6 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-28 (embedding-failure deadlock deferred emit; committed locally; not pushed)
+Last updated: 2026-11-28 (experimental fixed-plan runner; committed locally; not pushed)
+
+## 2026-11-28 — Experimental fixed-plan runner (EGAR-LX)
+
+**Status:** Engine + parent committed locally. No push. Experimental only — not used by production Run, `/goal`, or chat.
+
+**Engine:** `20c72b4f9dca5765e11df81d1424b731ce919a15` on `fix/g1e-trajectory-default`.
+
+**Change:** Optional frozen RETRIEVAL→LLM plan (`--fixed-plan` / `Plan*`) bypasses live `create_plan` and plan-reuse while joining the standard admitted loop (retrieval, LLM, trajectory, Stage 1 capture, Stage 2 evaluation, normal failure handling). Fail-closed load/validate. `revise_plan_on_failure` must be false.
+
+**Return contract:** `runFixedEvidenceGoal*` returning true means a terminal controller state was reached (`COMPLETED` / `FAILED` / `ABORTED`), not successful execution. Use `fixedEvidenceExecutionSucceeded` (requires `COMPLETED`). EngineRuntime with a nonempty fixed-plan path fails closed when terminal ≠ `COMPLETED`.
+
+**Plan-shape restriction:** Exactly two PENDING steps — RETRIEVAL then LLM with the documented dependency/query/`top_k`/synthesis-task constraints. Other shapes are rejected; no planner redesign.
+
+**ABI:** Adding the optional `Plan*` parameter changes the mangled `execute_goal` / `execute_fixed_evidence_goal` symbols. Dependents must rebuild against the new headers.
+
+**Tests:** `thoth-fixed-plan-run-tests` (valid/invalid/absent/helpers/spine/cli); reactivated `embed-deadlock-fixed_fail`.
+
+**Preserved uncommitted:** GRAG C-direction harness/artifacts, EV-1 docs/log entry, and related CMake targets.
 
 ## 2026-11-28 — Defer EMBEDDING_FAILED emission outside controller mutex
 

@@ -371,14 +371,38 @@ set_tests_properties(
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-fixed-plan-run-tests fixed_plan_run_tests.cpp)
+target_include_directories(thoth-fixed-plan-run-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-fixed-plan-run-tests PRIVATE basic_agent Threads::Threads)
+foreach(case IN ITEMS valid invalid absent helpers spine)
+    add_test(NAME fixed-plan-${case}
+        COMMAND thoth-fixed-plan-run-tests ${case})
+endforeach()
+add_test(NAME fixed-plan-cli
+    COMMAND thoth-fixed-plan-run-tests cli $<TARGET_FILE:thoth-engine>)
+set_tests_properties(
+    fixed-plan-valid
+    fixed-plan-invalid
+    fixed-plan-absent
+    fixed-plan-helpers
+    fixed-plan-spine
+    fixed-plan-cli
+    PROPERTIES
+        LABELS "pr;unit;fixed-plan"
+        TIMEOUT 60
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-embedding-failure-deadlock-tests embedding_failure_deadlock_tests.cpp)
 target_include_directories(thoth-embedding-failure-deadlock-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
     ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
 )
 target_link_libraries(thoth-embedding-failure-deadlock-tests PRIVATE basic_agent Threads::Threads)
-# fixed_fail deferred to fixed-plan verification (source preserved under #if 0).
-foreach(case IN ITEMS live_fail healthy resume_fail current_fail goal_fail step_fail)
+foreach(case IN ITEMS live_fail healthy resume_fail current_fail goal_fail step_fail fixed_fail)
     add_test(NAME embed-deadlock-${case}
         COMMAND thoth-embedding-failure-deadlock-tests ${case})
 endforeach()
@@ -389,6 +413,7 @@ set_tests_properties(
     embed-deadlock-current_fail
     embed-deadlock-goal_fail
     embed-deadlock-step_fail
+    embed-deadlock-fixed_fail
     PROPERTIES
         LABELS "pr;unit;embed-deadlock"
         TIMEOUT 30
