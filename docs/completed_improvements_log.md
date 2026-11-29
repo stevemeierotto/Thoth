@@ -1,9 +1,29 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-28 (EGAR Stage 2 Slice A goal satisfaction; committed locally; not pushed)
+Last updated: 2026-11-29 (EGAR Stage 2 instruction variant adopted; committed locally; not pushed)
 
 
 
+
+## 2026-11-29 — EGAR Stage 2: adopt validated eval-instruction variant (evaluation only)
+
+**Status:** Engine + parent committed locally. No push. No Slice B / executive / schema expansion.
+
+**Engine:** `f62c2c06035cdcfed409108b3974cb918bbd36c0` on `fix/g1e-trajectory-default`.
+
+**Change:** Production `buildBudgetedEvaluationPrompt` (initial Stage 2 infer path only) now includes the exact three clarifying lines validated in the sealed instruction-variant experiment. Learning-reeval prompt unchanged. Schema, budget enforcement, inference configuration, and merge/apply mechanisms preserved. `goalProgressFromModelAssessment` remains top-level-only and rejects non-string top-level `further_reasoning_productive` so misplaced/malformed progress fields cannot become affirmative continuation signals.
+
+**Experimental basis (sealed, not in git):**
+- Baseline: `/mnt/THOTH_ARCHIVE/Apollo_Backup_2026-11-24/egar_research_sealed/stage2_slice_a_semantic_val_20261128_180951/`
+- Variant: `/mnt/THOTH_ARCHIVE/Apollo_Backup_2026-11-24/egar_research_sealed/stage2_slice_a_instr_variant_20261129_072712/` (`ANALYSIS.md`, `results/COMPARISON.json`)
+
+**Experiment summary (frozen fixtures/expectations; seeds 42/137/2026; 7B llama_cpp):** GS 22→23/24 (S2V-06 constraint false-positive fixed; S2V-01 verification conflation unrepaired); OQ 16→18/24; LV 14/24 unchanged; productive 16/24 unchanged (S2V-01 overfire unrepaired). Contrast 07a/07b GS still perfect.
+
+**Remaining limitations:** 7B seed instability on diagnostic GS (S2V-01); productive overfire on already-satisfied diagnostic answers; LV calibration weak; one live nested-progress schema anomaly (now regression-guarded).
+
+**Tests:** `thoth-egar-stage2-evaluation-tests` (instruction presence + `testMisplacedGoalProgressCannotAffirmContinuation`); Stage 1 capture and Stage 3 skeleton suites re-run.
+
+**Not changed:** Executive lifecycle, reflection, strategy, Slice B, additional prompt tuning beyond the locked variant text.
 
 ## 2026-11-28 — EGAR Stage 2 Slice A: distinct goal satisfaction (evaluation only)
 

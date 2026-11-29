@@ -386,12 +386,115 @@ void testGoalSatisfactionIndependentJudgments() {
            "indep: prompt asks further_reasoning_productive");
     expect(built.prompt.find("do not authorize another attempt") != std::string::npos,
            "indep: progress fields do not authorize another attempt");
+    expect(built.prompt.find(
+               "Positive goal_satisfaction requires compliance with the original goal's "
+               "requirements and constraints.")
+               != std::string::npos,
+           "indep: prompt requires constraint compliance for positive GS");
+    expect(built.prompt.find(
+               "lack of independent verification alone does not imply an unsatisfied goal")
+               != std::string::npos,
+           "indep: prompt verification-alone rule");
+    expect(built.prompt.find(
+               "executing already-proposed external checks is not further reasoning")
+               != std::string::npos,
+           "indep: prompt productive definition excludes external checks");
 
     const auto reeval = Thoth::ExperienceEvaluation::buildBudgetedEvaluationPrompt(
         traj, /*budget_chars=*/100000, true);
     expect(reeval.prompt.find("Do not change outcome_quality, goal_satisfaction")
                != std::string::npos,
            "indep: learning reeval leaves goal axes untouched");
+    expect(reeval.prompt.find(
+               "Positive goal_satisfaction requires compliance with the original goal's")
+               == std::string::npos,
+           "indep: learning reeval does not carry Stage2 GS clarifications");
+}
+
+void testMisplacedGoalProgressCannotAffirmContinuation() {
+    // Nested-only productive=yes (live val anomaly shape) must not set affirmative progress.
+    nlohmann::json capture = nlohmann::json::object();
+    const std::string nested_only =
+        "{\"outcome_quality\":{\"polarity\":\"negative\",\"confidence\":\"medium\","
+        "\"rationale\":\"constraint breach\"},"
+        "\"learning_value\":{\"polarity\":\"negative\",\"confidence\":\"medium\","
+        "\"rationale\":\"misleading\"},"
+        "\"goal_satisfaction\":{\"polarity\":\"negative\",\"confidence\":\"medium\","
+        "\"rationale\":\"constraints unmet\","
+        "\"unresolved_reason\":\"destructive recovery\","
+        "\"further_reasoning_productive\":\"yes\","
+        "\"next_action_or_blocker\":\"Provide non-destructive plan\"}}";
+    expect(Thoth::ExperienceEvaluation::applyAutonomousInferResult(
+               capture, "traj-nested-progress", nested_only, 400),
+           "misplaced: axes still apply when progress is nested");
+    expect(capture["evaluation"]["goal_satisfaction"].value("polarity", "") == "negative",
+           "misplaced: goal_satisfaction from axis object");
+    expect(capture["evaluation"]["goal_progress"].value("status", "") == "unevaluated",
+           "misplaced: nested progress leaves goal_progress unevaluated");
+    expect(capture["evaluation"]["goal_progress"].value("further_reasoning_productive", "")
+               != "yes",
+           "misplaced: nested productive must not become affirmative yes");
+
+    // Nested goal_progress object with productive=yes is also ignored.
+    nlohmann::json capture_gp = nlohmann::json::object();
+    const std::string nested_gp =
+        "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"low\","
+        "\"rationale\":\"ok\"},"
+        "\"learning_value\":{\"polarity\":\"unknown\",\"confidence\":\"low\","
+        "\"rationale\":\"n/a\"},"
+        "\"goal_satisfaction\":{\"polarity\":\"positive\",\"confidence\":\"low\","
+        "\"rationale\":\"met\"},"
+        "\"goal_progress\":{\"further_reasoning_productive\":\"yes\","
+        "\"unresolved_reason\":\"x\",\"next_action_or_blocker\":\"y\"}}";
+    expect(Thoth::ExperienceEvaluation::applyAutonomousInferResult(
+               capture_gp, "traj-nested-gp-obj", nested_gp, 401),
+           "misplaced: apply with nested goal_progress object");
+    expect(capture_gp["evaluation"]["goal_progress"].value("status", "") == "unevaluated",
+           "misplaced: nested goal_progress object ignored");
+    expect(capture_gp["evaluation"]["goal_progress"].value("further_reasoning_productive", "")
+               != "yes",
+           "misplaced: nested goal_progress productive not affirmative");
+
+    // Malformed top-level productive (non-string) must not apply progress / not affirm yes.
+    nlohmann::json capture_bad = nlohmann::json::object();
+    const std::string bad_type =
+        "{\"outcome_quality\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+        "\"rationale\":\"partial\"},"
+        "\"learning_value\":{\"polarity\":\"unknown\",\"confidence\":\"low\","
+        "\"rationale\":\"n/a\"},"
+        "\"goal_satisfaction\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+        "\"rationale\":\"partial\"},"
+        "\"further_reasoning_productive\":{\"value\":\"yes\"},"
+        "\"unresolved_reason\":\"still open\","
+        "\"next_action_or_blocker\":\"clarify\"}";
+    expect(Thoth::ExperienceEvaluation::applyAutonomousInferResult(
+               capture_bad, "traj-bad-productive-type", bad_type, 402),
+           "misplaced: axes apply when productive type is malformed");
+    expect(capture_bad["evaluation"]["goal_progress"].value("status", "") == "unevaluated",
+           "misplaced: malformed productive rejects progress merge");
+    expect(capture_bad["evaluation"]["goal_progress"].value("further_reasoning_productive", "")
+               != "yes",
+           "misplaced: malformed productive is not affirmative yes");
+
+    // Invalid productive enum string rejects progress merge entirely.
+    nlohmann::json capture_enum = nlohmann::json::object();
+    const std::string bad_enum =
+        "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"low\","
+        "\"rationale\":\"ok\"},"
+        "\"learning_value\":{\"polarity\":\"positive\",\"confidence\":\"low\","
+        "\"rationale\":\"ok\"},"
+        "\"goal_satisfaction\":{\"polarity\":\"positive\",\"confidence\":\"low\","
+        "\"rationale\":\"ok\"},"
+        "\"further_reasoning_productive\":\"definitely\","
+        "\"next_action_or_blocker\":\"run checks\"}";
+    expect(Thoth::ExperienceEvaluation::applyAutonomousInferResult(
+               capture_enum, "traj-bad-productive-enum", bad_enum, 403),
+           "misplaced: axes apply when productive enum invalid");
+    expect(capture_enum["evaluation"]["goal_progress"].value("status", "") == "unevaluated",
+           "misplaced: invalid productive enum leaves progress unevaluated");
+    expect(capture_enum["evaluation"]["goal_progress"].value("further_reasoning_productive", "")
+               != "yes",
+           "misplaced: invalid productive enum not affirmative");
 }
 
 void testCm1AtomicIdempotentReconcile() {
@@ -951,6 +1054,7 @@ int main() {
     testUnevaluatedInitNoLlm();
     testAutonomousInferAndFailClosed();
     testGoalSatisfactionIndependentJudgments();
+    testMisplacedGoalProgressCannotAffirmContinuation();
     testCm1AtomicIdempotentReconcile();
     testLearningReevalIdempotentAndFailSafe();
     testLateEvidenceReconcileThenReeval();
