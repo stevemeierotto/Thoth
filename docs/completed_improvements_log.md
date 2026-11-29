@@ -1,9 +1,23 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-29 (EGAR Stage 2 Slice B information flow; committed locally; not pushed)
+Last updated: 2026-11-29 (EGAR Stage 2 Slice C assessment-guided continuation; committed locally; not pushed)
 
 
 
+
+## 2026-11-29 — EGAR Stage 2 Slice C: assessment-guided bounded continuation (default OFF)
+
+**Status:** Engine + parent committed locally. **Not pushed.** Includes atomic continuation handoff repair.
+
+**Engine:** `dd5d6b53214455ea1d3942f5d6d42dc9f037088e` on `fix/g1e-trajectory-default`.
+
+**Change:** When `Config::enable_assessment_guided_continuation` is enabled (env `THOTH_ASSESSMENT_GUIDED_CONTINUATION`), durable Stage 2 `goal_satisfaction` / `goal_progress` may latch a Reflection-style successor after mechanical success. Classification requires a **feasible** next action under current tools/permissions/planner restrictions; `unresolved_reason` alone and `further_reasoning_productive` alone never authorize. Model confidence is provisional (uncalibrated). Mandatory continuation brief is protected **core** planner context (not droppable experience). Original goal text is preserved on successors. `PLAN_COMPLETED` / `EpisodeCompleted` are deferred while `reflection_pending`. Shared `max_reflections` / durable `continuation_reason` + `reflection_count` survive checkpoint recovery. Successor **planning** failure fails closed. Successor **handoff persist** uses `Memory::commitContinuationHandoff` (existing SQLite begin/store/delete/commit) so successor durability and predecessor retirement are atomic; persist/interruption failure retains the authorized latch without abandoning the continuation, without a durable duplicate successor, and without consuming another reflection budget slot (resume retries).
+
+**Default:** OFF — Slice B control behavior unchanged when disabled.
+
+**Tests:** `thoth-egar-stage2-slice-c-tests` (including handoff before-store / after-store-before-commit failure regressions). Adjacent Stage 1/2/3, Slice B, reflection/episode recovery, fixed-plan re-run.
+
+**Not changed:** Stage 2 evaluator prompt/schema, new persistence subsystem, StrategyEngine promotion rules, GUI.
 
 ## 2026-11-29 — EGAR Stage 2 Slice B: assessments before final disposition (information flow only)
 
