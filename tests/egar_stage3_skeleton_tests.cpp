@@ -163,7 +163,28 @@ bool runPlan(const std::shared_ptr<Memory>& memory,
     if (llm) ctrl.set_llm_interface(llm);
     memory->setActiveSessionId(session);
     ctrl.execute_goal(plan.goal);
-    return waitFor([&]() { return memory->loadTrajectory("traj-" + plan_id).has_value(); });
+    const std::string traj_id = "traj-" + plan_id;
+    // Slice B: Stage 2 precedes terminal disposition; Stage 3.1 runs after.
+    // Wait until skeleton extraction attempted (or controller idle) so readers
+    // do not race post-disposition enrichment.
+    return waitFor([&]() {
+        if (ctrl.is_running()) {
+            const auto row = memory->loadTrajectory(traj_id);
+            if (!row) return false;
+            try {
+                const auto traj =
+                    Thoth::Trajectory::from_json(nlohmann::json::parse(row->trajectory_json));
+                if (!traj.capture_present || !traj.capture.contains("reasoning_skeletons")) {
+                    return false;
+                }
+                return Thoth::ExperienceSkeleton::skeletonExtractionAlreadyAttempted(
+                    traj.capture, traj_id);
+            } catch (...) {
+                return false;
+            }
+        }
+        return memory->loadTrajectory(traj_id).has_value();
+    });
 }
 
 void testUnitSanitizeAndEmpty() {

@@ -1,9 +1,39 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-29 (EGAR Stage 2 instruction variant adopted; committed locally; not pushed)
+Last updated: 2026-11-29 (EGAR Stage 2 Slice B information flow; committed locally; not pushed)
 
 
 
+
+## 2026-11-29 — EGAR Stage 2 Slice B: assessments before final disposition (information flow only)
+
+**Status:** Engine + parent committed locally. **Not pushed.** No Slice C / assessment-driven continuation.
+
+**Engine:** `4cf5040eb89e29519c7c61fffe08fe8aaf6eb911` on `fix/g1e-trajectory-default`.
+
+**Change:** After mechanical `store_plan_history`, the controller runs Stage 2 initial evaluation **before** terminal publication / `active_plans` deletion. Stage 3.1 + CM1 remain post-disposition enrichment. Mechanical `PlanStatus`, Reflection eligibility, strategy promotion, and fixed-plan contracts unchanged.
+
+**Mechanical history vs executive disposition:**
+- After `store_plan_history`, the trajectory row (including `mechanical_completion` / Stage 2 evidence once saved) is the immutable attempt record.
+- Live abort during or after Stage 2 sets controller/plan `ABORTED` only. It must **not** rewrite traj `final_status`, mechanical completion, or durable Stage 2 keys to `ABORTED`.
+- `graph_reinforced` + traj mechanical COMPLETED + plan `ABORTED` means: history committed; disposition aborted during post-history evaluation.
+- `EpisodeCompleted` / `PLAN_COMPLETED|FAILED` publish only for `COMPLETED`/`FAILED`. ABORTED recovery never publishes (including never mapping to FAILED) and never starts new evaluation inference.
+
+**Durability / recovery:**
+- Trajectory table is source of truth; stale checkpoint `working_trajectory` cannot overwrite a durable Stage 2 assessment.
+- `saveTrajectoryEvaluationJson` success is required for “assessment available”; failed save leaves no durable evidence key (retryable).
+- Durable success/failure keys prevent duplicate inference.
+- `Plan::episode_completed_published` gates republish on resume when the marker is durable.
+- Stage 2 inference runs outside the executive mutex; abort remains responsive.
+- Publication-marker persist failure: in-memory marker stays true; active-plan checkpoint is retained (not deleted). Retain is terminal (no step re-execution) and does not block a later `execute_goal` (new `plan_id`).
+
+**Remaining duplicate-delivery window (at-least-once, not exactly-once):**
+- Publish to the episode channel can succeed while the durable `episode_completed_published` marker is not yet on the active-plan checkpoint (crash between publish and successful persist, or persist failure).
+- Resume of that checkpoint may publish `EpisodeCompleted` again. No outbox / exactly-once subsystem in this slice.
+
+**Tests:** `thoth-egar-stage2-slice-b-tests` (mechanical ignore GS/productive; persist-failure retry; stale checkpoint; duplicate publish; resume boundary; abort-during-Stage-2; ABORTED resume no publish/infer; marker-persist retain without blocking). Stage 1/2/3, reflection recovery, episode recovery, and fixed-plan suites re-run.
+
+**Not changed:** Prompt text, schema axes, Slice C, Reflection policy, executive authorization from assessments.
 
 ## 2026-11-29 — EGAR Stage 2: adopt validated eval-instruction variant (evaluation only)
 

@@ -167,7 +167,25 @@ bool runSuccessfulPlan(const std::shared_ptr<Memory>& memory,
     memory->setActiveSessionId(session);
     ctrl.execute_goal(plan.goal);
     const std::string traj_id = "traj-" + plan_id;
-    return waitFor([&]() { return memory->loadTrajectory(traj_id).has_value(); });
+    // Slice B: Stage 2 runs after traj commit; wait for durable Stage 2 evidence
+    // (or controller completion when no LLM) so readers do not race the infer.
+    return waitFor([&]() {
+        const auto row = memory->loadTrajectory(traj_id);
+        if (!row) return false;
+        if (!llm) return !ctrl.is_running();
+        try {
+            const auto traj =
+                Thoth::Trajectory::from_json(nlohmann::json::parse(row->trajectory_json));
+            const auto* ev = evalOf(traj);
+            if (!ev) return false;
+            return Thoth::ExperienceEvaluation::historyHasEvidenceKey(
+                       *ev, "autonomous_infer:" + traj_id + ":0")
+                || Thoth::ExperienceEvaluation::historyHasEvidenceKey(
+                       *ev, "autonomous_infer_failed:" + traj_id + ":0");
+        } catch (...) {
+            return false;
+        }
+    });
 }
 
 void testUnevaluatedInitNoLlm() {

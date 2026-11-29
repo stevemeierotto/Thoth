@@ -176,6 +176,19 @@ set_tests_properties(thoth-egar-stage2-evaluation-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-egar-stage2-slice-b-tests egar_stage2_slice_b_tests.cpp)
+target_include_directories(thoth-egar-stage2-slice-b-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-egar-stage2-slice-b-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-egar-stage2-slice-b-tests COMMAND thoth-egar-stage2-slice-b-tests)
+set_tests_properties(thoth-egar-stage2-slice-b-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-egar-stage3-skeleton-tests egar_stage3_skeleton_tests.cpp)
 target_include_directories(thoth-egar-stage3-skeleton-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
