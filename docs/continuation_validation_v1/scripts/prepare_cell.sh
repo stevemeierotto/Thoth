@@ -53,6 +53,9 @@ ENV_FILE="$CELL/env.sh"
   echo "export THOTH_EMBED_BASE_URL=\"\${THOTH_EMBED_BASE_URL:-http://127.0.0.1:8081}\""
   echo "export THOTH_INFERENCE_SEED=17001"
   echo "export THOTH_MAX_REFLECTIONS=2"
+  # Opt-in experimental prompt capture (default off in production). Writes
+  # \$THOTH_LOGS_PATH/experimental_prompts.jsonl only — not memory.db.
+  echo "export THOTH_EXPERIMENTAL_PROMPT_CAPTURE=1"
   if [[ "$ARM" == "B" ]]; then
     echo "export THOTH_ASSESSMENT_GUIDED_CONTINUATION=1"
   else

@@ -15,3 +15,5 @@ In-repo materials for a controlled Anubis live validation of within-plan LLM con
 **Sealed keys:** `/home/steve/egar_research_sealed/continuation_validation_v1_2026-11-29/` (not in git; not under any `THOTH_WORKSPACE_PATH`).
 
 **Do not** enable Slice C on production DEV. **Do not** execute scored cells until freeze is complete and owner approves execution.
+
+Prompt capture for CV cells: `THOTH_EXPERIMENTAL_PROMPT_CAPTURE=1` (see `INSTRUMENTATION.md`). Default OFF outside prepared cells.

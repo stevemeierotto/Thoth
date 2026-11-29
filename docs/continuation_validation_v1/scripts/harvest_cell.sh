@@ -26,6 +26,7 @@ copy_if "$WS/decision_trace.jsonl" "$OUT/decision_trace.jsonl"
 copy_if "$WS/memory.db" "$OUT/memory.db"
 copy_if "$WS/retrieval_config.json" "$OUT/retrieval_config.json"
 copy_if "$LOGS/generation_calls.jsonl" "$OUT/generation_calls.jsonl"
+copy_if "$LOGS/experimental_prompts.jsonl" "$OUT/experimental_prompts.jsonl"
 # Structured / cognitive logs may live under logs depending on deploy
 if [[ -d "$LOGS" ]]; then
   find "$LOGS" -maxdepth 2 -type f \( -name '*.jsonl' -o -name '*.log' \) \
@@ -42,11 +43,12 @@ Durable without extra instrumentation:
 - intermediate conclusions — included_intermediate_conclusions + delivery flags on LLM step results
 - successor trajectories — traj-<successor_plan_id> rows after assessment handoff
 
-NOT durable in current spine (no production change in this freeze):
-- Full planner prompt text
-- Full synthesis prompt text (live path stores prompt_chars only; mock path may embed synthesis_prompt)
+With THOTH_EXPERIMENTAL_PROMPT_CAPTURE=1 (CV cell env; default OFF in production):
+- experimental_prompts.jsonl — actual submitted prompt text at LLMInterface::generateCall for
+  plan / plan_retry / revision / revision_retry / synthesis / experience_eval, with generation_id,
+  plan_id, session_id, task_id, prompt_sha256. Not written to memory.db.
 
-If full prompt text is required before scoring, stop and request approved instrumentation; do not alter PROTOCOL.md.
+See docs/continuation_validation_v1/INSTRUMENTATION.md (delta vs frozen engine dd5d6b5).
 EOF
 
 (

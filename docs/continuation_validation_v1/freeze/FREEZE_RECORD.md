@@ -37,14 +37,28 @@
 | Sealed keys archive backup | `/mnt/THOTH_ARCHIVE/Apollo_Backup_2026-11-24/egar_research_sealed/continuation_validation_v1_2026-11-29/` (checksums match home) | Y |
 | Sealed keys inaccessible to agent | `SEALED_KEYS.md` / adjudication prose absent from prepared cell workspace; prepare scripts do not reference sealed path | Y |
 | Artifact harvest | `scripts/harvest_cell.sh` + `ARTIFACTS.md` | Y |
-| Full planner/synthesis prompt text durable? | **No** under frozen spine (`generation_calls.jsonl` forbids prompt/completion fields; live LLM step stores `prompt_chars` only). Intermediate conclusions, retrieval evidence, Stage 2 assessments, and trajectories **are** durable. | Gap noted |
+| Full planner/synthesis prompt text durable? | Baseline freeze: **No** in `generation_calls` / live step payloads. **Amendment below** adds opt-in logs capture. | See amendment |
 
-## Freeze notes
+## Freeze notes (baseline 2026-11-29)
 
-1. Git subject matches required parent `dc10d52` / engine `dd5d6b5`.
-2. Experimental execution path for this freeze is the **host-native** debug binary that embeds Slice C — not an unverified Docker engine image.
+1. Git subject at baseline freeze: parent `dc10d52` / engine `dd5d6b5`.
+2. Experimental execution path is the **host-native** debug binary — not an unverified Docker engine image.
 3. Before scored cells, operator with docker access should run `./docker/record-gguf-sha256.sh` and attach volume embed SHA if it must supersede the host-mirror embed candidate.
-4. If full planner/synthesis prompt capture is mandatory for scoring, obtain separate approval for instrumentation — do not edit PROTOCOL.md.
+4. PROTOCOL.md must not be edited after freeze (SHA above).
 
-Operator sign-off: Cursor agent freeze session 2026-11-29  
+## Amendment — experimental prompt capture (2026-11-29)
+
+**Instrumentation-only.** Does not change PROTOCOL.md, sampler, retrieval, models, or arm definitions.
+
+| Control | Recorded value | Verified |
+|---------|----------------|----------|
+| Instrumented engine SHA | `8f9fe5ad626471a64d92f65e13d9e9ed7b83b4e1` (parent of Slice C `dd5d6b5` + prompt capture only) | Y |
+| Baseline engine (protocol subject) | `dd5d6b53214455ea1d3942f5d6d42dc9f037088e` | Y |
+| Diff vs baseline | Opt-in `THOTH_EXPERIMENTAL_PROMPT_CAPTURE` → `$THOTH_LOGS_PATH/experimental_prompts.jsonl` at `generateCall`; no request/response/decision changes | Y |
+| Runtime for scored cells | Rebuild host-native `thoth-engine` / `libbasic_agent.so` from `8f9fe5a`; cell `env.sh` sets capture=1 | Y |
+| Prompt artifact | `experimental_prompts.jsonl` harvested by `harvest_cell.sh` | Y |
+
+See `docs/continuation_validation_v1/INSTRUMENTATION.md`.
+
+Operator sign-off: Cursor agent freeze session 2026-11-29 (+ capture amendment)  
 Date: 2026-11-29

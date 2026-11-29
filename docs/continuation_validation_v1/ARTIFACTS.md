@@ -24,4 +24,4 @@
 
 ## Harvest
 
-Use `scripts/harvest_cell.sh` after each cell. See that script’s `HARVEST_CAPABILITY.txt` for the prompt-text limitation under the frozen spine.
+Use `scripts/harvest_cell.sh` after each cell. With `THOTH_EXPERIMENTAL_PROMPT_CAPTURE=1` (set by `prepare_cell.sh`), harvest also copies `experimental_prompts.jsonl`. See `INSTRUMENTATION.md` for the delta vs frozen engine `dd5d6b5`.

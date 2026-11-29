@@ -202,6 +202,19 @@ set_tests_properties(thoth-egar-stage2-slice-c-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-experimental-prompt-capture-tests experimental_prompt_capture_tests.cpp)
+target_include_directories(thoth-experimental-prompt-capture-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-experimental-prompt-capture-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-experimental-prompt-capture-tests COMMAND thoth-experimental-prompt-capture-tests)
+set_tests_properties(thoth-experimental-prompt-capture-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-egar-stage3-skeleton-tests egar_stage3_skeleton_tests.cpp)
 target_include_directories(thoth-egar-stage3-skeleton-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

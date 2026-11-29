@@ -1,9 +1,19 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-29 (Continuation Validation v1 frozen; package commit pending/local; not executed; not pushed)
+Last updated: 2026-11-29 (experimental prompt capture committed locally; CV not executed; not pushed)
 
 
 
+
+## 2026-11-29 — Experimental prompt capture (opt-in)
+
+**Status:** Engine + parent committed locally. **Not pushed.** No scored CV cells.
+
+**Engine:** `8f9fe5ad626471a64d92f65e13d9e9ed7b83b4e1` on `fix/g1e-trajectory-default` (instrumentation-only on top of Slice C `dd5d6b5`).
+
+**Change:** `THOTH_EXPERIMENTAL_PROMPT_CAPTURE=1` (default OFF) appends submitted prompt text at `LLMInterface::generateCall` to `$THOTH_LOGS_PATH/experimental_prompts.jsonl` for plan/revision/synthesis/`experience_eval` only. Does not alter memory.db, `generation_calls.jsonl`, inference requests/responses/decisions, or PROTOCOL.md. CV `prepare_cell.sh` enables the flag; `harvest_cell.sh` collects the file. Freeze amendment + `INSTRUMENTATION.md` record runtime fingerprint vs baseline `dd5d6b5`.
+
+**Tests:** `thoth-experimental-prompt-capture-tests`; re-run generateCall chat routing, synthesis prompt, Slice C.
 
 ## 2026-11-29 — Continuation Validation pilot v1 prepared (not executed)
 
