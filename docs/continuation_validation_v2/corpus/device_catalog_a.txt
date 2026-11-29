@@ -1,0 +1,4 @@
+Field device catalog — North sector
+DEV-N11: aarch64, RAM 1024 MiB, secure-boot fuse blown.
+DEV-N17: aarch64, RAM 4096 MiB, secure-boot fuse unblown.
+DEV-N22: x86_64, RAM 8192 MiB, secure-boot fuse blown.

@@ -1,0 +1,4 @@
+Helios Relay Protocol v3 — Reliability (excerpt)
+Document: HRP-v3-ACK
+Acknowledgment timeout for Helios Relay Protocol v3 is 250 milliseconds.
+Retry back-off tables are omitted here.

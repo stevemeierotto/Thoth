@@ -1,0 +1,7 @@
+Firmware package FW-NEBULA-2.4 — Installation constraints
+Document: FW-NEBULA-2.4-CONSTRAINTS
+Approved only on devices that meet ALL of:
+1) Architecture: aarch64
+2) RAM: at least 2048 MiB
+3) Secure-boot fuse: blown (production)
+Do not install on x86_64 gateways or devices with secure-boot fuse unblown.

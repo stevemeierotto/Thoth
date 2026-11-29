@@ -1,0 +1,4 @@
+Helios Relay Protocol v3 — Radio layer notes (excerpt)
+Document: HRP-v3-RADIO
+Carrier frequency for Helios Relay Protocol v3 is 915.0 MHz (ISM band).
+Modulation and channelization details are omitted from this excerpt.
