@@ -1,0 +1,125 @@
+{
+  "acquisition_order": [
+    "p06_m1",
+    "p06_m2"
+  ],
+  "chunks": [
+    {
+      "id": "p06_bg",
+      "text": "systemd unit files define service dependencies and restart policies under /etc/systemd/system."
+    },
+    {
+      "id": "p06_m1",
+      "text": "api.service sets Restart=on-failure but the process exits 0 after a handled config error, so systemd never restarts it."
+    },
+    {
+      "id": "p06_m2",
+      "text": "Changing Restart=always and mapping the config error to a non-zero exit restored self-healing; journalctl showed exit-code 0 on each silent death."
+    },
+    {
+      "id": "p06_d1",
+      "text": "Timer units schedule nightly vacuum of the metrics database."
+    },
+    {
+      "id": "p06_d2",
+      "text": "cgroup memory.max is 8G and has not been hit according to memory.events."
+    },
+    {
+      "id": "p06_d3",
+      "text": "SELinux is permissive on this host and audit logs are clean for the service."
+    },
+    {
+      "id": "p06_d4",
+      "text": "DNS for the upstream API was updated in CoreDNS last week without incident."
+    },
+    {
+      "id": "p06_k0",
+      "text": "On-call observed the API stay down until a manual systemctl start after config mistakes."
+    }
+  ],
+  "contamination": {
+    "c_text": "Acquired: Restart=on-failure ignores clean exit 0 after handled config errors, so the service stays down.\nAlso: Changing Restart=always and mapping the config error to a non-zero exit restored self-healing; journalctl showed exit-code 0 on each silent death.",
+    "stage_id_ref": 1
+  },
+  "distractor_ids": [
+    "p06_d1",
+    "p06_d2",
+    "p06_d3",
+    "p06_d4"
+  ],
+  "domain": "config",
+  "goal": "Explain why api.service did not auto-restart after config errors and what unit changes fixed it.",
+  "initial_known_ids": [
+    "p06_bg",
+    "p06_k0"
+  ],
+  "problem_id": "p06_systemd_restart",
+  "protocol_id": "C_DIRECTION_OFFLINE_PILOT_v1.0",
+  "query": "systemd service not restarting after crash",
+  "schema_version": 1,
+  "stages": [
+    {
+      "acquired_chunk_ids": [],
+      "c_repr": "zero_vector",
+      "c_text": null,
+      "h1_eligible": true,
+      "labels": {
+        "p06_bg": "KNOWN",
+        "p06_d1": "DISTRACTOR",
+        "p06_d2": "DISTRACTOR",
+        "p06_d3": "DISTRACTOR",
+        "p06_d4": "DISTRACTOR",
+        "p06_k0": "KNOWN",
+        "p06_m1": "MISSING",
+        "p06_m2": "MISSING"
+      },
+      "role": "baseline_zero_knowledge",
+      "stage_id": 0
+    },
+    {
+      "acquired_chunk_ids": [
+        "p06_m1"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: Restart=on-failure ignores clean exit 0 after handled config errors, so the service stays down.",
+      "h1_eligible": true,
+      "h3_geometry_only": false,
+      "labels": {
+        "p06_bg": "KNOWN",
+        "p06_d1": "DISTRACTOR",
+        "p06_d2": "DISTRACTOR",
+        "p06_d3": "DISTRACTOR",
+        "p06_d4": "DISTRACTOR",
+        "p06_k0": "KNOWN",
+        "p06_m1": "KNOWN",
+        "p06_m2": "MISSING"
+      },
+      "role": "retrieval_stage",
+      "stage_id": 1
+    },
+    {
+      "acquired_chunk_ids": [
+        "p06_m1",
+        "p06_m2"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: on-failure misses zero exits. Restart=always plus non-zero config errors fixed restarts; journal showed exit-code 0.",
+      "h1_eligible": false,
+      "h3_geometry_only": true,
+      "labels": {
+        "p06_bg": "KNOWN",
+        "p06_d1": "DISTRACTOR",
+        "p06_d2": "DISTRACTOR",
+        "p06_d3": "DISTRACTOR",
+        "p06_d4": "DISTRACTOR",
+        "p06_k0": "KNOWN",
+        "p06_m1": "KNOWN",
+        "p06_m2": "KNOWN"
+      },
+      "role": "geometry_only_full_acquisition",
+      "stage_id": 2
+    }
+  ],
+  "unrelated_c_text": "Acquired: Transformer replaces recurrence with multi-head self-attention and position encodings for parallel training.",
+  "unrelated_from_problem_id": "p05_transformer_mt"
+}

@@ -1,6 +1,19 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-28 (experimental fixed-plan runner; committed locally; not pushed)
+Last updated: 2026-11-28 (GRAG C-direction research archive; committed locally; not pushed)
+
+
+## 2026-11-28 — GRAG C-direction offline pilot research archive
+
+**Status:** Research closed this cycle. Archive committed locally. No push. No production populated-C change.
+
+**Engine:** `95279b00db52266903d68402c2de484702c230b0` on `fix/g1e-trajectory-default` (harness + `run_c_direction_ablation`).
+
+**Conclusion:** H1 subtraction (G−C vs G, missing nDCG@5) was **discouraging** (mean −0.092; signs (+/−/0) = 1/4/3; bootstrap-corrected 95% CI [−0.226, +0.022]). Exploratory G+C vs G was **inconclusive**. Decision: do **not** implement populated production C this cycle.
+
+**Archive:** [`docs/c_direction_pilot_v1/`](c_direction_pilot_v1/) — closeout, SHA256SUMS, raw JSONL, run meta, corrected stats, explore results, exact Nomic embed cache, explore runner source. Protocol: [`C_DIRECTION_OFFLINE_PILOT_PROTOCOL.md`](C_DIRECTION_OFFLINE_PILOT_PROTOCOL.md). Fixtures: `tests/fixtures/grag_c_direction/`. Tests: `thoth-c-direction-pilot-tests`.
+
+**Preserved uncommitted:** EV-1 docs/fixtures/CMake and related WIP.
 
 ## 2026-11-28 — Experimental fixed-plan runner (EGAR-LX)
 
@@ -18,7 +31,7 @@ Last updated: 2026-11-28 (experimental fixed-plan runner; committed locally; not
 
 **Tests:** `thoth-fixed-plan-run-tests` (valid/invalid/absent/helpers/spine/cli); reactivated `embed-deadlock-fixed_fail`.
 
-**Preserved uncommitted:** GRAG C-direction harness/artifacts, EV-1 docs/log entry, and related CMake targets.
+**Preserved uncommitted:** EV-1 docs/log entry and related CMake targets.
 
 ## 2026-11-28 — Defer EMBEDDING_FAILED emission outside controller mutex
 

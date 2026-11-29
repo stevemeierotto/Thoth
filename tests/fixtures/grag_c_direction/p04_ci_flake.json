@@ -1,0 +1,125 @@
+{
+  "acquisition_order": [
+    "p04_m1",
+    "p04_m2"
+  ],
+  "chunks": [
+    {
+      "id": "p04_bg",
+      "text": "The CI job runs unit tests in parallel shards on ephemeral containers with a shared PostgreSQL service."
+    },
+    {
+      "id": "p04_m1",
+      "text": "Tests that truncate tables without acquiring an advisory lock race across shards, leaving intermittent foreign-key failures."
+    },
+    {
+      "id": "p04_m2",
+      "text": "Adding a session-level lock around fixtures in conftest.py removed the flake; failure logs always showed concurrent DELETE FROM accounts."
+    },
+    {
+      "id": "p04_d1",
+      "text": "Node version in the image is 20.11 and matches package engines."
+    },
+    {
+      "id": "p04_d2",
+      "text": "Codecov upload tokens are valid and unrelated to test assertion failures."
+    },
+    {
+      "id": "p04_d3",
+      "text": "Docker layer cache hit rate improved after BuildKit was enabled."
+    },
+    {
+      "id": "p04_d4",
+      "text": "Flaky UI screenshot tests were already quarantined in a separate job."
+    },
+    {
+      "id": "p04_k0",
+      "text": "Failures appear only when shard count is greater than one and never on a single-process local run."
+    }
+  ],
+  "contamination": {
+    "c_text": "Acquired: parallel shards truncate tables without advisory locks, causing intermittent FK failures.\nAlso: Adding a session-level lock around fixtures in conftest.py removed the flake; failure logs always showed concurrent DELETE FROM accounts.",
+    "stage_id_ref": 1
+  },
+  "distractor_ids": [
+    "p04_d1",
+    "p04_d2",
+    "p04_d3",
+    "p04_d4"
+  ],
+  "domain": "ci",
+  "goal": "Explain the intermittent CI foreign-key failures under sharded tests and the fix that removed them.",
+  "initial_known_ids": [
+    "p04_bg",
+    "p04_k0"
+  ],
+  "problem_id": "p04_ci_flake",
+  "protocol_id": "C_DIRECTION_OFFLINE_PILOT_v1.0",
+  "query": "flaky CI database foreign key test failure",
+  "schema_version": 1,
+  "stages": [
+    {
+      "acquired_chunk_ids": [],
+      "c_repr": "zero_vector",
+      "c_text": null,
+      "h1_eligible": true,
+      "labels": {
+        "p04_bg": "KNOWN",
+        "p04_d1": "DISTRACTOR",
+        "p04_d2": "DISTRACTOR",
+        "p04_d3": "DISTRACTOR",
+        "p04_d4": "DISTRACTOR",
+        "p04_k0": "KNOWN",
+        "p04_m1": "MISSING",
+        "p04_m2": "MISSING"
+      },
+      "role": "baseline_zero_knowledge",
+      "stage_id": 0
+    },
+    {
+      "acquired_chunk_ids": [
+        "p04_m1"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: parallel shards truncate tables without advisory locks, causing intermittent FK failures.",
+      "h1_eligible": true,
+      "h3_geometry_only": false,
+      "labels": {
+        "p04_bg": "KNOWN",
+        "p04_d1": "DISTRACTOR",
+        "p04_d2": "DISTRACTOR",
+        "p04_d3": "DISTRACTOR",
+        "p04_d4": "DISTRACTOR",
+        "p04_k0": "KNOWN",
+        "p04_m1": "KNOWN",
+        "p04_m2": "MISSING"
+      },
+      "role": "retrieval_stage",
+      "stage_id": 1
+    },
+    {
+      "acquired_chunk_ids": [
+        "p04_m1",
+        "p04_m2"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: unlocked truncates race across shards. Session lock in conftest fixed it; logs showed concurrent DELETE FROM accounts.",
+      "h1_eligible": false,
+      "h3_geometry_only": true,
+      "labels": {
+        "p04_bg": "KNOWN",
+        "p04_d1": "DISTRACTOR",
+        "p04_d2": "DISTRACTOR",
+        "p04_d3": "DISTRACTOR",
+        "p04_d4": "DISTRACTOR",
+        "p04_k0": "KNOWN",
+        "p04_m1": "KNOWN",
+        "p04_m2": "KNOWN"
+      },
+      "role": "geometry_only_full_acquisition",
+      "stage_id": 2
+    }
+  ],
+  "unrelated_c_text": "Acquired: SPA now at https://app.example.com but IdP client still allows only http://localhost:3000/callback.",
+  "unrelated_from_problem_id": "p03_oauth_redirect"
+}

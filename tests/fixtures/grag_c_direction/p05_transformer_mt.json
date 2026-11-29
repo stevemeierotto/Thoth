@@ -1,0 +1,125 @@
+{
+  "acquisition_order": [
+    "p05_m1",
+    "p05_m2"
+  ],
+  "chunks": [
+    {
+      "id": "p05_bg",
+      "text": "Sequence models for transduction historically relied on recurrent networks with attention as a later enhancement."
+    },
+    {
+      "id": "p05_m1",
+      "text": "The Transformer replaces recurrence with multi-head self-attention and position encodings, enabling more parallelization."
+    },
+    {
+      "id": "p05_m2",
+      "text": "On English-German WMT, the base Transformer improves BLEU over strong RNN attention baselines while training in less wall time."
+    },
+    {
+      "id": "p05_d1",
+      "text": "Word2Vec skip-gram embeddings are trained with negative sampling on local windows."
+    },
+    {
+      "id": "p05_d2",
+      "text": "TF-IDF retrieval ranks documents by term frequency and inverse document frequency without neural encoders."
+    },
+    {
+      "id": "p05_d3",
+      "text": "LSTM gates control vanishing gradients in deep recurrent stacks."
+    },
+    {
+      "id": "p05_d4",
+      "text": "Byte-pair encoding vocabulary size affects rare-word handling in many neural MT systems."
+    },
+    {
+      "id": "p05_k0",
+      "text": "The user goal concerns why non-recurrent attention-only models became preferred for MT."
+    }
+  ],
+  "contamination": {
+    "c_text": "Acquired: Transformer replaces recurrence with multi-head self-attention and position encodings for parallel training.\nAlso: On English-German WMT, the base Transformer improves BLEU over strong RNN attention baselines while training in less wall time.",
+    "stage_id_ref": 1
+  },
+  "distractor_ids": [
+    "p05_d1",
+    "p05_d2",
+    "p05_d3",
+    "p05_d4"
+  ],
+  "domain": "research",
+  "goal": "Summarize what architectural change let attention-only models outperform RNN MT baselines and what empirical result supported that.",
+  "initial_known_ids": [
+    "p05_bg",
+    "p05_k0"
+  ],
+  "problem_id": "p05_transformer_mt",
+  "protocol_id": "C_DIRECTION_OFFLINE_PILOT_v1.0",
+  "query": "attention sequence model translation improvement",
+  "schema_version": 1,
+  "stages": [
+    {
+      "acquired_chunk_ids": [],
+      "c_repr": "zero_vector",
+      "c_text": null,
+      "h1_eligible": true,
+      "labels": {
+        "p05_bg": "KNOWN",
+        "p05_d1": "DISTRACTOR",
+        "p05_d2": "DISTRACTOR",
+        "p05_d3": "DISTRACTOR",
+        "p05_d4": "DISTRACTOR",
+        "p05_k0": "KNOWN",
+        "p05_m1": "MISSING",
+        "p05_m2": "MISSING"
+      },
+      "role": "baseline_zero_knowledge",
+      "stage_id": 0
+    },
+    {
+      "acquired_chunk_ids": [
+        "p05_m1"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: Transformer replaces recurrence with multi-head self-attention and position encodings for parallel training.",
+      "h1_eligible": true,
+      "h3_geometry_only": false,
+      "labels": {
+        "p05_bg": "KNOWN",
+        "p05_d1": "DISTRACTOR",
+        "p05_d2": "DISTRACTOR",
+        "p05_d3": "DISTRACTOR",
+        "p05_d4": "DISTRACTOR",
+        "p05_k0": "KNOWN",
+        "p05_m1": "KNOWN",
+        "p05_m2": "MISSING"
+      },
+      "role": "retrieval_stage",
+      "stage_id": 1
+    },
+    {
+      "acquired_chunk_ids": [
+        "p05_m1",
+        "p05_m2"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: attention-only Transformer design. On WMT En-De, base Transformer beats strong RNN+attention BLEU with less wall time.",
+      "h1_eligible": false,
+      "h3_geometry_only": true,
+      "labels": {
+        "p05_bg": "KNOWN",
+        "p05_d1": "DISTRACTOR",
+        "p05_d2": "DISTRACTOR",
+        "p05_d3": "DISTRACTOR",
+        "p05_d4": "DISTRACTOR",
+        "p05_k0": "KNOWN",
+        "p05_m1": "KNOWN",
+        "p05_m2": "KNOWN"
+      },
+      "role": "geometry_only_full_acquisition",
+      "stage_id": 2
+    }
+  ],
+  "unrelated_c_text": "Acquired: Restart=on-failure ignores clean exit 0 after handled config errors, so the service stays down.",
+  "unrelated_from_problem_id": "p06_systemd_restart"
+}

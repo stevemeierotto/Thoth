@@ -1,0 +1,16 @@
+START 2026-11-28T10:41:42-09:00
+Using External embed backend model=nomic-embed-text:v1.5 dim=768
+C-direction pilot execute complete.
+  protocol: C_DIRECTION_OFFLINE_PILOT_v1.0
+  backend: nomic-embed-text:v1.5
+  problems: 8
+  arm_rows: 224
+  H1 mean_delta: -0.0922676
+  H1 CI: [-0.0922676, -0.0922676]
+  H1 decision: discouraging
+  signs +/-/0: 1/4/3
+  phase2 mean_delta: -0.28199 alpha_sat=1 sign_agrees=yes
+  mean_suppression_delta: -0.249035
+  jsonl: logs/c_direction_pilot_v1.jsonl
+elapsed_sec=5.35 max_rss_kb=26960
+END 2026-11-28T10:41:48-09:00

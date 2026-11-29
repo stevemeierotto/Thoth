@@ -1,0 +1,125 @@
+{
+  "acquisition_order": [
+    "p07_m1",
+    "p07_m2"
+  ],
+  "chunks": [
+    {
+      "id": "p07_bg",
+      "text": "Streaming replication ships WAL from primary to standbys; clients should use a router that respects lag."
+    },
+    {
+      "id": "p07_m1",
+      "text": "A reporting replica silently lagged 25 minutes because max_wal_senders was saturated by unused logical slots."
+    },
+    {
+      "id": "p07_m2",
+      "text": "Dropping stale slots and raising max_wal_senders cleared lag; pg_stat_replication had shown write_lag rising while sync_state stayed catchup."
+    },
+    {
+      "id": "p07_d1",
+      "text": "Autovacuum tune for a large analytics table reduced bloat last quarter."
+    },
+    {
+      "id": "p07_d2",
+      "text": "Connection pooler max_client_conn is 500 and is not exhausted."
+    },
+    {
+      "id": "p07_d3",
+      "text": "Point-in-time recovery drills succeeded on the backup cluster."
+    },
+    {
+      "id": "p07_d4",
+      "text": "SSLCert rotation for clients completed without downtime."
+    },
+    {
+      "id": "p07_k0",
+      "text": "Dashboards showed read-your-writes anomalies only on the reporting endpoint that pins the lagging replica."
+    }
+  ],
+  "contamination": {
+    "c_text": "Acquired: reporting replica lagged ~25 minutes because max_wal_senders was saturated by unused logical slots.\nAlso: Dropping stale slots and raising max_wal_senders cleared lag; pg_stat_replication had shown write_lag rising while sync_state stayed catchup.",
+    "stage_id_ref": 1
+  },
+  "distractor_ids": [
+    "p07_d1",
+    "p07_d2",
+    "p07_d3",
+    "p07_d4"
+  ],
+  "domain": "database",
+  "goal": "Find why the reporting replica lagged and which replication settings or slots were responsible.",
+  "initial_known_ids": [
+    "p07_bg",
+    "p07_k0"
+  ],
+  "problem_id": "p07_replica_lag",
+  "protocol_id": "C_DIRECTION_OFFLINE_PILOT_v1.0",
+  "query": "postgres replica lag reporting stale reads",
+  "schema_version": 1,
+  "stages": [
+    {
+      "acquired_chunk_ids": [],
+      "c_repr": "zero_vector",
+      "c_text": null,
+      "h1_eligible": true,
+      "labels": {
+        "p07_bg": "KNOWN",
+        "p07_d1": "DISTRACTOR",
+        "p07_d2": "DISTRACTOR",
+        "p07_d3": "DISTRACTOR",
+        "p07_d4": "DISTRACTOR",
+        "p07_k0": "KNOWN",
+        "p07_m1": "MISSING",
+        "p07_m2": "MISSING"
+      },
+      "role": "baseline_zero_knowledge",
+      "stage_id": 0
+    },
+    {
+      "acquired_chunk_ids": [
+        "p07_m1"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: reporting replica lagged ~25 minutes because max_wal_senders was saturated by unused logical slots.",
+      "h1_eligible": true,
+      "h3_geometry_only": false,
+      "labels": {
+        "p07_bg": "KNOWN",
+        "p07_d1": "DISTRACTOR",
+        "p07_d2": "DISTRACTOR",
+        "p07_d3": "DISTRACTOR",
+        "p07_d4": "DISTRACTOR",
+        "p07_k0": "KNOWN",
+        "p07_m1": "KNOWN",
+        "p07_m2": "MISSING"
+      },
+      "role": "retrieval_stage",
+      "stage_id": 1
+    },
+    {
+      "acquired_chunk_ids": [
+        "p07_m1",
+        "p07_m2"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: saturated wal senders from stale slots. Dropping slots and raising max_wal_senders cleared lag; write_lag had been rising in pg_stat_replication.",
+      "h1_eligible": false,
+      "h3_geometry_only": true,
+      "labels": {
+        "p07_bg": "KNOWN",
+        "p07_d1": "DISTRACTOR",
+        "p07_d2": "DISTRACTOR",
+        "p07_d3": "DISTRACTOR",
+        "p07_d4": "DISTRACTOR",
+        "p07_k0": "KNOWN",
+        "p07_m1": "KNOWN",
+        "p07_m2": "KNOWN"
+      },
+      "role": "geometry_only_full_acquisition",
+      "stage_id": 2
+    }
+  ],
+  "unrelated_c_text": "Acquired: payments vendor offers only TLS_RSA_WITH_AES_256_CBC_SHA which modern clients reject.",
+  "unrelated_from_problem_id": "p08_tls_cipher"
+}

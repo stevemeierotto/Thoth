@@ -1,0 +1,56 @@
+{
+  "locked_date": "2026-11-28",
+  "problem_count": 8,
+  "problems": [
+    {
+      "domain": "networking",
+      "file": "p01_vpn_dns.json",
+      "problem_id": "p01_vpn_dns",
+      "sha256": "ae0cb061951dc75af9b263cd2b16e842e566521ea21bdee349213d3155de04f1"
+    },
+    {
+      "domain": "storage",
+      "file": "p02_lvm_boot.json",
+      "problem_id": "p02_lvm_boot",
+      "sha256": "1f4bd216638d01914ea3ec54c5e49ebf8dd64f36af157a4a19f3da2ea96d1d5a"
+    },
+    {
+      "domain": "auth",
+      "file": "p03_oauth_redirect.json",
+      "problem_id": "p03_oauth_redirect",
+      "sha256": "704846a7be73e2d33b201bab856a69c990aac4df0b9f6a5d0d8b18b43fa3ae6c"
+    },
+    {
+      "domain": "ci",
+      "file": "p04_ci_flake.json",
+      "problem_id": "p04_ci_flake",
+      "sha256": "8825e7d46f28140660a11012602d0eb9ec49e7a28638ce578a167aa96c88da56"
+    },
+    {
+      "domain": "research",
+      "file": "p05_transformer_mt.json",
+      "problem_id": "p05_transformer_mt",
+      "sha256": "a2a86b7c45b800e86cf99ba183e3a8c6843d41052b9ab4605b18711011eb9f41"
+    },
+    {
+      "domain": "config",
+      "file": "p06_systemd_restart.json",
+      "problem_id": "p06_systemd_restart",
+      "sha256": "30250f4f20b41ab9cf95c78e3dcdd8a814ff3906302480fab8ab2fda96dae391"
+    },
+    {
+      "domain": "database",
+      "file": "p07_replica_lag.json",
+      "problem_id": "p07_replica_lag",
+      "sha256": "d398ac0aab8060b4c96e482d731b4e6008fc5c2db2997ab9ebba4ff0feaf3820"
+    },
+    {
+      "domain": "security",
+      "file": "p08_tls_cipher.json",
+      "problem_id": "p08_tls_cipher",
+      "sha256": "20d7347195765c6e572c01bb53c1965911f3a1b89aa3ea2e9ee7410c35122d86"
+    }
+  ],
+  "protocol_id": "C_DIRECTION_OFFLINE_PILOT_v1.0",
+  "protocol_path": "docs/C_DIRECTION_OFFLINE_PILOT_PROTOCOL.md"
+}

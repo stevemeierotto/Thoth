@@ -135,6 +135,20 @@ set_tests_properties(thoth-trajectory-injection-format-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+
+add_executable(thoth-c-direction-pilot-tests c_direction_pilot_tests.cpp)
+target_include_directories(thoth-c-direction-pilot-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-c-direction-pilot-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-c-direction-pilot-tests COMMAND thoth-c-direction-pilot-tests)
+set_tests_properties(thoth-c-direction-pilot-tests PROPERTIES
+    LABELS "pr;unit;c-direction"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-egar-stage1-capture-tests egar_stage1_capture_tests.cpp)
 target_include_directories(thoth-egar-stage1-capture-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

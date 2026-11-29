@@ -1,0 +1,125 @@
+{
+  "acquisition_order": [
+    "p01_m1",
+    "p01_m2"
+  ],
+  "chunks": [
+    {
+      "id": "p01_bg",
+      "text": "NetworkManager manages connection profiles and can rewrite resolver configuration when a VPN activates."
+    },
+    {
+      "id": "p01_m1",
+      "text": "The VPN profile sets ipv4.dns-priority=-1 which forces VPN DNS ahead of the LAN resolver and drops the previous nameserver from resolv.conf."
+    },
+    {
+      "id": "p01_m2",
+      "text": "After connect, resolvectl status shows the tunnel interface as the default DNS route; nmcli connection show vpn-work lists dns=1.1.1.1 only."
+    },
+    {
+      "id": "p01_d1",
+      "text": "WireGuard uses cryptokey routing and does not itself rewrite glibc nsswitch unless a helper script runs."
+    },
+    {
+      "id": "p01_d2",
+      "text": "systemd-resolved stub listener listens on 127.0.0.53 and is unrelated to the VPN DNS priority bug unless configured as default."
+    },
+    {
+      "id": "p01_d3",
+      "text": "OpenVPN TLS auth keys rotate monthly in this environment and do not affect DNS resolution order."
+    },
+    {
+      "id": "p01_d4",
+      "text": "MTU clamping on the VPN path can cause TCP stalls but does not change which nameserver is written to resolv.conf."
+    },
+    {
+      "id": "p01_k0",
+      "text": "Operators confirmed the failure only appears after the VPN connects and disappears after disconnect."
+    }
+  ],
+  "contamination": {
+    "c_text": "Acquired: VPN profile forces ipv4.dns-priority=-1 so VPN DNS replaces the LAN nameserver in resolv.conf.\nAlso known: After connect, resolvectl status shows the tunnel interface as the default DNS route; nmcli connection show vpn-work lists dns=1.1.1.1 only.",
+    "stage_id_ref": 1
+  },
+  "distractor_ids": [
+    "p01_d1",
+    "p01_d2",
+    "p01_d3",
+    "p01_d4"
+  ],
+  "domain": "networking",
+  "goal": "Explain why the LAN nameserver disappears from resolv.conf when the corporate VPN connects, and how to verify the cause.",
+  "initial_known_ids": [
+    "p01_bg",
+    "p01_k0"
+  ],
+  "problem_id": "p01_vpn_dns",
+  "protocol_id": "C_DIRECTION_OFFLINE_PILOT_v1.0",
+  "query": "VPN connected DNS broken nameserver missing",
+  "schema_version": 1,
+  "stages": [
+    {
+      "acquired_chunk_ids": [],
+      "c_repr": "zero_vector",
+      "c_text": null,
+      "h1_eligible": true,
+      "labels": {
+        "p01_bg": "KNOWN",
+        "p01_d1": "DISTRACTOR",
+        "p01_d2": "DISTRACTOR",
+        "p01_d3": "DISTRACTOR",
+        "p01_d4": "DISTRACTOR",
+        "p01_k0": "KNOWN",
+        "p01_m1": "MISSING",
+        "p01_m2": "MISSING"
+      },
+      "role": "baseline_zero_knowledge",
+      "stage_id": 0
+    },
+    {
+      "acquired_chunk_ids": [
+        "p01_m1"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: VPN profile forces ipv4.dns-priority=-1 so VPN DNS replaces the LAN nameserver in resolv.conf.",
+      "h1_eligible": true,
+      "h3_geometry_only": false,
+      "labels": {
+        "p01_bg": "KNOWN",
+        "p01_d1": "DISTRACTOR",
+        "p01_d2": "DISTRACTOR",
+        "p01_d3": "DISTRACTOR",
+        "p01_d4": "DISTRACTOR",
+        "p01_k0": "KNOWN",
+        "p01_m1": "KNOWN",
+        "p01_m2": "MISSING"
+      },
+      "role": "retrieval_stage",
+      "stage_id": 1
+    },
+    {
+      "acquired_chunk_ids": [
+        "p01_m1",
+        "p01_m2"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: VPN dns-priority=-1 replaces LAN DNS. After connect, resolvectl shows tunnel as default DNS route; nmcli shows dns=1.1.1.1 only on vpn-work.",
+      "h1_eligible": false,
+      "h3_geometry_only": true,
+      "labels": {
+        "p01_bg": "KNOWN",
+        "p01_d1": "DISTRACTOR",
+        "p01_d2": "DISTRACTOR",
+        "p01_d3": "DISTRACTOR",
+        "p01_d4": "DISTRACTOR",
+        "p01_k0": "KNOWN",
+        "p01_m1": "KNOWN",
+        "p01_m2": "KNOWN"
+      },
+      "role": "geometry_only_full_acquisition",
+      "stage_id": 2
+    }
+  ],
+  "unrelated_c_text": "Acquired: fstab still references /dev/mapper/oldroot after LV rename to rootlv, causing emergency shell on boot.",
+  "unrelated_from_problem_id": "p02_lvm_boot"
+}

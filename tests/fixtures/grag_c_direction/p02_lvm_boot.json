@@ -1,0 +1,125 @@
+{
+  "acquisition_order": [
+    "p02_m1",
+    "p02_m2"
+  ],
+  "chunks": [
+    {
+      "id": "p02_bg",
+      "text": "The boot loader must find the root logical volume; initramfs contains LVM hooks to activate volume groups before mounting root."
+    },
+    {
+      "id": "p02_m1",
+      "text": "An unrelated LV rename left /etc/fstab referencing /dev/mapper/oldroot while the LV is now named rootlv, so boot drops to an emergency shell."
+    },
+    {
+      "id": "p02_m2",
+      "text": "lsblk still shows the LV under VG vg0 as rootlv; grubby and the BLS kernel root= argument still pass the old mapper name."
+    },
+    {
+      "id": "p02_d1",
+      "text": "RAID scrub schedules on Sunday mornings and is unrelated to the one-time rename outage."
+    },
+    {
+      "id": "p02_d2",
+      "text": "XFS filesystem UUID changed during a prior restore and is already updated in fstab for /home only."
+    },
+    {
+      "id": "p02_d3",
+      "text": "Disk SMART attributes show reallocated sectors on an unused cold spare."
+    },
+    {
+      "id": "p02_d4",
+      "text": "LUKS header backup was taken last month and validates cleanly."
+    },
+    {
+      "id": "p02_k0",
+      "text": "The machine booted normally before the storage maintenance window that renamed volumes."
+    }
+  ],
+  "contamination": {
+    "c_text": "Acquired: fstab still references /dev/mapper/oldroot after LV rename to rootlv, causing emergency shell on boot.\nAlso: lsblk still shows the LV under VG vg0 as rootlv; grubby and the BLS kernel root= argument still pass the old mapper name.",
+    "stage_id_ref": 1
+  },
+  "distractor_ids": [
+    "p02_d1",
+    "p02_d2",
+    "p02_d3",
+    "p02_d4"
+  ],
+  "domain": "storage",
+  "goal": "Identify why the host fails to mount root after an LV rename and which names still disagree.",
+  "initial_known_ids": [
+    "p02_bg",
+    "p02_k0"
+  ],
+  "problem_id": "p02_lvm_boot",
+  "protocol_id": "C_DIRECTION_OFFLINE_PILOT_v1.0",
+  "query": "boot emergency shell LVM root mount failed",
+  "schema_version": 1,
+  "stages": [
+    {
+      "acquired_chunk_ids": [],
+      "c_repr": "zero_vector",
+      "c_text": null,
+      "h1_eligible": true,
+      "labels": {
+        "p02_bg": "KNOWN",
+        "p02_d1": "DISTRACTOR",
+        "p02_d2": "DISTRACTOR",
+        "p02_d3": "DISTRACTOR",
+        "p02_d4": "DISTRACTOR",
+        "p02_k0": "KNOWN",
+        "p02_m1": "MISSING",
+        "p02_m2": "MISSING"
+      },
+      "role": "baseline_zero_knowledge",
+      "stage_id": 0
+    },
+    {
+      "acquired_chunk_ids": [
+        "p02_m1"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: fstab still references /dev/mapper/oldroot after LV rename to rootlv, causing emergency shell on boot.",
+      "h1_eligible": true,
+      "h3_geometry_only": false,
+      "labels": {
+        "p02_bg": "KNOWN",
+        "p02_d1": "DISTRACTOR",
+        "p02_d2": "DISTRACTOR",
+        "p02_d3": "DISTRACTOR",
+        "p02_d4": "DISTRACTOR",
+        "p02_k0": "KNOWN",
+        "p02_m1": "KNOWN",
+        "p02_m2": "MISSING"
+      },
+      "role": "retrieval_stage",
+      "stage_id": 1
+    },
+    {
+      "acquired_chunk_ids": [
+        "p02_m1",
+        "p02_m2"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: fstab has stale oldroot mapper name. lsblk shows rootlv; grubby/BLS root= still uses the old mapper name.",
+      "h1_eligible": false,
+      "h3_geometry_only": true,
+      "labels": {
+        "p02_bg": "KNOWN",
+        "p02_d1": "DISTRACTOR",
+        "p02_d2": "DISTRACTOR",
+        "p02_d3": "DISTRACTOR",
+        "p02_d4": "DISTRACTOR",
+        "p02_k0": "KNOWN",
+        "p02_m1": "KNOWN",
+        "p02_m2": "KNOWN"
+      },
+      "role": "geometry_only_full_acquisition",
+      "stage_id": 2
+    }
+  ],
+  "unrelated_c_text": "Acquired: VPN profile forces ipv4.dns-priority=-1 so VPN DNS replaces the LAN nameserver in resolv.conf.",
+  "unrelated_from_problem_id": "p01_vpn_dns"
+}

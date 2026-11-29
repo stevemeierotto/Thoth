@@ -1,0 +1,125 @@
+{
+  "acquisition_order": [
+    "p08_m1",
+    "p08_m2"
+  ],
+  "chunks": [
+    {
+      "id": "p08_bg",
+      "text": "TLS handshakes negotiate a cipher suite; outdated servers may offer only CBC suites clients disable by default."
+    },
+    {
+      "id": "p08_m1",
+      "text": "The payments vendor still offers only TLS_RSA_WITH_AES_256_CBC_SHA; modern clients reject it, causing intermittent checkout failures."
+    },
+    {
+      "id": "p08_m2",
+      "text": "sslscan of pay.vendor.example shows no AEAD suites; enabling TLS_AES_256_GCM_SHA384 on the vendor VIP eliminated the errors."
+    },
+    {
+      "id": "p08_d1",
+      "text": "HSTS is enabled on the storefront with a six-month max-age."
+    },
+    {
+      "id": "p08_d2",
+      "text": "Certificate transparency logs show the storefront leaf renewed last week."
+    },
+    {
+      "id": "p08_d3",
+      "text": "OCSP stapling is enabled on the CDN edge."
+    },
+    {
+      "id": "p08_d4",
+      "text": "HTTP/3 is offered on the marketing site only and not on the payment path."
+    },
+    {
+      "id": "p08_k0",
+      "text": "Failures correlate with a mobile app release that removed CBC cipher support."
+    }
+  ],
+  "contamination": {
+    "c_text": "Acquired: payments vendor offers only TLS_RSA_WITH_AES_256_CBC_SHA which modern clients reject.\nAlso: sslscan of pay.vendor.example shows no AEAD suites; enabling TLS_AES_256_GCM_SHA384 on the vendor VIP eliminated the errors.",
+    "stage_id_ref": 1
+  },
+  "distractor_ids": [
+    "p08_d1",
+    "p08_d2",
+    "p08_d3",
+    "p08_d4"
+  ],
+  "domain": "security",
+  "goal": "Identify the TLS mismatch causing mobile checkout failures and the cipher change that fixed them.",
+  "initial_known_ids": [
+    "p08_bg",
+    "p08_k0"
+  ],
+  "problem_id": "p08_tls_cipher",
+  "protocol_id": "C_DIRECTION_OFFLINE_PILOT_v1.0",
+  "query": "TLS handshake failure payment checkout mobile",
+  "schema_version": 1,
+  "stages": [
+    {
+      "acquired_chunk_ids": [],
+      "c_repr": "zero_vector",
+      "c_text": null,
+      "h1_eligible": true,
+      "labels": {
+        "p08_bg": "KNOWN",
+        "p08_d1": "DISTRACTOR",
+        "p08_d2": "DISTRACTOR",
+        "p08_d3": "DISTRACTOR",
+        "p08_d4": "DISTRACTOR",
+        "p08_k0": "KNOWN",
+        "p08_m1": "MISSING",
+        "p08_m2": "MISSING"
+      },
+      "role": "baseline_zero_knowledge",
+      "stage_id": 0
+    },
+    {
+      "acquired_chunk_ids": [
+        "p08_m1"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: payments vendor offers only TLS_RSA_WITH_AES_256_CBC_SHA which modern clients reject.",
+      "h1_eligible": true,
+      "h3_geometry_only": false,
+      "labels": {
+        "p08_bg": "KNOWN",
+        "p08_d1": "DISTRACTOR",
+        "p08_d2": "DISTRACTOR",
+        "p08_d3": "DISTRACTOR",
+        "p08_d4": "DISTRACTOR",
+        "p08_k0": "KNOWN",
+        "p08_m1": "KNOWN",
+        "p08_m2": "MISSING"
+      },
+      "role": "retrieval_stage",
+      "stage_id": 1
+    },
+    {
+      "acquired_chunk_ids": [
+        "p08_m1",
+        "p08_m2"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: CBC-only vendor VIP. sslscan shows no AEAD; enabling TLS_AES_256_GCM_SHA384 on the VIP fixed checkout.",
+      "h1_eligible": false,
+      "h3_geometry_only": true,
+      "labels": {
+        "p08_bg": "KNOWN",
+        "p08_d1": "DISTRACTOR",
+        "p08_d2": "DISTRACTOR",
+        "p08_d3": "DISTRACTOR",
+        "p08_d4": "DISTRACTOR",
+        "p08_k0": "KNOWN",
+        "p08_m1": "KNOWN",
+        "p08_m2": "KNOWN"
+      },
+      "role": "geometry_only_full_acquisition",
+      "stage_id": 2
+    }
+  ],
+  "unrelated_c_text": "Acquired: reporting replica lagged ~25 minutes because max_wal_senders was saturated by unused logical slots.",
+  "unrelated_from_problem_id": "p07_replica_lag"
+}

@@ -1,0 +1,125 @@
+{
+  "acquisition_order": [
+    "p03_m1",
+    "p03_m2"
+  ],
+  "chunks": [
+    {
+      "id": "p03_bg",
+      "text": "OAuth2 authorization code flow redirects the browser to a pre-registered redirect_uri after consent."
+    },
+    {
+      "id": "p03_m1",
+      "text": "The SPA was moved to https://app.example.com but the IdP client still allows only http://localhost:3000/callback, so token exchange never starts."
+    },
+    {
+      "id": "p03_m2",
+      "text": "Browser network log shows 400 invalid_redirect_uri from the authorize endpoint; Auth0 application settings list only the localhost callback."
+    },
+    {
+      "id": "p03_d1",
+      "text": "JWT access tokens expire after 15 minutes by design and refresh tokens remain valid."
+    },
+    {
+      "id": "p03_d2",
+      "text": "CORS allows the API origin; preflight succeeds for /api/me."
+    },
+    {
+      "id": "p03_d3",
+      "text": "Password grant is disabled organization-wide and is not used by this SPA."
+    },
+    {
+      "id": "p03_d4",
+      "text": "SAML enterprise connection is unused for this public client."
+    },
+    {
+      "id": "p03_k0",
+      "text": "Login worked on developer laptops using localhost before the staging URL cutover."
+    }
+  ],
+  "contamination": {
+    "c_text": "Acquired: SPA now at https://app.example.com but IdP client still allows only http://localhost:3000/callback.\nAlso: Browser network log shows 400 invalid_redirect_uri from the authorize endpoint; Auth0 application settings list only the localhost callback.",
+    "stage_id_ref": 1
+  },
+  "distractor_ids": [
+    "p03_d1",
+    "p03_d2",
+    "p03_d3",
+    "p03_d4"
+  ],
+  "domain": "auth",
+  "goal": "Determine why staging login fails after the SPA URL change and what IdP setting must match.",
+  "initial_known_ids": [
+    "p03_bg",
+    "p03_k0"
+  ],
+  "problem_id": "p03_oauth_redirect",
+  "protocol_id": "C_DIRECTION_OFFLINE_PILOT_v1.0",
+  "query": "OAuth login redirect failed invalid callback",
+  "schema_version": 1,
+  "stages": [
+    {
+      "acquired_chunk_ids": [],
+      "c_repr": "zero_vector",
+      "c_text": null,
+      "h1_eligible": true,
+      "labels": {
+        "p03_bg": "KNOWN",
+        "p03_d1": "DISTRACTOR",
+        "p03_d2": "DISTRACTOR",
+        "p03_d3": "DISTRACTOR",
+        "p03_d4": "DISTRACTOR",
+        "p03_k0": "KNOWN",
+        "p03_m1": "MISSING",
+        "p03_m2": "MISSING"
+      },
+      "role": "baseline_zero_knowledge",
+      "stage_id": 0
+    },
+    {
+      "acquired_chunk_ids": [
+        "p03_m1"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: SPA now at https://app.example.com but IdP client still allows only http://localhost:3000/callback.",
+      "h1_eligible": true,
+      "h3_geometry_only": false,
+      "labels": {
+        "p03_bg": "KNOWN",
+        "p03_d1": "DISTRACTOR",
+        "p03_d2": "DISTRACTOR",
+        "p03_d3": "DISTRACTOR",
+        "p03_d4": "DISTRACTOR",
+        "p03_k0": "KNOWN",
+        "p03_m1": "KNOWN",
+        "p03_m2": "MISSING"
+      },
+      "role": "retrieval_stage",
+      "stage_id": 1
+    },
+    {
+      "acquired_chunk_ids": [
+        "p03_m1",
+        "p03_m2"
+      ],
+      "c_repr": "text",
+      "c_text": "Acquired: redirect_uri mismatch with localhost-only allowlist. Authorize returns 400 invalid_redirect_uri; Auth0 lists only localhost callback.",
+      "h1_eligible": false,
+      "h3_geometry_only": true,
+      "labels": {
+        "p03_bg": "KNOWN",
+        "p03_d1": "DISTRACTOR",
+        "p03_d2": "DISTRACTOR",
+        "p03_d3": "DISTRACTOR",
+        "p03_d4": "DISTRACTOR",
+        "p03_k0": "KNOWN",
+        "p03_m1": "KNOWN",
+        "p03_m2": "KNOWN"
+      },
+      "role": "geometry_only_full_acquisition",
+      "stage_id": 2
+    }
+  ],
+  "unrelated_c_text": "Acquired: parallel shards truncate tables without advisory locks, causing intermittent FK failures.",
+  "unrelated_from_problem_id": "p04_ci_flake"
+}
