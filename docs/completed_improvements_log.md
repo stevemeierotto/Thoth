@@ -1,9 +1,21 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-29 (experimental prompt capture committed locally; CV not executed; not pushed)
+Last updated: 2026-11-29 (structured Stage 2 next_capability for Slice C; not pushed)
 
 
 
+
+## 2026-11-29 — Slice C: structured next_capability authorization (schema v3)
+
+**Status:** Engine + parent committed locally. **Not pushed.** No live revalidation / no CV rerun.
+
+**Engine:** `e2ddc1ead75cb697af363cc161162370b4c90791` on `fix/g1e-trajectory-default` (on top of prompt-capture `8f9fe5a` / Slice C `dd5d6b5`).
+
+**Change:** Stage 2 `goal_progress` schema v3 adds closed `next_capability` (`retrieval|llm|tool|external|none`) and `next_tool` (required when capability is `tool`), emitted in the existing experience-eval call. Executive authorization validates those fields against `CapabilityContext` (tools, shell/network/web/file, fixed-plan restriction, registered tool names). Keyword-based recognition of narrative `next_action_or_blocker` is **removed**; the narrative string remains continuation-brief / repeat-detection context only. Missing, malformed, unknown, or unauthorized capabilities fail closed. Positive `goal_satisfaction` and access boundaries outrank any capability claim. Retrieval scope is unchanged — a `retrieval` capability only latches continuation; corpus admission still follows IndexManager / session / fixed-evidence roots.
+
+**Tests:** Stage 1 capture, Stage 2 evaluation, Stage 3.1 skeleton, Slice B, Slice C (CV-02 structured retrieval, CV-06 shell deny, malformed/legacy fail-closed, continuation/recovery), and fixed-evidence goal + retrieval-scope suites — **17/17 passed**.
+
+**Not changed:** retrieval ranking, `top_k`, reflection limits, experimental CV artifacts, production Slice C default (still OFF).
 
 ## 2026-11-29 — Experimental prompt capture (opt-in)
 

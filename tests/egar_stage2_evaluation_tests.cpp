@@ -402,6 +402,10 @@ void testGoalSatisfactionIndependentJudgments() {
            "indep: prompt JSON schema includes goal_satisfaction");
     expect(built.prompt.find("further_reasoning_productive") != std::string::npos,
            "indep: prompt asks further_reasoning_productive");
+    expect(built.prompt.find("next_capability") != std::string::npos,
+           "indep: prompt asks next_capability");
+    expect(built.prompt.find("retrieval|llm|tool|external|none") != std::string::npos,
+           "indep: prompt lists closed capability enum");
     expect(built.prompt.find("do not authorize another attempt") != std::string::npos,
            "indep: progress fields do not authorize another attempt");
     expect(built.prompt.find(
