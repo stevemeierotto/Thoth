@@ -1,0 +1,74 @@
+{
+  "protocol": "EV-1",
+  "prep_request": "two-task sibling acquisition for LX-10 and LX-13",
+  "status": "BLOCKED",
+  "checked_at_local": "2026-11-21",
+  "preserved": {
+    "frozen_r3_pilot_root": "/home/steve/egar_lx_r3_pilot_v121",
+    "frozen_acq_sha256": "50f5d897c0194725e41eec3802016ca6b25da2f4ece62959e77fdfa02ccadb8f",
+    "existing_acq_lib": "tests/fixtures/egar_ev1/acquisition_lib",
+    "c0_smoke": "/tmp/ev1_first_live_c0/runs/LX-10-C0-r1",
+    "ev1_harness": "tests/egar_ev1_pilot.cpp"
+  },
+  "inventory": {
+    "authorized_visible_cases": ["LX-03", "LX-08", "LX-09", "LX-10", "LX-13", "LX-16", "LX-18", "LX-20"],
+    "existing_acquisition_partition": ["LX-03", "LX-08", "LX-09", "LX-18"],
+    "existing_evaluation_partition": ["LX-10", "LX-13", "LX-16", "LX-20"],
+    "hold_sealed_only": ["LX-19"],
+    "reusable_mechanism_siblings_for_LX10_or_LX13": []
+  },
+  "rejected_shortcuts": [
+    {
+      "idea": "Promote LX-08 as LVM/GRUB sibling for LX-10",
+      "why_rejected": "Boot-family label only; freeze near-duplicate screen: UEFI GRUB install vs BIOS LVM metadata — not mechanism transfer"
+    },
+    {
+      "idea": "Promote LX-18 or LX-20 as nspawn/binfmt sibling for LX-13",
+      "why_rejected": "Different systemd subsystems (hibernate/swap; PrivateDevices/tun) — not container/qemu/binfmt init"
+    },
+    {
+      "idea": "Use LX-19 HOLD as acquisition",
+      "why_rejected": "Excluded from diagnostic workbook; no authorized visible packet; cannot build acquisition without unHOLD + visible export + independence screen"
+    },
+    {
+      "idea": "Mine arm_a/arm_b LX-10/LX-13 evaluation outputs as acquisition lessons",
+      "why_rejected": "Evaluation outputs; contamination; forbidden by prep instructions"
+    },
+    {
+      "idea": "Invent synthetic sibling packets from memory or sealed answers",
+      "why_rejected": "Prep instructions forbid inventing cases and forbid sealed-derived diagnoses"
+    }
+  ],
+  "blocker": {
+    "summary": "No authorized, independently sourced visible evidence packets exist in-repo or in the R3 pilot staging tree for (1) an LVM/GRUB metadata sibling of LX-10 or (2) a systemd-nspawn/qemu-user-static/binfmt sibling of LX-13.",
+    "protocol_gates_still_open": [
+      "Per-case licensing / rights review for any new visible text",
+      "Cutoff-separable evidence bundle construction",
+      "Independence / near-duplicate screen vs LX-10 and LX-13",
+      "Owner authorization to collect and stage new cases",
+      "Then: run acquisition + traj-only export (not authorized in this step)"
+    ]
+  },
+  "minimum_work_after_sources_exist": [
+    "Stage two visible packets + goals under a new disposable pilot subtree (do not modify frozen R3 workbooks in place)",
+    "Record eligibility/independence rationale for each vs LX-10 / LX-13",
+    "Run LX AcquisitionOnly (or equivalent) on the two new cases only",
+    "Export traj-only JSON via thoth-egar-ev1-pilot --export-acquisition; merge with existing four distractor trajs",
+    "Owner-fill oracle_map.ev1_two_task.proposed.json with the two new trajectory ids",
+    "Execute 2×3×2 = 12-run EV-1 matrix"
+  ],
+  "proposed_case_slots": [
+    {
+      "slot_id": "PENDING_EV1_ACQ_LVM_GRUB_SIBLING",
+      "target_eval": "LX-10",
+      "mechanism_requirement": "Independent historical incident where GRUB fails to find a boot LV / LVM device mapping for reasons tied to LVM metadata or LV naming — not the same bug as LX-10 and not LX-08 EFI install failure",
+      "visible_evidence_status": "MISSING"
+    },
+    {
+      "slot_id": "PENDING_EV1_ACQ_NSPAWN_BINFMT_SIBLING",
+      "target_eval": "LX-13",
+      "mechanism_requirement": "Independent historical incident involving foreign-arch or binfmt/qemu-user container bring-up under systemd-nspawn (or closely equivalent) — not the same bug as LX-13 and not LX-18/LX-20",
+      "visible_evidence_status": "MISSING"
+    }
+  ]
+}

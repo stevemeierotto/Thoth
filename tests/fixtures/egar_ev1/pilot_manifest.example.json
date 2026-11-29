@@ -1,0 +1,45 @@
+{
+  "protocol": "EV-1",
+  "protocol_version": "0.1",
+  "notes": [
+    "Example launch manifest only. Not R3 sealed content. Not Stage 2A fixtures.",
+    "Replace task evidence paths and acquisition trajectory ids before a real pilot.",
+    "Sealed grading keys stay outside this file and outside agent_workspace."
+  ],
+  "repeats": 2,
+  "conditions": ["C0", "C1", "C2"],
+  "tasks": [
+    {
+      "task_id": "ev1-t01",
+      "eval_goal": "PLACEHOLDER_EVAL_GOAL_TASK_01",
+      "oracle_trajectory_id": "traj-acq-relevant-t01",
+      "c1_pool_trajectory_ids": ["traj-acq-relevant-t01", "traj-acq-distractor-a"],
+      "evidence_bundle": "PLACEHOLDER_VISIBLE_EVIDENCE_T01"
+    },
+    {
+      "task_id": "ev1-t02",
+      "eval_goal": "PLACEHOLDER_EVAL_GOAL_TASK_02",
+      "oracle_trajectory_id": "traj-acq-relevant-t02",
+      "c1_pool_trajectory_ids": ["traj-acq-relevant-t02", "traj-acq-distractor-b"],
+      "evidence_bundle": "PLACEHOLDER_VISIBLE_EVIDENCE_T02"
+    },
+    {
+      "task_id": "ev1-t03",
+      "eval_goal": "PLACEHOLDER_EVAL_GOAL_TASK_03",
+      "oracle_trajectory_id": "traj-acq-relevant-t03",
+      "c1_pool_trajectory_ids": ["traj-acq-relevant-t03", "traj-acq-distractor-a"],
+      "evidence_bundle": "PLACEHOLDER_VISIBLE_EVIDENCE_T03"
+    },
+    {
+      "task_id": "ev1-t04",
+      "eval_goal": "PLACEHOLDER_EVAL_GOAL_TASK_04",
+      "oracle_trajectory_id": "traj-acq-relevant-t04",
+      "c1_pool_trajectory_ids": ["traj-acq-relevant-t04", "traj-acq-distractor-b"],
+      "evidence_bundle": "PLACEHOLDER_VISIBLE_EVIDENCE_T04"
+    }
+  ],
+  "grading": {
+    "primary": "independent_sealed_diagnosis_rubric",
+    "forbid_success_score_as_primary": true
+  }
+}

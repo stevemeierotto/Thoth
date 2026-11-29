@@ -1,0 +1,49 @@
+{
+  "plan_id": "fixed-plan-experimental",
+  "goal": "diagnose the historical case",
+  "current_index": 0,
+  "status": 0,
+  "reflection_pending": false,
+  "reflection_count": 0,
+  "steps": [
+    {
+      "step_id": "retrieve-evidence",
+      "description": "Retrieve authorized evidence for the case",
+      "type": 1,
+      "status": 0,
+      "retry_count": 0,
+      "started_at_ms": 0,
+      "completed_at_ms": 0,
+      "depends_on": [],
+      "payload": {
+        "query": "historical case diagnosis evidence",
+        "top_k": 5
+      },
+      "failure_policy": {
+        "max_retries": 0,
+        "abort_on_failure": false,
+        "revise_plan_on_failure": false
+      },
+      "result": {}
+    },
+    {
+      "step_id": "synthesize-answer",
+      "description": "Synthesize Dx+Rx from retrieved evidence",
+      "type": 2,
+      "status": 0,
+      "retry_count": 0,
+      "started_at_ms": 0,
+      "completed_at_ms": 0,
+      "depends_on": ["retrieve-evidence"],
+      "payload": {
+        "prompt": "Provide Dx and Rx using only retrieved evidence."
+      },
+      "failure_policy": {
+        "max_retries": 0,
+        "abort_on_failure": false,
+        "revise_plan_on_failure": false
+      },
+      "result": {}
+    }
+  ]
+}

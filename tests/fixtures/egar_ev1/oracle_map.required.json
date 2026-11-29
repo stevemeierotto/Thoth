@@ -1,0 +1,18 @@
+{
+  "protocol": "EV-1",
+  "protocol_version": "0.1",
+  "status": "REQUIRED_OWNER_DECLARATION",
+  "notes": [
+    "Fill oracle_trajectory_id for each evaluation task before C2 (and before any full 24-run pilot that includes C2).",
+    "Declare from visible problem-family affinity and acquisition goal text only.",
+    "Do NOT open sealed adjudication keys, sealed briefs, or evaluation answers to choose oracles.",
+    "Do NOT invent relevance. Leave null until an owner declaration exists.",
+    "Authorized acquisition trajectory ids come from the exported acquisition library index."
+  ],
+  "oracles": {
+    "LX-10": null,
+    "LX-13": null,
+    "LX-16": null,
+    "LX-20": null
+  }
+}

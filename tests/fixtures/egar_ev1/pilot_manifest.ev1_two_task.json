@@ -1,0 +1,49 @@
+{
+  "protocol": "EV-1",
+  "protocol_version": "0.2-two-task",
+  "status": "PREP_BLOCKED_PENDING_SIBLING_ACQUISITION_CASES",
+  "notes": [
+    "Reduced feasibility pilot: eval tasks LX-10 and LX-13 only; conditions C0/C1/C2; repeats=2 → 12 runs.",
+    "C1 pool = four original acquisition trajectories (LX-03/08/09/18) as distractors PLUS the two new sibling trajectories once acquired.",
+    "New sibling acquisition cases are NOT yet admitted; see acquisition_prep_status.json.",
+    "Do not execute acquisition or evaluation until owner approval after sibling packets exist.",
+    "Paths relative to EGAR_PILOT_ROOT. Sealed keys stay outside this file."
+  ],
+  "pilot_root_env": "EGAR_PILOT_ROOT",
+  "default_pilot_root": "/home/steve/egar_lx_r3_pilot_v121",
+  "retrieval_config_relpath": "config/retrieval_config.json",
+  "repeats": 2,
+  "conditions": ["C0", "C1", "C2"],
+  "c1_pool_mode": "explicit_ids",
+  "c1_distractor_trajectory_ids": [
+    "traj-plan-1794947596942-1",
+    "traj-plan-1794947616947-1",
+    "traj-plan-1794947652340-1",
+    "traj-plan-1794947676975-1"
+  ],
+  "c1_sibling_trajectory_ids_pending": [
+    "PENDING_LVM_GRUB_SIBLING_TRAJ",
+    "PENDING_NSPAWN_BINFMT_SIBLING_TRAJ"
+  ],
+  "tasks": [
+    {
+      "task_id": "LX-10",
+      "eval_goal_relpath": "staging/goals/evaluation/LX-10.txt",
+      "evidence_relpath": "staging/visible/evaluation/LX-10/evidence.md",
+      "oracle_trajectory_id": null,
+      "c1_pool_trajectory_ids": []
+    },
+    {
+      "task_id": "LX-13",
+      "eval_goal_relpath": "staging/goals/evaluation/LX-13.txt",
+      "evidence_relpath": "staging/visible/evaluation/LX-13/evidence.md",
+      "oracle_trajectory_id": null,
+      "c1_pool_trajectory_ids": []
+    }
+  ],
+  "grading": {
+    "primary": "independent_sealed_diagnosis_rubric",
+    "forbid_success_score_as_primary": true,
+    "blind_packet_style": "egar_lx_r3_reviewer_packet"
+  }
+}

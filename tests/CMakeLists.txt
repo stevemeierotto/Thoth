@@ -224,6 +224,22 @@ target_include_directories(thoth-egar-applicability-2a-eval PRIVATE
 )
 target_link_libraries(thoth-egar-applicability-2a-eval PRIVATE basic_agent sqlite3 Threads::Threads)
 
+
+# EV-1 experience-value pilot harness (self-test on CTest; --pilot is opt-in).
+add_executable(thoth-egar-ev1-pilot egar_ev1_pilot.cpp
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/src/alp_sha256.cpp)
+target_include_directories(thoth-egar-ev1-pilot PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-egar-ev1-pilot PRIVATE basic_agent sqlite3 Threads::Threads)
+add_test(NAME thoth-egar-ev1-pilot-self-test COMMAND thoth-egar-ev1-pilot --self-test)
+set_tests_properties(thoth-egar-ev1-pilot-self-test PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-graph-reinforcement-log-tests graph_reinforcement_log_tests.cpp)
 target_include_directories(thoth-graph-reinforcement-log-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

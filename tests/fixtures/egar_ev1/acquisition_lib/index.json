@@ -1,0 +1,36 @@
+{
+  "embedding_compat_id": "ecid1|External|768|2|21|nomic-embed-text:v1.5",
+  "memory_channels_exported": [
+    "trajectories"
+  ],
+  "memory_channels_omitted": [
+    "past_plans",
+    "strategies",
+    "graph_edges"
+  ],
+  "protocol": "EV-1",
+  "source_frozen_db": "/home/steve/egar_lx_r3_pilot_v121/runs/acq_110131_1794947592929/frozen/memory.db",
+  "source_frozen_sha256": "50f5d897c0194725e41eec3802016ca6b25da2f4ece62959e77fdfa02ccadb8f",
+  "trajectories": [
+    {
+      "file": "traj-plan-1794947596942-1.json",
+      "source_case_id": "LX-03",
+      "trajectory_id": "traj-plan-1794947596942-1"
+    },
+    {
+      "file": "traj-plan-1794947616947-1.json",
+      "source_case_id": "LX-08",
+      "trajectory_id": "traj-plan-1794947616947-1"
+    },
+    {
+      "file": "traj-plan-1794947652340-1.json",
+      "source_case_id": "LX-09",
+      "trajectory_id": "traj-plan-1794947652340-1"
+    },
+    {
+      "file": "traj-plan-1794947676975-1.json",
+      "source_case_id": "LX-18",
+      "trajectory_id": "traj-plan-1794947676975-1"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+# EGAR EV-1 — external durable locations (not in git)
+
+## Sealed adjudication + EV-1 sealed reviewer materials (OUTSIDE REPOSITORY)
+Primary: /mnt/THOTH_ARCHIVE/Apollo_Backup_2026-11-24/egar_research_sealed/ev1_c0c1_2026-11-28/
+Home mirror: /home/steve/egar_research_sealed/ev1_c0c1_2026-11-28/
+Contents: r3_sealed_keys/, ev1_sealed_reviewer/, frozen_acquisition/memory.db, SHA256SUMS.txt
+Index in-repo: docs/egar_sealed/README.md (pointers only; no sealed payload)
+
+## Frozen acquisition DB
+Live source: /home/steve/egar_lx_r3_pilot_v121/runs/acq_110131_1794947592929/frozen/memory.db
+SHA-256: 50f5d897c0194725e41eec3802016ca6b25da2f4ece62959e77fdfa02ccadb8f
+Durable backups: <sealed trees above>/frozen_acquisition/memory.db (verified identical SHA)
+
+## Formal run tree (ephemeral — MISSING as of 2026-11-28 archive)
+Original path: /tmp/ev1_c0c1_formal_20261121/
+Status: NOT FOUND on disk (cleared with /tmp). Not recovered from Apollo backup or transcripts.
+Missing: FORMAL_RUN_RECORD.json, EXECUTION_SUMMARY.json, delivery_audits.json,
+  per-run workspaces/traces, formal BLINDING_MAP.json, LX10_C1_R1_MIDRUN_AUDIT.json,
+  itemized ChatGPT/Claude score sheets (already absent at 2026-11-21 closeout).
+
+## Reproducibility limitation
+Mechanical delivery narrative and independent score aggregates remain in-repo.
+Full byte-level re-audit of the 16 formal run workspaces is not possible without the missing tree.
+Blind response text for R01–R16 is preserved in docs/egar_ev1_c0c1_v1/responses/.
+
+## Portable reviewer export (source; sealed parts mirrored outside git only)
+/home/steve/egar_ev1_independent_reviewer_export/
+  EV1_BLIND_RESPONSES.md — ordinary (also copied into archive responses/)
+  EV1_SEALED_SCORING_GUIDE.md / EV1_REVIEWER_PACKAGE.zip — sealed; use durable sealed trees above
+
+## R3 pilot staging (acquisition provenance; not EV-1 formal matrix)
+/home/steve/egar_lx_r3_pilot_v121/

@@ -1,7 +1,22 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-28 (GRAG C-direction research archive; committed locally; not pushed)
+Last updated: 2026-11-28 (EGAR EV-1 ordinary research archive; committed locally; not pushed)
 
+
+
+## 2026-11-28 — EGAR EV-1 C0/C1 research archive (ordinary materials)
+
+**Status:** Exploratory C0/C1 closed and ordinary archive committed locally. No push. No production EGAR/retrieval change.
+
+**Conclusion:** Experience delivery succeeded (8/8 C1 trajectory injection; 8/8 C0 `NO_INJECT`; 16/16 terminal). Meaningful diagnostic lift over C0 was **not** demonstrated (ChatGPT/Claude Combined flat; Cursor informal +2 non-confirmatory).
+
+**In-repo archive:** [`docs/egar_ev1_c0c1_v1/`](egar_ev1_c0c1_v1/) — reports, blind responses, provenance gap notes, SHA256SUMS. Canonical reports also at `docs/EGAR_EV1_C0C1_*.md`. Harness: `tests/egar_ev1_pilot.cpp`. Fixtures: `tests/fixtures/egar_ev1/`. CMake: `thoth-egar-ev1-pilot`.
+
+**Sealed materials (NOT in git):** `/mnt/THOTH_ARCHIVE/Apollo_Backup_2026-11-24/egar_research_sealed/ev1_c0c1_2026-11-28/` (home mirror `/home/steve/egar_research_sealed/ev1_c0c1_2026-11-28/`). Includes R3 sealed keys, EV-1 sealed reviewer packs, and verified frozen acquisition DB backup (SHA `50f5d897…`). Pointer index: `docs/egar_sealed/README.md`.
+
+**Reproducibility limitation:** Formal experiment tree `/tmp/ev1_c0c1_formal_20261121/` is missing; full run-workspace re-audit is not possible. Documented in the archive.
+
+**Preserved uncommitted:** Unrelated sealed xlsx still present locally under `docs/egar_lx_corpus_r3_*` working tree (optional operator copies; durable copies are outside git).
 
 ## 2026-11-28 — GRAG C-direction offline pilot research archive
 
@@ -13,7 +28,7 @@ Last updated: 2026-11-28 (GRAG C-direction research archive; committed locally; 
 
 **Archive:** [`docs/c_direction_pilot_v1/`](c_direction_pilot_v1/) — closeout, SHA256SUMS, raw JSONL, run meta, corrected stats, explore results, exact Nomic embed cache, explore runner source. Protocol: [`C_DIRECTION_OFFLINE_PILOT_PROTOCOL.md`](C_DIRECTION_OFFLINE_PILOT_PROTOCOL.md). Fixtures: `tests/fixtures/grag_c_direction/`. Tests: `thoth-c-direction-pilot-tests`.
 
-**Preserved uncommitted:** EV-1 docs/fixtures/CMake and related WIP.
+**Preserved uncommitted:** none for EV-1 ordinary archive (sealed materials remain outside git).
 
 ## 2026-11-28 — Experimental fixed-plan runner (EGAR-LX)
 

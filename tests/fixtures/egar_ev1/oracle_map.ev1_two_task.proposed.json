@@ -1,0 +1,39 @@
+{
+  "protocol": "EV-1",
+  "protocol_version": "0.2-two-task",
+  "status": "PROPOSED_STRUCTURE_ONLY_ORACLES_UNASSIGNED",
+  "notes": [
+    "Proposed mapping shape for owner review after sibling acquisition cases are admitted and run.",
+    "Do NOT treat these as filled oracles. All values remain null until post-acquisition trajectory ids exist.",
+    "Oracle choice must use visible mechanism affinity only; never sealed evaluation answers or eval-arm outputs.",
+    "Intended binding once materials exist:",
+    "  LX-10 → trajectory from new LVM/GRUB mechanism sibling acquisition case",
+    "  LX-13 → trajectory from new container/binfmt mechanism sibling acquisition case",
+    "Original LX-03/08/09/18 trajectories remain C1 distractors only — not proposed C2 oracles for LX-10/13."
+  ],
+  "oracles": {
+    "LX-10": null,
+    "LX-13": null
+  },
+  "intended_oracle_roles": {
+    "LX-10": {
+      "required_mechanism": "GRUB cannot locate boot LV / LVM metadata or LV naming side effects (not UEFI installer GRUB install)",
+      "forbidden_sources": [
+        "LX-08 trajectory (boot-family label only)",
+        "LX-10 evaluation sealed answers",
+        "prior LX-10 arm_a/arm_b evaluation outputs"
+      ],
+      "acq_case_id_pending": "PENDING_EV1_ACQ_LVM_GRUB_SIBLING"
+    },
+    "LX-13": {
+      "required_mechanism": "foreign-arch container init under systemd-nspawn with qemu-user-static/binfmt (not hibernation or PrivateDevices)",
+      "forbidden_sources": [
+        "LX-18 trajectory (systemd version theme only)",
+        "LX-20 trajectory (PrivateDevices/tun sandbox)",
+        "LX-13 evaluation sealed answers",
+        "prior LX-13 arm_a/arm_b evaluation outputs"
+      ],
+      "acq_case_id_pending": "PENDING_EV1_ACQ_NSPAWN_BINFMT_SIBLING"
+    }
+  }
+}
