@@ -190,11 +190,17 @@ void testUnevaluatedInitNoLlm() {
            "uneval: outcome_quality unevaluated");
     expect((*ev)["learning_value"].value("status", "") == "unevaluated",
            "uneval: learning_value unevaluated");
+    expect((*ev)["goal_satisfaction"].value("status", "") == "unevaluated",
+           "uneval: goal_satisfaction unevaluated");
+    expect((*ev)["goal_progress"].value("status", "") == "unevaluated",
+           "uneval: goal_progress unevaluated");
     expect((*ev)["outcome_quality"].value("verified", true) == false, "uneval: not verified");
     expect((*ev)["outcome_quality"]["provenance"].value("kind", "") == "none",
            "uneval: provenance none");
     expect((*ev)["learning_value"].value("polarity", "") == "unknown",
            "uneval: learning_value polarity not from success_score");
+    expect((*ev)["goal_satisfaction"].value("polarity", "") == "unknown",
+           "uneval: goal_satisfaction not from success_score");
     bool saw_history_store = false;
     for (const auto& h : (*ev)["history"]) {
         if (h.value("trigger", "") == "history_store") saw_history_store = true;
@@ -265,11 +271,127 @@ void testAutonomousInferAndFailClosed() {
            "fail: outcome stays unevaluated");
     expect((*ev)["learning_value"].value("status", "") == "unevaluated",
            "fail: learning stays unevaluated");
+    expect((*ev)["goal_satisfaction"].value("status", "") == "unevaluated",
+           "fail: goal_satisfaction stays unevaluated");
     bool saw_failed = false;
     for (const auto& h : (*ev)["history"]) {
         if (h.value("trigger", "") == "autonomous_infer_failed") saw_failed = true;
     }
     expect(saw_failed, "fail: autonomous_infer_failed history note");
+}
+
+void testGoalSatisfactionIndependentJudgments() {
+    // Slice A unit coverage: axes are independent; legacy JSON still applies;
+    // progress fields are provisional only (no lifecycle side effects here).
+    nlohmann::json capture = nlohmann::json::object();
+    capture = Thoth::ExperienceEvaluation::ensureEvaluationObject(std::move(capture));
+    expect(capture["evaluation"]["goal_satisfaction"].value("status", "") == "unevaluated",
+           "indep: ensure goal_satisfaction");
+    expect(capture["evaluation"]["goal_progress"].value("further_reasoning_productive", "")
+               == "unknown",
+           "indep: ensure goal_progress productive unknown");
+
+    // Legacy two-axis response: outcome/learning apply; goal axes remain unevaluated.
+    expect(Thoth::ExperienceEvaluation::applyAutonomousInferResult(
+               capture,
+               "traj-legacy",
+               "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+               "\"rationale\":\"good artifact\"},"
+               "\"learning_value\":{\"polarity\":\"negative\",\"confidence\":\"low\","
+               "\"rationale\":\"not reusable\"}}",
+               100),
+           "indep: legacy infer applies");
+    expect(capture["evaluation"]["outcome_quality"].value("polarity", "") == "positive",
+           "indep: legacy outcome");
+    expect(capture["evaluation"]["learning_value"].value("polarity", "") == "negative",
+           "indep: legacy learning");
+    expect(capture["evaluation"]["goal_satisfaction"].value("status", "") == "unevaluated",
+           "indep: legacy leaves goal_satisfaction unevaluated");
+    expect(capture["evaluation"]["goal_progress"].value("status", "") == "unevaluated",
+           "indep: legacy leaves goal_progress unevaluated");
+
+    // Divergent judgments in one call: positive outcome, negative goal satisfaction.
+    nlohmann::json capture2 = nlohmann::json::object();
+    const std::string divergent =
+        "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"high\","
+        "\"rationale\":\"coherent write-up\"},"
+        "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"medium\","
+        "\"rationale\":\"partially reusable\"},"
+        "\"goal_satisfaction\":{\"polarity\":\"negative\",\"confidence\":\"medium\","
+        "\"rationale\":\"original ask unmet\"},"
+        "\"unresolved_reason\":\"Did not address the requested recovery steps\","
+        "\"further_reasoning_productive\":\"yes\","
+        "\"next_action_or_blocker\":\"Gather missing boot logs\"}";
+    expect(Thoth::ExperienceEvaluation::applyAutonomousInferResult(
+               capture2, "traj-divergent", divergent, 200),
+           "indep: divergent infer applies");
+    expect(capture2["evaluation"]["outcome_quality"].value("polarity", "") == "positive",
+           "indep: outcome positive while goal unmet");
+    expect(capture2["evaluation"]["goal_satisfaction"].value("polarity", "") == "negative",
+           "indep: goal_satisfaction negative");
+    expect(capture2["evaluation"]["goal_satisfaction"].value("verified", true) == false,
+           "indep: goal_satisfaction never verified");
+    expect(capture2["evaluation"]["goal_satisfaction"]["provenance"].value("kind", "")
+               == "model_assessment",
+           "indep: goal provenance model_assessment");
+    expect(capture2["evaluation"]["learning_value"].value("polarity", "") == "mixed",
+           "indep: learning independent");
+    expect(capture2["evaluation"]["goal_progress"].value("status", "") == "provisional",
+           "indep: goal_progress provisional");
+    expect(capture2["evaluation"]["goal_progress"].value("further_reasoning_productive", "")
+               == "yes",
+           "indep: further_reasoning_productive");
+    expect(capture2["evaluation"]["goal_progress"].value("unresolved_reason", "").find("recovery")
+               != std::string::npos,
+           "indep: unresolved_reason captured");
+    expect(capture2["evaluation"]["goal_progress"].value("next_action_or_blocker", "").find("boot")
+               != std::string::npos,
+           "indep: next_action_or_blocker captured");
+
+    // Negative outcome alone must not force goal_satisfaction.
+    nlohmann::json capture3 = nlohmann::json::object();
+    expect(Thoth::ExperienceEvaluation::applyAutonomousInferResult(
+               capture3,
+               "traj-oq-only",
+               "{\"outcome_quality\":{\"polarity\":\"negative\",\"confidence\":\"high\","
+               "\"rationale\":\"poor artifact\"},"
+               "\"learning_value\":{\"polarity\":\"unknown\",\"confidence\":\"low\","
+               "\"rationale\":\"n/a\"}}",
+               300),
+           "indep: outcome-only applies");
+    expect(capture3["evaluation"]["outcome_quality"].value("polarity", "") == "negative",
+           "indep: outcome negative");
+    expect(capture3["evaluation"]["goal_satisfaction"].value("status", "") == "unevaluated",
+           "indep: negative outcome does not set goal_satisfaction");
+
+    // Prompt distinguishes judgments (same single-call schema).
+    nlohmann::json traj = {
+        {"goal", "restore boot"},
+        {"steps", nlohmann::json::array()},
+        {"capture",
+         {{"mechanical_completion", {{"score", 1.0}}},
+          {"evaluation", capture2["evaluation"]}}},
+    };
+    const auto built = Thoth::ExperienceEvaluation::buildBudgetedEvaluationPrompt(
+        traj, /*budget_chars=*/100000, false);
+    expect(!built.core_exceeds_budget, "indep: prompt core fits");
+    expect(built.prompt.find("GOAL SATISFACTION") != std::string::npos,
+           "indep: prompt names goal satisfaction");
+    expect(built.prompt.find("Positive outcome quality does NOT imply goal satisfaction")
+               != std::string::npos,
+           "indep: prompt non-coupling rule");
+    expect(built.prompt.find("goal_satisfaction") != std::string::npos,
+           "indep: prompt JSON schema includes goal_satisfaction");
+    expect(built.prompt.find("further_reasoning_productive") != std::string::npos,
+           "indep: prompt asks further_reasoning_productive");
+    expect(built.prompt.find("do not authorize another attempt") != std::string::npos,
+           "indep: progress fields do not authorize another attempt");
+
+    const auto reeval = Thoth::ExperienceEvaluation::buildBudgetedEvaluationPrompt(
+        traj, /*budget_chars=*/100000, true);
+    expect(reeval.prompt.find("Do not change outcome_quality, goal_satisfaction")
+               != std::string::npos,
+           "indep: learning reeval leaves goal axes untouched");
 }
 
 void testCm1AtomicIdempotentReconcile() {
@@ -428,6 +550,10 @@ void testUnitHelpers() {
     expect(t.capture_present, "unit: capture present");
     expect(t.capture["evaluation"]["outcome_quality"].value("status", "") == "unevaluated",
            "unit: unevaluated stamp");
+    expect(t.capture["evaluation"]["goal_satisfaction"].value("status", "") == "unevaluated",
+           "unit: goal_satisfaction unevaluated stamp");
+    expect(t.capture["evaluation"]["goal_progress"].value("status", "") == "unevaluated",
+           "unit: goal_progress unevaluated stamp");
     Thoth::ExperienceEvaluation::stampInitialUnevaluated(t, 11);
     expect(t.capture["evaluation"]["history"].size() == 1, "unit: history_store idempotent");
 
@@ -824,6 +950,7 @@ int main() {
     testVerifiedConflictPreservesBoth();
     testUnevaluatedInitNoLlm();
     testAutonomousInferAndFailClosed();
+    testGoalSatisfactionIndependentJudgments();
     testCm1AtomicIdempotentReconcile();
     testLearningReevalIdempotentAndFailSafe();
     testLateEvidenceReconcileThenReeval();

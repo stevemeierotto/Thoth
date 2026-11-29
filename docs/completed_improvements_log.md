@@ -1,8 +1,21 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-28 (EGAR EV-1 ordinary research archive; committed locally; not pushed)
+Last updated: 2026-11-28 (EGAR Stage 2 Slice A goal satisfaction; committed locally; not pushed)
 
 
+
+
+## 2026-11-28 — EGAR Stage 2 Slice A: distinct goal satisfaction (evaluation only)
+
+**Status:** Engine + parent committed locally. No push. Slice B (lifecycle / reflection) not started.
+
+**Engine:** `6a010cdc7a68c1331802a5917b6e164af5403e66` on `fix/g1e-trajectory-default`.
+
+**Change:** Stage 2 autonomous infer now distinguishes mechanical completion, `outcome_quality`, `learning_value`, and `goal_satisfaction`, plus provisional `goal_progress` (`unresolved_reason`, `further_reasoning_productive`, `next_action_or_blocker`) in the **same** evaluation call. Legacy two-axis JSON remains valid. Positive outcome does not imply goal satisfaction; negative assessments do not trigger executive action in this slice.
+
+**Not changed:** Executive lifecycle, reflection triggers, strategy promotion, confidence estimators.
+
+**Tests:** `thoth-egar-stage2-evaluation-tests` (incl. `testGoalSatisfactionIndependentJudgments`); Stage 1 capture and Stage 3 skeleton suites re-verified.
 
 ## 2026-11-28 — EGAR EV-1 C0/C1 research archive (ordinary materials)
 
