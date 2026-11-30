@@ -1,9 +1,23 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-29 (structured Stage 2 next_capability for Slice C; not pushed)
+Last updated: 2026-11-30 (durable authorizing continuation brief; not pushed)
 
 
 
+
+## 2026-11-30 — Slice C: durable authorizing continuation brief (final-cycle repair)
+
+**Status:** Engine + parent committed locally. **Not pushed.** No production Slice C enablement. No prompt tuning. No live revalidation / CV rerun.
+
+**Engine:** `fc7528235b730b26aac10f1bf1f42eac32a4552c` on `fix/g1e-trajectory-default` (on top of capability auth `e2ddc1e`).
+
+**Problem (RCV-01/B forensic):** After an assessment latch incremented `reflection_count_`, `continue_pending_reflection` re-called `classify()` to rebuild the planner brief. On the final authorized cycle (`reflection_count == max_reflections`) classify returned `max_reflections_exhausted` with empty Stage 2 fields, so `REFLECTION_REPLAN` still carried the authorizing assessment while the planner inference prompt received a hollow brief.
+
+**Change:** Format the authorizing brief from the latch-time `Classification` and persist it on `Plan::continuation_brief` together with the continuation latch (`persist_current_plan_unlocked`). Continue delivers that durable brief only — no reclassify for brief construction. Incomplete mandatory brief content fails closed (`continuation_brief_incomplete`). Latch persist failure rolls back pending/reason/brief, restores `COMPLETED`, restores reflection budget, sets `continuation_latch_persist_failed`, and does not invoke successor planning. Brief cleared on fail-clean, successor install, and non-reflection graph reinforce.
+
+**Tests:** `thoth-egar-stage2-slice-c-tests` (two-cycle final assessment via scripted `LLMPlanner` + `experimental_prompts` capture; independent budget exhaustion after second latch; final-cycle restart recovery; hollow-brief fail-closed; latch-persist fail-closed / budget restore). Re-run: reflection recovery, experimental prompt capture, episode recovery — all passed.
+
+**Not changed:** similarity-based trajectory experience selection, retrieval ranking, Stage 2 evaluator prompt/schema, mechanical reflection goal-suffix path, production Slice C default (still OFF), atomic continuation handoff, security/capability authorization gates.
 
 ## 2026-11-29 — Slice C: structured next_capability authorization (schema v3)
 

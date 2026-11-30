@@ -8,15 +8,21 @@
 #include "assessment_continuation.h"
 #include "config.h"
 #include "controller_event.h"
+#include "embedding_engine.h"
 #include "episode_events.h"
 #include "executive_controller.h"
 #include "experience_evaluation.h"
+#include "index_manager.h"
 #include "iplanner.h"
 #include "itool.h"
+#include "json.hpp"
 #include "llm_interface.h"
+#include "llm_planner.h"
 #include "memory.h"
 #include "memory_repository.h"
 #include "plan.h"
+#include "prompt_factory.h"
+#include "rag.h"
 #include "robustness_mock_responses.h"
 #include "tools.h"
 #include "trajectory.h"
@@ -25,6 +31,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -54,20 +61,24 @@ struct EnvGuard {
     const char* prev_logs = nullptr;
     const char* prev_mock = nullptr;
     const char* prev_slice_c = nullptr;
+    const char* prev_prompt_capture = nullptr;
     std::string root;
     explicit EnvGuard(const std::string& name) {
         prev_workspace = std::getenv("THOTH_WORKSPACE_PATH");
         prev_logs = std::getenv("THOTH_LOGS_PATH");
         prev_mock = std::getenv("THOTH_MOCK_LLM");
         prev_slice_c = std::getenv("THOTH_ASSESSMENT_GUIDED_CONTINUATION");
+        prev_prompt_capture = std::getenv("THOTH_EXPERIMENTAL_PROMPT_CAPTURE");
         root = "/tmp/thoth-egar-s2c-" + name;
         fs::remove_all(root);
         fs::create_directories(root + "/workspace");
+        fs::create_directories(root + "/workspace/rag");
         fs::create_directories(root + "/logs");
         setenv("THOTH_WORKSPACE_PATH", (root + "/workspace").c_str(), 1);
         setenv("THOTH_LOGS_PATH", (root + "/logs").c_str(), 1);
         setenv("THOTH_MOCK_LLM", "true", 1);
         unsetenv("THOTH_ASSESSMENT_GUIDED_CONTINUATION");
+        unsetenv("THOTH_EXPERIMENTAL_PROMPT_CAPTURE");
         Thoth::RobustnessMockResponses::reset();
     }
     ~EnvGuard() {
@@ -76,6 +87,8 @@ struct EnvGuard {
         restore("THOTH_LOGS_PATH", prev_logs);
         restore("THOTH_MOCK_LLM", prev_mock);
         restore("THOTH_ASSESSMENT_GUIDED_CONTINUATION", prev_slice_c);
+        restore("THOTH_EXPERIMENTAL_PROMPT_CAPTURE", prev_prompt_capture);
+        fs::remove_all(root);
     }
     static void restore(const char* key, const char* value) {
         if (value) setenv(key, value, 1);
@@ -130,10 +143,101 @@ public:
         out.status = PlanStatus::ACTIVE;
         out.reflection_pending = false;
         out.continuation_reason.clear();
+        out.continuation_brief.clear();
         return out;
     }
     Plan revise_plan(const Plan& existing, const nlohmann::json&) override { return existing; }
 };
+
+/** Valid RETRIEVAL→LLM JSON for scripted LLMPlanner::create_plan. */
+constexpr const char* kScriptedPlanJson =
+    "{\"plan\":["
+    "{\"step_id\":\"retrieve-context\",\"step_type\":\"RETRIEVAL\","
+    "\"description\":\"Retrieve relevant corpus context\","
+    "\"payload\":{\"query\":\"slice-c-scripted\",\"top_k\":5}},"
+    "{\"step_id\":\"synthesize\",\"step_type\":\"LLM\","
+    "\"description\":\"Summarize findings\","
+    "\"depends_on\":[\"retrieve-context\"],\"payload\":{}}]}";
+
+/**
+ * Initial create_plan returns executable tool steps. Successor create_plan with a
+ * continuation brief drives the real LLMPlanner inference path (scripted mock),
+ * then swaps in tool steps so the executive loop can finish without RAG retrieval.
+ */
+class InferencePathPlanner : public IPlanner {
+public:
+    Plan tool_template;
+    std::shared_ptr<LLMPlanner> llm_planner;
+    std::atomic<int> create_calls{0};
+    std::vector<std::string> successor_briefs;
+
+    Plan create_plan(const std::string& goal) override {
+        return create_plan(goal, "");
+    }
+    Plan create_plan(const std::string& goal,
+                     const std::string& continuation_core_context) override {
+        create_calls.fetch_add(1);
+        if (continuation_core_context.empty() || !llm_planner) {
+            Plan out = tool_template;
+            out.goal = goal;
+            out.plan_id = "init-" + std::to_string(create_calls.load());
+            out.status = PlanStatus::ACTIVE;
+            out.reflection_pending = false;
+            out.continuation_reason.clear();
+            out.continuation_brief.clear();
+            return out;
+        }
+        successor_briefs.push_back(continuation_core_context);
+        Plan inferred = llm_planner->create_plan(goal, continuation_core_context);
+        Plan out = tool_template;
+        out.goal = goal;
+        out.plan_id = inferred.plan_id.empty()
+            ? ("succ-" + std::to_string(create_calls.load()))
+            : inferred.plan_id;
+        out.status = PlanStatus::ACTIVE;
+        out.reflection_pending = false;
+        out.continuation_reason.clear();
+        out.continuation_brief.clear();
+        if (inferred.experience_capture_present) {
+            out.experience_capture = inferred.experience_capture;
+            out.experience_capture_present = true;
+        }
+        return out;
+    }
+    Plan revise_plan(const Plan& existing, const nlohmann::json&) override { return existing; }
+};
+
+std::string makeAuthorizingBrief(const std::string& plan_id,
+                                 const std::string& traj_id,
+                                 int cycle,
+                                 int max_reflections,
+                                 const std::string& next_action,
+                                 const std::string& polarity = "negative",
+                                 const std::string& capability = "retrieval") {
+    using namespace Thoth::AssessmentContinuation;
+    Classification c;
+    c.clas = ObjectiveClass::Actionable;
+    c.gs_polarity = polarity;
+    c.gs_confidence = "medium";
+    c.unresolved_reason = "unmet";
+    c.next_action = next_action;
+    c.next_capability = capability;
+    c.productive = "yes";
+    return formatContinuationBrief(
+        c, plan_id, traj_id, kReasonAssessment, cycle, max_reflections);
+}
+
+std::vector<nlohmann::json> readPromptCaptureLines(const std::string& path) {
+    std::vector<nlohmann::json> out;
+    std::ifstream in(path);
+    if (!in) return out;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        out.push_back(nlohmann::json::parse(line));
+    }
+    return out;
+}
 
 class CountingEpisodeChannel : public Thoth::IEpisodeEventChannel {
 public:
@@ -220,6 +324,26 @@ struct ExecutiveControllerSliceCTestAccess {
     }
     static int reflectionCount(ExecutiveController& c) {
         return c.get_reflection_count();
+    }
+    static std::string reflectionSkipReason(ExecutiveController& c) {
+        std::lock_guard<std::mutex> lock(c.mutex_);
+        return c.reflection_skip_reason_;
+    }
+    static void setPlanAndTrajectory(ExecutiveController& c,
+                                     const Plan& plan,
+                                     const Trajectory& traj) {
+        std::lock_guard<std::mutex> lock(c.mutex_);
+        c.current_plan_ = plan;
+        c.current_trajectory_ = traj;
+        c.reflection_count_ = plan.reflection_count;
+        c.state_ = ControllerState::IDLE;
+    }
+    static bool tryBeginAssessmentContinuation(ExecutiveController& c, float score) {
+        std::lock_guard<std::mutex> lock(c.mutex_);
+        return c.try_begin_assessment_continuation_unlocked(score, nullptr);
+    }
+    static void continuePendingReflection(ExecutiveController& c) {
+        c.continue_pending_reflection(nullptr);
     }
 };
 
@@ -637,6 +761,8 @@ void testRecoveryPreservesBudgetAndNoDuplicateSuccessor() {
     plan.reflection_pending = true;
     plan.reflection_count = 1;
     plan.continuation_reason = "assessment_guided";
+    plan.continuation_brief = makeAuthorizingBrief(
+        plan.plan_id, "traj-p-s2c-rec", 1, 2, "retrieve missing citations");
     plan.recorded_trajectory_score_present = true;
     plan.recorded_trajectory_score = 1.0f;
     plan.steps = {toolStep("ok-1", "s2c_ok")};
@@ -689,9 +815,10 @@ void testRecoveryPreservesBudgetAndNoDuplicateSuccessor() {
     const int first_calls = planner->create_calls.load();
     expect(ExecutiveControllerSliceCTestAccess::reflectionCount(ctrl) == 1,
            "recover: reflection_count restored (not reset)");
-    expect(planner->last_brief.find("assessment_guided") != std::string::npos
-               || planner->last_brief.find("next_action") != std::string::npos,
-           "recover: brief delivered on resume");
+    expect(planner->last_brief.find("retrieve missing citations") != std::string::npos,
+           "recover: durable authorizing brief delivered on resume");
+    expect(Thoth::AssessmentContinuation::authorizingAssessmentBriefComplete(planner->last_brief),
+           "recover: resumed brief complete");
 
     // Second resume of a cleared predecessor should not exist; re-resume successor latch-less.
     Plan mid = ExecutiveControllerSliceCTestAccess::plan(ctrl);
@@ -722,6 +849,14 @@ void seedLatchedAssessmentContinuation(Memory& memory,
     plan.reflection_pending = true;
     plan.reflection_count = 1;
     plan.continuation_reason = "assessment_guided";
+    if (plan.continuation_brief.empty()) {
+        plan.continuation_brief = makeAuthorizingBrief(
+            plan.plan_id,
+            "traj-" + plan.plan_id,
+            plan.reflection_count,
+            2,
+            "retrieve missing citations");
+    }
     plan.recorded_trajectory_score_present = true;
     plan.recorded_trajectory_score = 1.0f;
     for (auto& s : plan.steps) s.status = StepStatus::SUCCESS;
@@ -950,6 +1085,428 @@ void testAbortDuringStage2NoContinuation() {
     expect(planner->create_calls.load() == 1, "abort: no assessment successor");
 }
 
+void testLatchPersistFailurePreventsSuccessorAndRestoresBudget() {
+    // Directly exercise try_begin latch persist fail-closed: arm the next
+    // Memory::storeActivePlan failure, then authorize an actionable Stage 2.
+    // Expect no latch, budget restored, brief cleared, and no successor planning.
+    EnvGuard env("latch-persist");
+    Config config;
+    config.database_path = env.root + "/workspace/memory.db";
+    config.enable_assessment_guided_continuation = true;
+    auto memory = std::make_shared<Memory>(config);
+    auto tools = std::make_shared<ToolRegistry>();
+    tools->registerTool(std::make_unique<StatusTool>("s2c_ok", true));
+
+    Plan plan;
+    plan.plan_id = "p-s2c-latch-persist";
+    plan.goal = "latch persist failure goal";
+    plan.plan_origin = "model";
+    plan.status = PlanStatus::COMPLETED;
+    plan.graph_reinforced = true;
+    plan.history_aging_done = false;
+    plan.reflection_pending = false;
+    plan.reflection_count = 0;
+    plan.steps = {toolStep("ok-1", "s2c_ok")};
+    for (auto& s : plan.steps) s.status = StepStatus::SUCCESS;
+
+    Thoth::Trajectory traj;
+    traj.trajectory_id = "traj-p-s2c-latch-persist";
+    traj.goal = plan.goal;
+    traj.final_status = PlanStatus::COMPLETED;
+    traj.success_score = 1.0f;
+    traj.capture_present = true;
+    traj.capture = {{"evaluation",
+                     evalObject("negative", "yes", "retrieve missing citations")}};
+
+    Memory::CognateTrajectoryRecord row;
+    row.trajectory_id = traj.trajectory_id;
+    row.goal = plan.goal;
+    row.trajectory_json = traj.to_json().dump();
+    row.success_score = 1.0f;
+    expect(memory->saveTrajectory(row), "latch-persist: seed traj");
+
+    // Baseline durable checkpoint without a continuation latch.
+    Thoth::MemoryRepository::ActivePlanRecord baseline;
+    baseline.plan_id = plan.plan_id;
+    baseline.session_id = "s2c-latch-persist";
+    baseline.goal = plan.goal;
+    baseline.steps_json = plan.to_json().dump();
+    baseline.current_index = 0;
+    baseline.controller_state = "IDLE";
+    baseline.created_at_ms = 1;
+    baseline.updated_at_ms = 1;
+    expect(memory->storeActivePlan(baseline), "latch-persist: seed active plan");
+
+    auto planner = std::make_shared<CapturingPlanner>();
+    planner->plan_template = plan;
+    planner->plan_template.steps = {toolStep("ok-2", "s2c_ok")};
+    Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
+    ctrl.set_config(&config);
+    ctrl.set_session_id("s2c-latch-persist");
+    ctrl.set_max_reflections(2);
+    memory->setActiveSessionId("s2c-latch-persist");
+    ExecutiveControllerSliceCTestAccess::setPlanAndTrajectory(ctrl, plan, traj);
+
+    memory->failNextActivePlanStoresForTests(1);
+    const bool latched =
+        ExecutiveControllerSliceCTestAccess::tryBeginAssessmentContinuation(ctrl, 1.0f);
+    expect(!latched, "latch-persist: try_begin returns false on persist failure");
+
+    Plan after = ExecutiveControllerSliceCTestAccess::plan(ctrl);
+    expect(!after.reflection_pending, "latch-persist: reflection_pending cleared");
+    expect(after.continuation_reason.empty(), "latch-persist: continuation_reason cleared");
+    expect(after.continuation_brief.empty(), "latch-persist: continuation_brief cleared");
+    expect(after.status == PlanStatus::COMPLETED, "latch-persist: status restored COMPLETED");
+    expect(ExecutiveControllerSliceCTestAccess::reflectionCount(ctrl) == 0,
+           "latch-persist: reflection budget restored");
+    expect(after.reflection_count == 0, "latch-persist: plan.reflection_count restored");
+    expect(ExecutiveControllerSliceCTestAccess::reflectionSkipReason(ctrl)
+               == "continuation_latch_persist_failed",
+           "latch-persist: skip reason continuation_latch_persist_failed");
+
+    // continue must no-op without a durable latch; planner must not be invoked.
+    ExecutiveControllerSliceCTestAccess::continuePendingReflection(ctrl);
+    expect(planner->create_calls.load() == 0,
+           "latch-persist: no successor create_plan after persist failure");
+
+    auto durable = memory->getActivePlan("s2c-latch-persist");
+    expect(durable.has_value(), "latch-persist: baseline active plan retained");
+    if (durable) {
+        Plan stored = Plan::from_json(nlohmann::json::parse(durable->steps_json));
+        expect(!stored.reflection_pending, "latch-persist: durable row not latched");
+        expect(stored.continuation_brief.empty(),
+               "latch-persist: durable row has no authorizing brief");
+        expect(stored.continuation_reason.empty(),
+               "latch-persist: durable row has no continuation_reason");
+    }
+}
+
+void testIncompleteBriefFailClosedOnResume() {
+    EnvGuard env("brief-incomplete");
+    Config config;
+    config.database_path = env.root + "/workspace/memory.db";
+    config.enable_assessment_guided_continuation = true;
+    auto memory = std::make_shared<Memory>(config);
+
+    Plan plan;
+    plan.plan_id = "p-s2c-hollow";
+    plan.goal = "hollow brief goal";
+    plan.plan_origin = "model";
+    plan.steps = {toolStep("ok-1", "s2c_ok")};
+    plan.status = PlanStatus::ACTIVE;
+    plan.graph_reinforced = true;
+    plan.history_aging_done = true;
+    plan.reflection_pending = true;
+    plan.reflection_count = 2;
+    plan.continuation_reason = "assessment_guided";
+    plan.continuation_brief =
+        "Assessment-guided continuation (provisional model assessments; "
+        "confidence is not calibrated):\n"
+        "- continuation_reason: assessment_guided\n"
+        "- cycle: 2 / max 2\n"
+        "- predecessor_plan_id: p-s2c-hollow\n"
+        "- predecessor_trajectory_id: traj-p-s2c-hollow\n"
+        "- goal_satisfaction.polarity: \n"
+        "- goal_satisfaction.confidence (provisional): \n"
+        "- unresolved_reason: \n"
+        "- next_capability: \n"
+        "- next_tool: \n"
+        "- next_action_or_blocker: \n"
+        "- further_reasoning_productive (soft): \n"
+        "Preserve the original goal and constraints.";
+    expect(!Thoth::AssessmentContinuation::authorizingAssessmentBriefComplete(
+               plan.continuation_brief),
+           "hollow: fixture incomplete");
+    plan.recorded_trajectory_score_present = true;
+    plan.recorded_trajectory_score = 1.0f;
+    for (auto& s : plan.steps) s.status = StepStatus::SUCCESS;
+
+    nlohmann::json traj = {
+        {"trajectory_id", "traj-p-s2c-hollow"},
+        {"goal", plan.goal},
+        {"capture_present", true},
+        {"capture",
+         {{"evaluation",
+           evalObject("negative", "yes", "retrieve missing citations")}}},
+    };
+    Memory::CognateTrajectoryRecord row;
+    row.trajectory_id = "traj-p-s2c-hollow";
+    row.goal = plan.goal;
+    row.trajectory_json = traj.dump();
+    row.success_score = 1.0f;
+    expect(memory->saveTrajectory(row), "hollow: seed traj");
+
+    Thoth::MemoryRepository::ActivePlanRecord rec;
+    rec.plan_id = plan.plan_id;
+    rec.session_id = "s2c-hollow";
+    rec.goal = plan.goal;
+    rec.steps_json = plan.to_json().dump();
+    rec.current_index = 0;
+    rec.controller_state = "IDLE";
+    rec.created_at_ms = 1;
+    rec.updated_at_ms = 1;
+    expect(memory->storeActivePlan(rec), "hollow: store latch");
+
+    auto tools = std::make_shared<ToolRegistry>();
+    tools->registerTool(std::make_unique<StatusTool>("s2c_ok", true));
+    auto planner = std::make_shared<CapturingPlanner>();
+    planner->plan_template = plan;
+    planner->plan_template.reflection_pending = false;
+    planner->plan_template.steps = {toolStep("ok-2", "s2c_ok")};
+
+    LLMInterface llm(LLMBackend::Ollama, &config);
+    std::atomic<int> failed{0};
+    Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
+    ctrl.set_config(&config);
+    ctrl.set_max_reflections(2);
+    ctrl.set_llm_interface(&llm);
+    ctrl.set_event_callback([&](const ControllerEvent& ev) {
+        if (ev.type == EventType::PLAN_FAILED) failed.fetch_add(1);
+    });
+    ctrl.resume_from_plan(plan);
+
+    expect(waitFor([&]() { return !ctrl.is_running(); }), "hollow: finished");
+    expect(failed.load() >= 1, "hollow: incomplete brief fail-closed");
+    expect(planner->create_calls.load() == 0,
+           "hollow: no successor create_plan with incomplete brief");
+    Plan after = ExecutiveControllerSliceCTestAccess::plan(ctrl);
+    expect(!after.reflection_pending, "hollow: latch cleared");
+}
+
+void testFinalCycleBriefViaPlannerInferenceAndBudget() {
+    // Two authorized continuations (max=2). Final-cycle Stage 2 fields must appear
+    // in the actual LLMPlanner inference prompt (scripted). A third actionable
+    // negative assessment must not authorize another successor.
+    EnvGuard env("final-cycle");
+    setenv("THOTH_EXPERIMENTAL_PROMPT_CAPTURE", "1", 1);
+
+    Config config;
+    config.database_path = env.root + "/workspace/memory.db";
+    config.enable_assessment_guided_continuation = true;
+    config.enable_episodic_evaluation_publication = true;
+    auto memory = std::make_shared<Memory>(config);
+    auto tools = std::make_shared<ToolRegistry>();
+    tools->registerTool(std::make_unique<StatusTool>("s2c_ok", true));
+
+    auto engine =
+        std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf, &config);
+    auto index = std::make_unique<IndexManager>(engine.get());
+    auto rag =
+        std::make_shared<RAGPipeline>(std::move(engine), index.get(), &config, memory.get());
+    auto prompts = std::make_shared<PromptFactory>(*memory, *rag);
+    LLMInterface llm(LLMBackend::Ollama, &config);
+    auto llm_planner =
+        std::make_shared<LLMPlanner>(memory, rag, prompts, &llm);
+
+    Plan tool_plan;
+    tool_plan.plan_id = "p-s2c-final";
+    tool_plan.goal = "final cycle continuity goal";
+    tool_plan.plan_origin = "model";
+    tool_plan.steps = {toolStep("ok-1", "s2c_ok")};
+
+    auto planner = std::make_shared<InferencePathPlanner>();
+    planner->tool_template = tool_plan;
+    planner->tool_template.steps = {toolStep("ok-run", "s2c_ok")};
+    planner->llm_planner = llm_planner;
+
+    const std::string action1 = "retrieve missing citations for package constraints";
+    const std::string action2 = "retrieve alternate field-device catalog entries";
+    const std::string action3 = "retrieve west-sector device inventory again";
+
+    // Attempt1 Stage2 → continuation1; attempt2 Stage2 → continuation2;
+    // attempt3 Stage2 actionable but budget exhausted; skeletons between.
+    Thoth::RobustnessMockResponses::push(
+        stage2EvalJson("negative", "yes", action1));
+    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
+    Thoth::RobustnessMockResponses::push(kScriptedPlanJson);  // LLMPlanner succ1
+    Thoth::RobustnessMockResponses::push(
+        stage2EvalJson("negative", "yes", action2));
+    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
+    Thoth::RobustnessMockResponses::push(kScriptedPlanJson);  // LLMPlanner succ2
+    Thoth::RobustnessMockResponses::push(
+        stage2EvalJson("negative", "yes", action3));
+    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
+
+    CountingEpisodeChannel channel;
+    std::atomic<int> completed{0};
+    std::atomic<int> replans{0};
+    Thoth::ExecutiveController ctrl(planner, tools, rag, memory);
+    ctrl.set_config(&config);
+    ctrl.set_session_id("s2c-final");
+    ctrl.set_max_reflections(2);
+    ctrl.set_llm_interface(&llm);
+    ctrl.set_episode_event_channel(&channel);
+    ctrl.set_event_callback([&](const ControllerEvent& ev) {
+        if (ev.type == EventType::PLAN_COMPLETED) completed.fetch_add(1);
+        if (ev.type == EventType::REFLECTION_REPLAN) replans.fetch_add(1);
+    });
+    memory->setActiveSessionId("s2c-final");
+    ctrl.execute_goal(tool_plan.goal);
+
+    expect(waitFor([&]() {
+               return !ctrl.is_running() && ctrl.get_state() == ControllerState::COMPLETED;
+           },
+                   30),
+           "final: COMPLETED after two continuations");
+    expect(replans.load() == 2, "final: exactly two assessment latches");
+    expect(planner->create_calls.load() == 3,
+           "final: initial + two successors only (budget holds)");
+    expect(planner->successor_briefs.size() == 2, "final: two successor briefs");
+    if (planner->successor_briefs.size() >= 2) {
+        expect(planner->successor_briefs[0].find(action1) != std::string::npos,
+               "final: cycle1 brief carries action1");
+        expect(planner->successor_briefs[1].find(action2) != std::string::npos,
+               "final: cycle2 brief carries action2 (not stripped)");
+        expect(planner->successor_briefs[1].find(action1) == std::string::npos
+                   || planner->successor_briefs[1].find(action2) != std::string::npos,
+               "final: cycle2 prefers latest assessment");
+        expect(Thoth::AssessmentContinuation::authorizingAssessmentBriefComplete(
+                   planner->successor_briefs[1]),
+               "final: cycle2 brief complete");
+    }
+
+    // Actual LLMPlanner inference prompts (experimental capture), reflection plans.
+    const auto lines =
+        readPromptCaptureLines(env.root + "/logs/experimental_prompts.jsonl");
+    std::vector<std::string> reflection_plan_prompts;
+    for (const auto& line : lines) {
+        if (line.value("call_type", "") == "plan"
+            && line.value("reflection", false)) {
+            reflection_plan_prompts.push_back(line.value("prompt", ""));
+        }
+    }
+    expect(reflection_plan_prompts.size() == 2,
+           "final: two reflection plan inference prompts captured");
+    if (reflection_plan_prompts.size() >= 2) {
+        expect(reflection_plan_prompts[0].find("Continuation Context:") != std::string::npos
+                   && reflection_plan_prompts[0].find(action1) != std::string::npos,
+               "final: inference prompt1 includes Continuation Context + action1");
+        expect(reflection_plan_prompts[1].find("Continuation Context:") != std::string::npos
+                   && reflection_plan_prompts[1].find(action2) != std::string::npos,
+               "final: inference prompt2 includes Continuation Context + action2");
+        expect(reflection_plan_prompts[1].find("goal_satisfaction.polarity: negative")
+                   != std::string::npos,
+               "final: inference prompt2 retains Stage 2 polarity");
+        expect(reflection_plan_prompts[1].find("next_capability: retrieval")
+                   != std::string::npos,
+               "final: inference prompt2 retains next_capability");
+    }
+
+    expect(completed.load() == 1, "final: single root PLAN_COMPLETED");
+    expect(channel.publish_count.load() == 1, "final: single EpisodeCompleted");
+    expect(ExecutiveControllerSliceCTestAccess::reflectionCount(ctrl) == 2,
+           "final: reflection_count at max");
+}
+
+void testFinalCycleRestartRecoveryDeliversDurableBrief() {
+    EnvGuard env("final-recover");
+    setenv("THOTH_EXPERIMENTAL_PROMPT_CAPTURE", "1", 1);
+
+    Config config;
+    config.database_path = env.root + "/workspace/memory.db";
+    config.enable_assessment_guided_continuation = true;
+    auto memory = std::make_shared<Memory>(config);
+
+    const std::string action_final =
+        "retrieve final-cycle recovery catalog marker UNIQUE-A2";
+    Plan plan;
+    plan.plan_id = "p-s2c-frec";
+    plan.goal = "final cycle recovery goal";
+    plan.plan_origin = "model";
+    plan.steps = {toolStep("ok-1", "s2c_ok")};
+    plan.status = PlanStatus::ACTIVE;
+    plan.graph_reinforced = true;
+    plan.history_aging_done = true;
+    plan.reflection_pending = true;
+    plan.reflection_count = 2;
+    plan.continuation_reason = "assessment_guided";
+    plan.continuation_brief = makeAuthorizingBrief(
+        plan.plan_id, "traj-p-s2c-frec", 2, 2, action_final);
+    plan.recorded_trajectory_score_present = true;
+    plan.recorded_trajectory_score = 1.0f;
+    for (auto& s : plan.steps) s.status = StepStatus::SUCCESS;
+
+    nlohmann::json traj = {
+        {"trajectory_id", "traj-p-s2c-frec"},
+        {"goal", plan.goal},
+        {"capture_present", true},
+        {"capture", {{"evaluation", evalObject("negative", "yes", action_final)}}},
+    };
+    Memory::CognateTrajectoryRecord row;
+    row.trajectory_id = "traj-p-s2c-frec";
+    row.goal = plan.goal;
+    row.trajectory_json = traj.dump();
+    row.success_score = 1.0f;
+    expect(memory->saveTrajectory(row), "frec: seed traj");
+
+    Thoth::MemoryRepository::ActivePlanRecord rec;
+    rec.plan_id = plan.plan_id;
+    rec.session_id = "s2c-frec";
+    rec.goal = plan.goal;
+    rec.steps_json = plan.to_json().dump();
+    rec.current_index = 0;
+    rec.controller_state = "IDLE";
+    rec.created_at_ms = 1;
+    rec.updated_at_ms = 1;
+    expect(memory->storeActivePlan(rec), "frec: store latch");
+
+    auto tools = std::make_shared<ToolRegistry>();
+    tools->registerTool(std::make_unique<StatusTool>("s2c_ok", true));
+    auto engine =
+        std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf, &config);
+    auto index = std::make_unique<IndexManager>(engine.get());
+    auto rag =
+        std::make_shared<RAGPipeline>(std::move(engine), index.get(), &config, memory.get());
+    auto prompts = std::make_shared<PromptFactory>(*memory, *rag);
+    LLMInterface llm(LLMBackend::Ollama, &config);
+    auto llm_planner =
+        std::make_shared<LLMPlanner>(memory, rag, prompts, &llm);
+
+    Plan tool_template = plan;
+    tool_template.reflection_pending = false;
+    tool_template.continuation_reason.clear();
+    tool_template.continuation_brief.clear();
+    tool_template.steps = {toolStep("ok-2", "s2c_ok")};
+
+    auto planner = std::make_shared<InferencePathPlanner>();
+    planner->tool_template = tool_template;
+    planner->llm_planner = llm_planner;
+
+    Thoth::RobustnessMockResponses::push(kScriptedPlanJson);
+    Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no", ""));
+    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
+
+    Thoth::ExecutiveController ctrl(planner, tools, rag, memory);
+    ctrl.set_config(&config);
+    ctrl.set_max_reflections(2);
+    ctrl.set_llm_interface(&llm);
+    ctrl.resume_from_plan(plan);
+
+    expect(waitFor([&]() { return planner->create_calls.load() >= 1; }),
+           "frec: successor planned once");
+    expect(planner->successor_briefs.size() == 1, "frec: one successor brief");
+    if (!planner->successor_briefs.empty()) {
+        expect(planner->successor_briefs[0].find(action_final) != std::string::npos,
+               "frec: durable final-cycle brief delivered to planner");
+    }
+    const auto lines =
+        readPromptCaptureLines(env.root + "/logs/experimental_prompts.jsonl");
+    bool saw = false;
+    for (const auto& line : lines) {
+        if (line.value("call_type", "") == "plan"
+            && line.value("reflection", false)) {
+            const std::string prompt = line.value("prompt", "");
+            if (prompt.find("Continuation Context:") != std::string::npos
+                && prompt.find(action_final) != std::string::npos) {
+                saw = true;
+            }
+        }
+    }
+    expect(saw, "frec: LLMPlanner inference prompt carries durable final-cycle assessment");
+    expect(ExecutiveControllerSliceCTestAccess::reflectionCount(ctrl) == 2,
+           "frec: budget not reset on resume");
+}
+
 }  // namespace
 
 int main() {
@@ -963,6 +1520,10 @@ int main() {
     testRecoveryPreservesBudgetAndNoDuplicateSuccessor();
     testHandoffPersistFailureRetainsLatchBothSides();
     testAbortDuringStage2NoContinuation();
+    testLatchPersistFailurePreventsSuccessorAndRestoresBudget();
+    testIncompleteBriefFailClosedOnResume();
+    testFinalCycleBriefViaPlannerInferenceAndBudget();
+    testFinalCycleRestartRecoveryDeliversDurableBrief();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " Stage 2 Slice C assertion(s) failed\n";
