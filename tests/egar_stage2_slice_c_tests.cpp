@@ -121,14 +121,22 @@ public:
     /** Fail only when a non-empty continuation brief is supplied (successor path). */
     bool fail_next_continuation = false;
 
+    std::string last_lineage;
+
     Plan create_plan(const std::string& goal) override {
-        return create_plan(goal, "");
+        return create_plan(goal, "", "");
     }
     Plan create_plan(const std::string& goal,
                      const std::string& continuation_core_context) override {
+        return create_plan(goal, continuation_core_context, "");
+    }
+    Plan create_plan(const std::string& goal,
+                     const std::string& continuation_core_context,
+                     const std::string& predecessor_lineage_context) override {
         create_calls.fetch_add(1);
         last_goal = goal;
         last_brief = continuation_core_context;
+        last_lineage = predecessor_lineage_context;
         if (fail_next_continuation && !continuation_core_context.empty()) {
             fail_next_continuation = false;
             Plan failed;
@@ -171,11 +179,18 @@ public:
     std::atomic<int> create_calls{0};
     std::vector<std::string> successor_briefs;
 
+    std::vector<std::string> successor_lineages;
+
     Plan create_plan(const std::string& goal) override {
-        return create_plan(goal, "");
+        return create_plan(goal, "", "");
     }
     Plan create_plan(const std::string& goal,
                      const std::string& continuation_core_context) override {
+        return create_plan(goal, continuation_core_context, "");
+    }
+    Plan create_plan(const std::string& goal,
+                     const std::string& continuation_core_context,
+                     const std::string& predecessor_lineage_context) override {
         create_calls.fetch_add(1);
         if (continuation_core_context.empty() || !llm_planner) {
             Plan out = tool_template;
@@ -188,7 +203,9 @@ public:
             return out;
         }
         successor_briefs.push_back(continuation_core_context);
-        Plan inferred = llm_planner->create_plan(goal, continuation_core_context);
+        successor_lineages.push_back(predecessor_lineage_context);
+        Plan inferred = llm_planner->create_plan(
+            goal, continuation_core_context, predecessor_lineage_context);
         Plan out = tool_template;
         out.goal = goal;
         out.plan_id = inferred.plan_id.empty()

@@ -202,6 +202,19 @@ set_tests_properties(thoth-egar-stage2-slice-c-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-predecessor-lineage-tests predecessor_lineage_tests.cpp)
+target_include_directories(thoth-predecessor-lineage-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-predecessor-lineage-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-predecessor-lineage-tests COMMAND thoth-predecessor-lineage-tests)
+set_tests_properties(thoth-predecessor-lineage-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-experimental-prompt-capture-tests experimental_prompt_capture_tests.cpp)
 target_include_directories(thoth-experimental-prompt-capture-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

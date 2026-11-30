@@ -94,11 +94,13 @@ std::string afterTask(const std::string& prompt) {
 std::string retrievedSection(const std::string& prompt) {
     const auto start = prompt.find("[Retrieved Context]\n");
     if (start == std::string::npos) return {};
+    const auto lineage = prompt.find("[Predecessor Lineage", start);
     const auto intermediate = prompt.find(
         "[Prior Intermediate Conclusions — provisional / model-generated]\n", start);
     const auto experience = prompt.find("[Prior Experience — unverified]\n", start);
     const auto task = prompt.find("[Task]\n", start);
     std::size_t end = prompt.size();
+    if (lineage != std::string::npos) end = std::min(end, lineage);
     if (intermediate != std::string::npos) end = std::min(end, intermediate);
     if (experience != std::string::npos) end = std::min(end, experience);
     if (task != std::string::npos) end = std::min(end, task);

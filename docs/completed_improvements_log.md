@@ -1,9 +1,30 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-30 (durable authorizing continuation brief; not pushed)
+Last updated: 2026-11-30 (predecessor lineage continuity; not pushed)
 
 
 
+
+## 2026-11-30 — Immediate predecessor lineage continuity (bounded digest)
+
+**Status:** Engine + parent committed locally. **Not pushed.** No live inference. No production Slice C enablement. No EGAR selection or retrieval-API changes.
+
+**Engine:** `9c4add69b8c5b84414d203391661abaa0839af8f` on `fix/g1e-trajectory-default` (on top of durable brief `fc75282`).
+
+**Problem:** Assessment/reflection successors cleared in-plan `prior_steps`, so synthesis and planning lacked deliberate access to predecessor conclusions, evidence, attempts, and unresolved requirements. Similarity-based EGAR could re-inject a predecessor only by accident and with the wrong epistemic frame.
+
+**Change:** `predecessor_lineage.h` builds a bounded digest by walking durable `predecessor_trajectory_id` links (≤4 hops, cycle-safe). Four epistemic sections: acquired evidence (`newly_acquired` / `repeated_evidence` / `retrieval_failure` via `content_sha256`), attempted approaches, unresolved requirements (Stage 2 + mechanical score labeled separately), and provisional conclusions. Packing priority inside the digest: evidence → approaches → unresolved → conclusions. Piece-by-piece append so provenance `delivery` / `source_chars` / `delivered_chars` match rendered text (`none|full|partial|omitted`).
+
+**Delivery:**
+- Planner: truncatable `Predecessor Lineage Context:` after protected `Continuation Context:` (never sets `continuation_context_undeliverable`).
+- Synthesis: after fresh `[Retrieved Context]` and **after** in-plan `[Prior Intermediate Conclusions]` (existing in-plan priority preserved); lineage uses leftover budget only. Provenance on step result.
+- Executive loads digest at successor `create_plan` and rebuilds from links in `buildStepExecutionContext` (resume-safe; no parallel store).
+
+**Tests:** `thoth-predecessor-lineage-tests` (multi-hop labels, evidence-over-conclusions, planner brief preserve, synthesis order, constrained-budget intermediate-over-lineage, digest provenance accuracy, restart rebuild, empty predecessor). Adjacent: Slice C, synthesis-prompt, Stage 1 capture, reflection recovery — all passed.
+
+**Limitations:** No retrieval exclude/deepen APIs; examined-evidence hashes are surfaced for future query authoring only. Lineage may omit older hops/conclusions under budget. EGAR similarity selection intentionally unchanged (possible overlap with lineage text). Attempted approaches are derived from `RecordedStep` (no Stage 2 field).
+
+**Not changed:** protected continuation brief / latch fail-closed, atomic handoff, authorization gates, EGAR ranking/inject counts, Stage 2 evaluator schema/prompts, production Slice C default (still OFF).
 
 ## 2026-11-30 — Slice C: durable authorizing continuation brief (final-cycle repair)
 
