@@ -453,6 +453,19 @@ set_tests_properties(
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-goal-wall-clock-budget-tests goal_wall_clock_budget_tests.cpp)
+target_include_directories(thoth-goal-wall-clock-budget-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-goal-wall-clock-budget-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-goal-wall-clock-budget-tests COMMAND thoth-goal-wall-clock-budget-tests)
+set_tests_properties(thoth-goal-wall-clock-budget-tests PROPERTIES
+    LABELS "pr;unit;cognitive"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-fixed-plan-run-tests fixed_plan_run_tests.cpp)
 target_include_directories(thoth-fixed-plan-run-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

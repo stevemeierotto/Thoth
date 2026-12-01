@@ -1,9 +1,38 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-30 (predecessor lineage continuity; not pushed)
+Last updated: 2026-11-30 (goal wall-clock scheduling budget; not pushed)
 
 
 
+
+## 2026-11-30 — Goal wall-clock scheduling budget (resource abort, default OFF)
+
+**Status:** Engine + parent committed locally. **Not pushed.** No live inference. No flexible multi-step planning. No deployment.
+
+**Engine:** `774cec45e2cf90c2903b2714b0386dd5b32a853e` on `fix/g1e-trajectory-default` (on top of predecessor lineage `9c4add6`).
+
+**Problem:** Long-running goals lacked a goal-level wall-clock stop that is distinct from cognitive `FAILED`. Operators needed a scheduling gate that aborts exhausted goals as resource exhaustion without writing experience history or feeding strategy promotion.
+
+**Change:** Optional `Config::goal_wall_clock_budget_ms` (default **0** = off), set via config JSON or `THOTH_GOAL_WALL_CLOCK_BUDGET_SECONDS` (positive seconds → ms). When enabled, `ExecutiveController` compares `nowMs() - goal_started_at_ms_` to the budget and, on block, transitions to `ABORTED` with durable `abort_reason`:
+- `goal_wall_clock_budget_exhausted` (`Thoth::GoalWallClockBudget::kReasonExhausted`)
+- `goal_wall_clock_budget_timing_unavailable` (`kReasonTimingUnavailable`) when the budget is on but `goal_started_at_ms` is missing (legacy resume)
+
+**Gates (new work only):** post-`create_plan` initial dispatch, ready-step dispatch / retrieval prefetch, revision (before and after `revise_plan`), continuation planning (before create, after create, after handoff), and resume admission. In-flight inference/retrieval futures are **not** cancelled.
+
+**Clock survival:** `goal_started_at_ms` / `goal_metrics` checkpoint is preserved across plan revision and continuation successor handoff/restart so the original goal clock is not reset.
+
+**Experience / strategy integrity:** Budget abort uses `begin_abort` → cognitive metrics outcome `"aborted"` + `abort_reason`; it does **not** call `store_plan_history`. Stage 2 evaluation and `StrategyEngine::processTrajectories` therefore do not treat resource-aborted goals as cognitive failures or promote patterns from them.
+
+**Configuration:**
+- Default off (`goal_wall_clock_budget_ms = 0`)
+- Env: `THOTH_GOAL_WALL_CLOCK_BUDGET_SECONDS` (seconds → ms)
+- Reason string constants live in `plan_reuse_config.h` under `GoalWallClockBudget` (no change to PlanReuse / Reflection numeric knobs)
+
+**Limitation (documented, unchanged):** Active inference/retrieval may overshoot the deadline because soft-timeout cancellation remains unimplemented (timeout Phase B / AGENTS.md). The scheduling budget only refuses to **start** new work after the deadline.
+
+**Tests:** `thoth-goal-wall-clock-budget-tests` — default disabled; resume exhausted / timing-unavailable → `ABORTED` not `FAILED`; disabled budget allows overdue resume; initial planning gate (no `STEP_STARTED`); mid-execution dispatch block; revision blocked (`revise_calls==0`); revision preserves `goal_started_at_ms`; continuation abort before/after `create_plan`; handoff preserves start; no traj/strategy residue and cognitive metrics `outcome=aborted` on resource abort. Adjacent regressions: reflection recovery, episode recovery, EGAR Stage 2 evaluation + Slice B + Slice C (continuation) — all passed.
+
+**Not changed:** flexible multi-step RETRIEVAL/LLM planning, workspace plan templates, LLM step cancellation, production Slice C default, GRAG weights, PlanReuse numeric thresholds.
 
 ## 2026-11-30 — Immediate predecessor lineage continuity (bounded digest)
 
