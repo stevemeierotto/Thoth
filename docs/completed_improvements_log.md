@@ -1,13 +1,36 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-01 (Stage 3.1 extraction-input fidelity; not pushed)
+Last updated: 2026-12-01 (S31-EIF series CLOSED; fidelity repair committed undeployed; not pushed)
 
 
 
+
+## 2026-12-01 — S31-EIF series CLOSED (Stage 3.1 Extraction Input Fidelity v1+v2)
+
+**Status:** Research experimental series **CLOSED**. Sealed under `egar_research_sealed/` (+ `/mnt/THOTH_ARCHIVE/.../egar_research_sealed/` mirror). **No production changes. No commits/pushes/deploy from this closeout.** Fidelity repair remains **committed, undeployed**.
+
+**Scope:** Dual-arm re-extraction on frozen FP-LV episodes (`A_pre` vs `B_post` fidelity prompts), 4 cases × 2 arms × 3 seeds = 24 cells per experiment. Subject engine fidelity pin `147af168…`. Production `experience_skeleton` generation defaults unchanged.
+
+### Accepted experiments
+- **S31-EIF-v1** — verdict `reduced_reliability`. Applied **19/24**; **5/24** `extract_failed`. All five failures audited as `finish_reason=length` at **512** completion tokens with incomplete-but-meaningful raw JSON. Semantic: FP-S1 grounding-only threshold improvement; C1/C2 regressions under primary accounting; **no demonstrated reasoning improvement**.
+- **S31-EIF-v2** — sole deliberate delta: harness `GenerationBudget::setForTests` ceiling **512 → 1024** (process-local). Clean capture + empty fail exports (v1 inherited traj skeletons on fail excluded from success-semantic analysis). Applied **23/24**; **1/24** fail (`FP-S1` `B_post` seed 42, length@1024). Verdict `grounding_improvement_only_partial` (FP-S1 ΔG only, both evaluators); other cases inconclusive; **no ΔR≥0.5**; no case-level regressions.
+
+### Combined findings
+- **Truncation mechanism confirmed:** longer `B_post` prompts × generation ceiling → `length` stop → malformed JSON → apply fail. Raising the experimental ceiling to **1024** materially improved extraction reliability.
+- **Partial grounding only; no demonstrated reasoning improvement** on this frozen set.
+- **FP-C2 / A_pre / seed 2026:** repeated strong cell (v1 ITEM-21 / v2 ITEM-16; unanimous G2/R2/K2 where scored). Same episode+arm+seed across budget settings — **not** independent population replication.
+- **Budget policy:** **1024** is experimentally supported for this prompt regime; **not** an authorized production default.
+- **Deferred (preserved):** `recordSkeletonExtractFailed` retained-skeleton lifecycle; any production raise of `experience_skeleton` max_tokens toward 1024 — neither authorized by this closeout.
+
+### Archive
+- Closeout: `egar_research_sealed/S31_EIF_SERIES_CLOSEOUT_20261201/` (`S31_EIF_SERIES_CLOSEOUT.md` / `.json`, `ARCHIVE_INTEGRITY.json`).
+- Mirror integrity verified **MATCH** for v1, v2, and series closeout trees.
+
+**Explicit non-actions:** no further S31-EIF experiments; no prompt tuning; no production config/default changes; no commits, pushes, or deployment.
 
 ## 2026-12-01 — EGAR Stage 3.1 extraction-input fidelity
 
-**Status:** Engine + parent committed locally. **Not pushed.** Prompt assembly + Stage 3 regressions only. No live inference experiments. No sealed FP-LV writes.
+**Status:** Engine + parent committed locally. **Not pushed.** Prompt assembly + Stage 3 regressions only. No live inference experiments. No sealed FP-LV writes. Series later closed as S31-EIF (see entry above); repair remains undeployed.
 
 **Problem:** Stage 3.1 extraction prompts omitted Stage 2 `goal_satisfaction` / `goal_progress`, labeled conclusions indistinctly from evidence, and rendered resolved included-evidence content without citable ref metadata — so models could not address `source_step_id`+`content_sha256` refs that the sanitizer already accepts.
 
