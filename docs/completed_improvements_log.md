@@ -1,9 +1,25 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-30 (flexible multi-step RETRIEVAL/LLM planning; not pushed)
+Last updated: 2026-11-30 (FP-LV v1 closed — stabilization closeout; return to EGAR Stage 3.1; not pushed)
 
 
 
+
+## 2026-11-30 — FP-LV v1 closed (flexible planning live validation + stabilization closeout)
+
+**Status:** Research pilot **CLOSED**. Sealed under `egar_research_sealed/flexible_planning_live_v1_20261130` (+ archive mirror). During the pilot itself: **no source changes, no implementation commits, no push/deploy**, no prompt tuning, and no reruns. This log entry only records closeout and the return to EGAR Stage 3.1.
+
+**Subject:** parent `74148fcc…` / engine `3bc44d57…` (flexible planning on wall-clock budget).
+
+**Mechanical:** All four cells `PLAN_COMPLETED` with template gate PASS, `plan_origin=model`, Stage 1/2/3.1 present. All plans were **model-generated two-step** RETRIEVAL→LLM. Autonomous multi-step selection was **not** observed.
+
+**Answer adequacy (independent):** Primary pair Grok + Claude; ChatGPT supplementary (knew experimental context). Grok and ChatGPT both used evaluator_1 (distinguished by name). Full agreement **8/8** each. Quality flags on FP-C1 (contradictory unit closing) and FP-C2 (attribution/RAM notes) do **not** change frozen scores.
+
+**Stage 3.1:** Qualitative baseline only (not a formal scored skeleton experiment). Four provisional skeletons preserved; knowledge vs reasoning distinction inconsistent; supporting refs predominantly terminal LLM `step_id`s. Baseline for resumed Stage 3.1 development.
+
+**Conclusions (do not overclaim):** Flexible planning is mechanically supported and regression-tested; do **not** attribute answer quality to multi-step planning or claim general cognitive improvement.
+
+**Disposition:** Stabilization closeout complete. **Return development focus to EGAR Stage 3.1.** Canonical report: sealed `analysis/FINAL_REPORT.md` / `CLOSEOUT.md`.
 
 ## 2026-11-30 — Flexible multi-step RETRIEVAL/LLM planning repair
 
