@@ -1,9 +1,21 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-30 (FP-LV v1 closed — stabilization closeout; return to EGAR Stage 3.1; not pushed)
+Last updated: 2026-11-30 (wall-clock EventTap harness lifetime repair; not pushed)
 
 
 
+
+## 2026-11-30 — Wall-clock test harness EventTap lifetime repair
+
+**Status:** Parent committed locally. **Not pushed.** Harness-only. No engine submodule change. No production `ExecutiveController` changes.
+
+**Problem:** Pre-implementation PR baseline aborted in `thoth-goal-wall-clock-budget-tests` (`revision_preserves_clock`). ASan isolated a heap-use-after-free: stack `EventTap` was destroyed while the controller loop thread still emitted late events (e.g. `PLAN_COMPLETED`) into the callback. Root cause was test declaration/destruction order (`EventTap` after `ExecutiveController`), not revise/history production logic.
+
+**Change:** `tests/goal_wall_clock_budget_tests.cpp` — document the lifetime rule; declare `EventTap` before the controller in every callback case; nest the controller in `revision_preserves_clock` so `~ExecutiveController` joins the worker while tap / captured locals remain alive. Sibling EventTap cases audited and corrected the same way. Assertions unchanged.
+
+**Verification:** ASan `revision_preserves_clock` ×5 PASS; ASan all 11 cases PASS; Debug all 11 cases PASS.
+
+**Not changed:** Engine submodule, production code, Stage 3.1 plan, gui-tests link, experience-provenance, other baseline items.
 
 ## 2026-11-30 — FP-LV v1 closed (flexible planning live validation + stabilization closeout)
 

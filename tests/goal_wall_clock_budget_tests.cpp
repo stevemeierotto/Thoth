@@ -148,6 +148,13 @@ public:
     }
 };
 
+/**
+ * Event taps (and other objects captured by set_event_callback) must outlive
+ * ExecutiveController. ~ExecutiveController joins the loop worker; destroying a
+ * callback-captured EventTap first races late emits (e.g. PLAN_COMPLETED) and
+ * causes heap-use-after-free. Declare EventTap before the controller in every
+ * case below so destruction order is always: join worker, then destroy tap.
+ */
 struct EventTap {
     mutable std::mutex mu;
     std::vector<EventType> types;
@@ -293,11 +300,10 @@ bool testExhaustedOnResumeIsAbortedNotFailed() {
         pendingRetrieval("retrieve-context"),
         pendingLlm("synthesize", "retrieve-context")};
     auto registry = std::make_shared<ToolRegistry>();
+    EventTap tap;
     Thoth::ExecutiveController controller(planner, registry, nullptr, memory);
     controller.set_config(&cfg);
     controller.set_max_reflections(0);
-
-    EventTap tap;
     controller.set_event_callback([&](const ControllerEvent& ev) { tap.onEvent(ev); });
 
     Plan plan;
@@ -353,11 +359,10 @@ bool testTimingUnavailableOnLegacyResume() {
     auto memory = std::make_shared<Memory>(cfg);
     auto planner = std::make_shared<StaticPlanner>();
     auto registry = std::make_shared<ToolRegistry>();
+    EventTap tap;
     Thoth::ExecutiveController controller(planner, registry, nullptr, memory);
     controller.set_config(&cfg);
     controller.set_max_reflections(0);
-
-    EventTap tap;
     controller.set_event_callback([&](const ControllerEvent& ev) { tap.onEvent(ev); });
 
     Plan plan;
@@ -400,11 +405,10 @@ bool testDisabledBudgetAllowsResume() {
     auto memory = std::make_shared<Memory>(cfg);
     auto planner = std::make_shared<StaticPlanner>();
     auto registry = std::make_shared<ToolRegistry>();
+    EventTap tap;
     Thoth::ExecutiveController controller(planner, registry, nullptr, memory);
     controller.set_config(&cfg);
     controller.set_max_reflections(0);
-
-    EventTap tap;
     controller.set_event_callback([&](const ControllerEvent& ev) { tap.onEvent(ev); });
 
     Plan plan;
@@ -537,11 +541,10 @@ bool testInitialPlanningGateBlocksDispatch() {
         pendingTool("t2", "budget_ok", "t1")};
     auto registry = std::make_shared<ToolRegistry>();
     registry->registerTool(std::make_unique<DelayTool>("budget_ok", 0, true));
+    EventTap tap;
     Thoth::ExecutiveController controller(planner, registry, nullptr, memory);
     controller.set_config(&cfg);
     controller.set_max_reflections(0);
-
-    EventTap tap;
     controller.set_event_callback([&](const ControllerEvent& ev) { tap.onEvent(ev); });
 
     const std::string result = controller.execute_goal("initial planning gate");
@@ -597,11 +600,10 @@ bool testExhaustedDuringExecutionBlocksNextDispatch() {
     auto registry = std::make_shared<ToolRegistry>();
     registry->registerTool(std::make_unique<DelayTool>("budget_slow", 200, true));
     registry->registerTool(std::make_unique<DelayTool>("budget_ok", 0, true));
+    EventTap tap;
     Thoth::ExecutiveController controller(planner, registry, nullptr, memory);
     controller.set_config(&cfg);
     controller.set_max_reflections(0);
-
-    EventTap tap;
     controller.set_event_callback([&](const ControllerEvent& ev) { tap.onEvent(ev); });
 
     controller.execute_goal("execution dispatch gate");
@@ -655,11 +657,10 @@ bool testExhaustedBlocksRevision() {
     planner->template_plan.steps = {fail};
     auto registry = std::make_shared<ToolRegistry>();
     registry->registerTool(std::make_unique<DelayTool>("budget_fail_slow", 180, false));
+    EventTap tap;
     Thoth::ExecutiveController controller(planner, registry, nullptr, memory);
     controller.set_config(&cfg);
     controller.set_max_reflections(0);
-
-    EventTap tap;
     controller.set_event_callback([&](const ControllerEvent& ev) { tap.onEvent(ev); });
 
     controller.execute_goal("revision blocked by budget");
@@ -735,53 +736,55 @@ bool testRevisionPreservesGoalStarted() {
     auto registry = std::make_shared<ToolRegistry>();
     registry->registerTool(std::make_unique<DelayTool>("budget_fail", 0, false));
     registry->registerTool(std::make_unique<DelayTool>("budget_ok", 0, true));
-    Thoth::ExecutiveController controller(dual, registry, nullptr, memory);
-    controller.set_config(&cfg);
-    controller.set_max_reflections(0);
-
     EventTap tap;
     std::int64_t started_at_fail = 0;
-    controller.set_event_callback([&](const ControllerEvent& ev) {
-        tap.onEvent(ev);
-        if (ev.type == EventType::STEP_FAILED && started_at_fail == 0) {
-            const Plan live = controller.get_current_plan();
-            if (live.goal_metrics.present) {
-                started_at_fail = live.goal_metrics.goal_started_at_ms;
+    {
+        // Nested scope: ~controller joins the worker while tap / started_at_fail live.
+        Thoth::ExecutiveController controller(dual, registry, nullptr, memory);
+        controller.set_config(&cfg);
+        controller.set_max_reflections(0);
+        controller.set_event_callback([&](const ControllerEvent& ev) {
+            tap.onEvent(ev);
+            if (ev.type == EventType::STEP_FAILED && started_at_fail == 0) {
+                const Plan live = controller.get_current_plan();
+                if (live.goal_metrics.present) {
+                    started_at_fail = live.goal_metrics.goal_started_at_ms;
+                }
             }
-        }
-    });
+        });
 
-    controller.execute_goal("revision preserves clock");
-    if (!waitEvent(tap, EventType::PLAN_REVISED, 5000)) {
-        std::cerr << "rev_clock: missing PLAN_REVISED\n";
-        controller.abort();
-        return false;
-    }
-    if (dual->revise_calls.load() != 1) {
-        std::cerr << "rev_clock: revise_calls=" << dual->revise_calls.load() << "\n";
-        controller.abort();
-        return false;
-    }
-    if (started_at_fail <= 0) {
-        std::cerr << "rev_clock: failed to capture goal_started before revise\n";
-        controller.abort();
-        return false;
-    }
-    const Plan after = controller.get_current_plan();
-    if (!after.goal_metrics.present
-        || after.goal_metrics.goal_started_at_ms != started_at_fail) {
-        std::cerr << "rev_clock: goal_started not preserved after revise (got "
-                  << after.goal_metrics.goal_started_at_ms << " want " << started_at_fail
-                  << ")\n";
-        controller.abort();
-        return false;
-    }
-    // Allow completion or keep aborting cleanly for teardown.
-    waitState(controller, Thoth::ControllerState::COMPLETED, 3000);
-    if (controller.get_state() != Thoth::ControllerState::COMPLETED
-        && controller.get_state() != Thoth::ControllerState::FAILED
-        && controller.get_state() != Thoth::ControllerState::ABORTED) {
-        controller.abort();
+        controller.execute_goal("revision preserves clock");
+        if (!waitEvent(tap, EventType::PLAN_REVISED, 5000)) {
+            std::cerr << "rev_clock: missing PLAN_REVISED\n";
+            controller.abort();
+            return false;
+        }
+        if (dual->revise_calls.load() != 1) {
+            std::cerr << "rev_clock: revise_calls=" << dual->revise_calls.load() << "\n";
+            controller.abort();
+            return false;
+        }
+        if (started_at_fail <= 0) {
+            std::cerr << "rev_clock: failed to capture goal_started before revise\n";
+            controller.abort();
+            return false;
+        }
+        const Plan after = controller.get_current_plan();
+        if (!after.goal_metrics.present
+            || after.goal_metrics.goal_started_at_ms != started_at_fail) {
+            std::cerr << "rev_clock: goal_started not preserved after revise (got "
+                      << after.goal_metrics.goal_started_at_ms << " want " << started_at_fail
+                      << ")\n";
+            controller.abort();
+            return false;
+        }
+        // Allow completion or keep aborting cleanly for teardown.
+        waitState(controller, Thoth::ControllerState::COMPLETED, 3000);
+        if (controller.get_state() != Thoth::ControllerState::COMPLETED
+            && controller.get_state() != Thoth::ControllerState::FAILED
+            && controller.get_state() != Thoth::ControllerState::ABORTED) {
+            controller.abort();
+        }
     }
     return true;
 }
@@ -801,6 +804,7 @@ bool testContinuationAbortedBeforeCreate() {
     planner->template_plan.steps = {pendingTool("t1", "budget_ok")};
     auto registry = std::make_shared<ToolRegistry>();
     registry->registerTool(std::make_unique<DelayTool>("budget_ok", 0, true));
+    EventTap tap;
     Thoth::ExecutiveController controller(planner, registry, nullptr, memory);
     controller.set_config(&cfg);
     controller.set_max_reflections(2);
@@ -821,7 +825,6 @@ bool testContinuationAbortedBeforeCreate() {
     plan.goal_metrics.present = true;
     plan.goal_metrics.goal_started_at_ms = nowMs() - 5000;
 
-    EventTap tap;
     controller.set_event_callback([&](const ControllerEvent& ev) { tap.onEvent(ev); });
     controller.resume_from_plan(plan);
 
@@ -866,6 +869,7 @@ bool testContinuationAbortedAfterCreate() {
     planner->template_plan.steps = {pendingTool("t1", "budget_ok")};
     auto registry = std::make_shared<ToolRegistry>();
     registry->registerTool(std::make_unique<DelayTool>("budget_ok", 0, true));
+    EventTap tap;
     Thoth::ExecutiveController controller(planner, registry, nullptr, memory);
     controller.set_config(&cfg);
     controller.set_max_reflections(2);
@@ -887,7 +891,6 @@ bool testContinuationAbortedAfterCreate() {
     // Under budget at entry; create_plan sleep pushes past the deadline.
     plan.goal_metrics.goal_started_at_ms = nowMs() - 20;
 
-    EventTap tap;
     controller.set_event_callback([&](const ControllerEvent& ev) { tap.onEvent(ev); });
     controller.resume_from_plan(plan);
 
