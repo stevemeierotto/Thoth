@@ -33,6 +33,7 @@
 #include "experience_provenance.h"
 #include "llm_timeout_policy.h"
 #include "plan_validator.h"
+#include "retrieval_step_query.h"
 #include "cognitive_status_display.h"
 #include "remote_agent_http_utils.h"
 #include "remote_agent_sse_utils.h"
@@ -1384,7 +1385,353 @@ static bool testFlexibleMultiStepPlanValidation() {
                   && schemaRetry.find("nonempty description") != std::string::npos);
     }
 
+    {
+        Plan plan;
+        plan.plan_id = "flex-req-mode";
+        plan.steps = {
+            retrieval("r1", "broad goal query"),
+            llm("formulate", {"r1"}),
+            retrieval("r2", "fallback query")};
+        plan.steps[2].depends_on = {"formulate"};
+        plan.steps[2].payload = {
+            {"query", "fallback query"},
+            {"top_k", 5},
+            {"retrieval_mode", "requirement_directed"},
+            {"query_from_depends_on", true}};
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("requirement_directed + query_from_depends_on with LLM dep accepted",
+              v.valid);
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-bad-mode";
+        plan.steps = {retrieval("r1", "q"), llm("l1", {"r1"})};
+        plan.steps[0].payload["retrieval_mode"] = "not_a_mode";
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("unknown retrieval_mode rejected",
+              !v.valid && v.reason.find("retrieval_mode") != std::string::npos);
+        check("unknown retrieval_mode classified as schema",
+              Thoth::classifyPlannerFailure(true, "stop", v.reason, false)
+                  == Thoth::PlannerFailureClass::Schema);
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-qfd-no-deps";
+        plan.steps = {retrieval("r1", "q"), llm("l1", {"r1"})};
+        plan.steps[0].payload["query_from_depends_on"] = true;
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("query_from_depends_on on first RETRIEVAL rejected",
+              !v.valid
+                  && (v.reason.find("query_from_depends_on") != std::string::npos
+                      || v.reason.rfind("First RETRIEVAL step", 0) == 0));
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-qfd-no-llm";
+        plan.steps = {
+            retrieval("r1", "alpha"),
+            retrieval("r2", "beta")};
+        plan.steps.push_back(llm("l1", {"r1", "r2"}));
+        plan.steps[1].depends_on = {"r1"};
+        plan.steps[1].payload = {
+            {"query", "beta"},
+            {"query_from_depends_on", true}};
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("query_from_depends_on without LLM dependency rejected",
+              !v.valid && v.reason.find("LLM dependency") != std::string::npos);
+    }
+
     return failures == 0;
+}
+
+static bool testRequirementDirectedRetrieval() {
+    auto fail = [](const char* msg) {
+        std::cerr << "testRequirementDirectedRetrieval: " << msg << "\n";
+        return false;
+    };
+
+    // --- Query resolution / provenance (no inference) ---
+    {
+        PlanStep step;
+        step.step_id = "r2";
+        step.type = StepType::RETRIEVAL;
+        step.depends_on = {"formulate"};
+        step.payload = {
+            {"query", "fallback payload query"},
+            {"retrieval_mode", "requirement_directed"},
+            {"query_from_depends_on", true}};
+
+        Thoth::RetrievalStepQuery::PriorStepView llm_prior;
+        llm_prior.step_id = "formulate";
+        llm_prior.step_type = static_cast<int>(StepType::LLM);
+        llm_prior.result = {
+            {"status", "success"},
+            {"data", {{"response", "vibration spectrum K7 OEM"}}}};
+
+        const auto hit =
+            Thoth::RetrievalStepQuery::resolveEffectiveQuery(step, {llm_prior});
+        if (hit.query != "vibration spectrum K7 OEM"
+            || hit.provenance != Thoth::RetrievalStepQuery::kProvenanceDependsOn
+            || hit.source_dependency != "formulate"
+            || hit.mode_string != Thoth::RetrievalStepQuery::kModeRequirementDirected
+            || !hit.suppress_directional) {
+            return fail("depends_on query resolution/provenance mismatch");
+        }
+
+        const auto miss = Thoth::RetrievalStepQuery::resolveEffectiveQuery(step, {});
+        if (miss.query != "fallback payload query"
+            || miss.provenance
+                   != Thoth::RetrievalStepQuery::kProvenanceDependsOnFallback
+            || !miss.source_dependency.empty()) {
+            return fail("depends_on fallback provenance mismatch");
+        }
+
+        // Non-referenced LLM prior must not supply the query.
+        Thoth::RetrievalStepQuery::PriorStepView other;
+        other.step_id = "other-llm";
+        other.step_type = static_cast<int>(StepType::LLM);
+        other.result = {{"data", {{"response", "should not be used"}}}};
+        const auto ignored =
+            Thoth::RetrievalStepQuery::resolveEffectiveQuery(step, {other});
+        if (ignored.provenance
+                != Thoth::RetrievalStepQuery::kProvenanceDependsOnFallback
+            || ignored.query != "fallback payload query") {
+            return fail("non-referenced LLM dependency incorrectly used");
+        }
+
+        PlanStep blocked = step;
+        if (!Thoth::RetrievalStepQuery::blocksRetrievalPrefetch(blocked)) {
+            return fail("query_from_depends_on should block prefetch");
+        }
+        PlanStep static_req;
+        static_req.type = StepType::RETRIEVAL;
+        static_req.payload = {
+            {"query", "static"},
+            {"retrieval_mode", "requirement_directed"}};
+        if (Thoth::RetrievalStepQuery::blocksRetrievalPrefetch(static_req)) {
+            return fail("static requirement_directed must not block prefetch");
+        }
+    }
+
+    // --- Scoring: requirement_directed ranks by query_sim despite conflicting goal ---
+    {
+        Config cfg;
+        cfg.database_path = makeTempPath("thoth_req_directed_retrieval.db").string();
+        cfg.grag_directional = true;
+        auto memory = std::make_shared<Memory>(cfg);
+        auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+        auto* idx = new IndexManager(engine.get());
+
+        const std::string query_doc =
+            "vibration spectrum analysis K7 OEM diagnostic signature";
+        const std::string goal_doc =
+            "batch7741 rack12 running job card production schedule";
+        engine->updateVocabulary(query_doc);
+        engine->updateVocabulary(goal_doc);
+        engine->updateVocabulary("vibration spectrum K7");
+        engine->updateVocabulary("batch7741 production");
+
+        const std::string session = memory->getActiveSessionId();
+        const fs::path vib_path =
+            fs::absolute(makeTempPath("req_vib").replace_extension(".txt")).lexically_normal();
+        const fs::path batch_path =
+            fs::absolute(makeTempPath("req_batch").replace_extension(".txt")).lexically_normal();
+        idx->registerAttachmentOwner(vib_path.string(), session);
+        idx->registerAttachmentOwner(batch_path.string(), session);
+
+        CodeChunk vib;
+        vib.fileName = vib_path.string();
+        vib.symbolName = "vib";
+        vib.code = query_doc;
+        vib.embedding = engine->embed(query_doc);
+        idx->addChunkToIndex(std::move(vib));
+
+        CodeChunk batch;
+        batch.fileName = batch_path.string();
+        batch.symbolName = "batch";
+        batch.code = goal_doc;
+        batch.embedding = engine->embed(goal_doc);
+        idx->addChunkToIndex(std::move(batch));
+
+        auto rag = std::make_shared<RAGPipeline>(std::move(engine), idx, &cfg, memory.get());
+        rag->setGoalEmbedding(rag->engine->embed("batch7741 production schedule rack"));
+        rag->setCurrentEmbedding(std::vector<float>(rag->goalEmbedding.size(), 0.0f));
+
+        auto registry = std::make_shared<ToolRegistry>();
+        Thoth::WorkflowEngine workflow(registry, rag, memory, nullptr, nullptr);
+
+        PlanStep goal_step;
+        goal_step.step_id = "r-goal";
+        goal_step.type = StepType::RETRIEVAL;
+        goal_step.payload = {{"query", "vibration spectrum K7"}, {"top_k", 2}};
+
+        Thoth::StepExecutionContext ctx;
+        ctx.goal_embedding = rag->goalEmbedding;
+        ctx.current_embedding = rag->currentEmbedding;
+
+        const Thoth::StepResult goal_res =
+            workflow.executeStep(goal_step, "req-mode-plan", ctx);
+        if (!goal_res.success
+            || goal_res.data.value("retrieval_mode", "")
+                   != Thoth::RetrievalStepQuery::kModeGoalDirected
+            || goal_res.data.value("effective_query", "") != "vibration spectrum K7"
+            || goal_res.data.value("retrieved_chunk_count", 0) < 1) {
+            return fail("legacy goal_directed metadata missing");
+        }
+
+        PlanStep req_step = goal_step;
+        req_step.step_id = "r-req";
+        req_step.payload["retrieval_mode"] = "requirement_directed";
+        const Thoth::StepResult req_res =
+            workflow.executeStep(req_step, "req-mode-plan", ctx);
+        if (!req_res.success
+            || req_res.data.value("retrieval_mode", "")
+                   != Thoth::RetrievalStepQuery::kModeRequirementDirected
+            || !req_res.data.contains("grag_alpha")
+            || req_res.data.value("grag_alpha", 1.0f) > 0.01f
+            || req_res.data.value("retrieved_chunk_count", 0) < 1) {
+            return fail("requirement_directed did not force query-focused alpha");
+        }
+
+        auto scoreFor = [](const Thoth::StepResult& r, const char* needle) -> float {
+            if (!r.data.contains("diagnostics")
+                || !r.data["diagnostics"].contains("breakdowns")
+                || !r.data["diagnostics"]["breakdowns"].is_array()) {
+                return -1.0f;
+            }
+            float best = -1.0f;
+            for (const auto& b : r.data["diagnostics"]["breakdowns"]) {
+                const std::string file = b.value("file_name", "");
+                const std::string code = b.value("code_text", "");
+                if (file.find(needle) == std::string::npos
+                    && code.find(needle) == std::string::npos) {
+                    continue;
+                }
+                best = std::max(best, b.value("final_score", -1.0f));
+            }
+            return best;
+        };
+
+        const float req_vib = scoreFor(req_res, "req_vib");
+        const float req_batch = scoreFor(req_res, "req_batch");
+        if (req_vib < 0.0f || req_batch < 0.0f || !(req_vib > req_batch)) {
+            return fail("requirement_directed did not rank query-aligned doc above goal distractor");
+        }
+
+        const float goal_vib = scoreFor(goal_res, "req_vib");
+        const float goal_batch = scoreFor(goal_res, "req_batch");
+        if (goal_vib < 0.0f || goal_batch < 0.0f) {
+            return fail("goal_directed diagnostics missing both docs");
+        }
+        if (goal_res.data.value("grag_alpha", 0.0f) < 0.5f) {
+            return fail("legacy goal_directed unexpectedly lost directional alpha");
+        }
+
+        // Pipeline goal embedding remains set; suppress flag must still zero alpha.
+        if (rag->goalEmbedding.empty()) {
+            return fail("pipeline goal embedding unexpectedly cleared");
+        }
+    }
+
+    // --- query_from_depends_on end-to-end through WorkflowEngine ---
+    {
+        Config cfg;
+        cfg.database_path = makeTempPath("thoth_req_directed_qfd.db").string();
+        auto memory = std::make_shared<Memory>(cfg);
+        auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+        auto* idx = new IndexManager(engine.get());
+        const std::string body = "targeted requirement phrase unique_xyz";
+        engine->updateVocabulary(body);
+        const std::string session = memory->getActiveSessionId();
+        const fs::path need_path =
+            fs::absolute(makeTempPath("req_need").replace_extension(".txt")).lexically_normal();
+        idx->registerAttachmentOwner(need_path.string(), session);
+        CodeChunk chunk;
+        chunk.fileName = need_path.string();
+        chunk.symbolName = "need";
+        chunk.code = body;
+        chunk.embedding = engine->embed(body);
+        idx->addChunkToIndex(std::move(chunk));
+
+        auto rag = std::make_shared<RAGPipeline>(std::move(engine), idx, &cfg, memory.get());
+        auto registry = std::make_shared<ToolRegistry>();
+        Thoth::WorkflowEngine workflow(registry, rag, memory, nullptr, nullptr);
+
+        PlanStep step;
+        step.step_id = "r-follow";
+        step.type = StepType::RETRIEVAL;
+        step.depends_on = {"formulate"};
+        step.payload = {
+            {"query", "fallback unused broad query"},
+            {"top_k", 1},
+            {"retrieval_mode", "requirement_directed"},
+            {"query_from_depends_on", true}};
+
+        Thoth::StepExecutionContext ctx;
+        ctx.prior_steps.push_back(
+            {"formulate",
+             static_cast<int>(StepType::LLM),
+             "formulate requirement",
+             {{"status", "success"},
+              {"data", {{"response", "targeted requirement phrase unique_xyz"}}}}});
+
+        const Thoth::StepResult res = workflow.executeStep(step, "qfd-plan", ctx);
+        if (!res.success
+            || res.data.value("effective_query", "")
+                   != "targeted requirement phrase unique_xyz"
+            || res.data.value("query_provenance", "")
+                   != Thoth::RetrievalStepQuery::kProvenanceDependsOn
+            || res.data.value("query_source_dependency", "") != "formulate") {
+            return fail("WorkflowEngine query_from_depends_on provenance failed");
+        }
+        if (res.data.value("retrieved_chunk_count", 0) < 1) {
+            return fail("WorkflowEngine requirement retrieval returned no chunks");
+        }
+    }
+
+    // --- Effective-query authorization (same resolve + file_read gate as controller) ---
+    {
+        PlanStep step;
+        step.step_id = "r-auth";
+        step.type = StepType::RETRIEVAL;
+        step.depends_on = {"formulate"};
+        step.payload = {
+            {"query", "src/main.cpp"},
+            {"retrieval_mode", "requirement_directed"},
+            {"query_from_depends_on", true}};
+
+        Thoth::RetrievalStepQuery::PriorStepView llm_prior;
+        llm_prior.step_id = "formulate";
+        llm_prior.step_type = static_cast<int>(StepType::LLM);
+        llm_prior.result = {
+            {"status", "success"},
+            {"data", {{"response", "/etc/passwd"}}}};
+
+        const auto effective =
+            Thoth::RetrievalStepQuery::resolveEffectiveQuery(step, {llm_prior});
+        if (effective.query != "/etc/passwd"
+            || effective.provenance
+                   != Thoth::RetrievalStepQuery::kProvenanceDependsOn) {
+            return fail("auth fixture did not resolve to dependency query");
+        }
+
+        Thoth::ConstraintChecker checker;
+        const auto payload_ok = checker.check_action(
+            "file_read", {{"file_path", Thoth::RetrievalStepQuery::payloadStaticQuery(step)}});
+        const auto effective_blocked =
+            checker.check_action("file_read", {{"file_path", effective.query}});
+        if (!payload_ok.allowed) {
+            return fail("static payload query unexpectedly blocked");
+        }
+        if (effective_blocked.allowed) {
+            return fail("effective dependency query was not authorized/blocked");
+        }
+    }
+
+    return true;
 }
 
 static bool testDecisionTapeTimeoutDisplay() {
@@ -24632,8 +24979,182 @@ struct ExecutiveControllerP0TestAccess {
     static Plan currentPlan(const Thoth::ExecutiveController& controller) {
         return controller.current_plan_;
     }
+
+    static bool isRetrievalPrefetchCandidate(const Thoth::ExecutiveController& controller,
+                                             const PlanStep& step) {
+        return controller.isRetrievalPrefetchCandidate_unlocked(step);
+    }
+
+    static void installPlan(Thoth::ExecutiveController& controller, Plan plan) {
+        controller.current_plan_ = std::move(plan);
+        controller.state_ = Thoth::ControllerState::EXECUTING_STEP;
+    }
+
+    /** Mirrors ExecutiveController retrieval authorization query selection. */
+    static std::string retrievalAuthorizationQuery(const Thoth::ExecutiveController& controller,
+                                                   const PlanStep& step) {
+        std::vector<Thoth::RetrievalStepQuery::PriorStepView> prior_views;
+        for (const auto& prior : controller.current_plan_.steps) {
+            if (prior.status != StepStatus::SUCCESS || prior.result.is_null()) {
+                continue;
+            }
+            prior_views.push_back(
+                {prior.step_id, static_cast<int>(prior.type), prior.result});
+        }
+        return Thoth::RetrievalStepQuery::resolveEffectiveQuery(step, prior_views).query;
+    }
 };
 } // namespace Thoth
+
+static bool testRequirementDirectedStrictAndControllerGuards() {
+    auto fail = [](const char* msg) {
+        std::cerr << "testRequirementDirectedStrictAndControllerGuards: " << msg << "\n";
+        return false;
+    };
+
+    // STRICT compatibility: requirement-directed still enters STRICT gate (no RAG fall-through).
+    {
+        Config cfg;
+        cfg.database_path = makeTempPath("thoth_req_directed_strict.db").string();
+        auto memory = std::make_shared<Memory>(cfg);
+        auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+        auto* idx = new IndexManager(engine.get());
+        auto rag = std::make_shared<RAGPipeline>(std::move(engine), idx, &cfg, memory.get());
+        rag->setGoalEmbedding(rag->engine->embed("batch7741 production"));
+
+        auto registry = std::make_shared<ToolRegistry>();
+        Thoth::WorkflowEngine workflow(registry, rag, memory, nullptr, nullptr);
+
+        const Thoth::E2EvalConfig strictConfig = makeE2StrictTestConfig();
+        Thoth::SealedEpisodeInjectionLog unsealed;  // default: not sealed
+
+        PlanStep step;
+        step.step_id = "r-strict";
+        step.type = StepType::RETRIEVAL;
+        step.depends_on = {"formulate"};
+        step.payload = {
+            {"query", "fallback payload query"},
+            {"top_k", 3},
+            {"retrieval_mode", "requirement_directed"},
+            {"query_from_depends_on", true}};
+
+        Thoth::StepExecutionContext ctx;
+        ctx.e2_eval_config = &strictConfig;
+        ctx.e2_strict_episode_log = &unsealed;
+        ctx.goal_embedding = rag->goalEmbedding;
+        ctx.prior_steps.push_back(
+            {"formulate",
+             static_cast<int>(StepType::LLM),
+             "formulate requirement",
+             {{"status", "success"},
+              {"data", {{"response", "targeted requirement phrase"}}}}});
+
+        const Thoth::StepResult res = workflow.executeStep(step, "strict-plan", ctx);
+        if (!res.data.value("strict_e2_retrieval", false)) {
+            return fail("STRICT+requirement_directed missed STRICT branch");
+        }
+        if (res.data.value("effective_query", "") != "targeted requirement phrase"
+            || res.data.value("query_provenance", "")
+                   != Thoth::RetrievalStepQuery::kProvenanceDependsOn
+            || res.data.value("retrieval_mode", "")
+                   != Thoth::RetrievalStepQuery::kModeRequirementDirected) {
+            return fail("STRICT path dropped effective-query provenance");
+        }
+        if (res.success || res.data.contains("grag_alpha")) {
+            return fail("STRICT+requirement_directed fell through to RAG scoring");
+        }
+    }
+
+    // Controller-level prefetch + authorization query selection.
+    {
+        Config cfg;
+        cfg.database_path = makeTempPath("thoth_req_directed_prefetch.db").string();
+        cfg.enable_retrieval_prefetch = true;
+        auto memory = std::make_shared<Memory>(cfg);
+        auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+        auto* idx = new IndexManager(engine.get());
+        auto rag = std::make_shared<RAGPipeline>(std::move(engine), idx, &cfg, memory.get());
+        class ReqPrefetchPlanner : public IPlanner {
+        public:
+            Plan create_plan(const std::string& goal) override {
+                Plan plan;
+                plan.goal = goal;
+                return plan;
+            }
+            Plan revise_plan(const Plan& plan, const nlohmann::json&) override { return plan; }
+        };
+        auto planner = std::make_shared<ReqPrefetchPlanner>();
+        auto registry = std::make_shared<ToolRegistry>();
+        Thoth::ExecutiveController controller(planner, registry, rag, memory);
+        controller.set_config(&cfg);
+
+        Plan plan;
+        plan.plan_id = "req-prefetch";
+        plan.goal = "requirement directed prefetch guard";
+        plan.status = PlanStatus::ACTIVE;
+
+        PlanStep llm;
+        llm.step_id = "formulate";
+        llm.type = StepType::LLM;
+        llm.status = StepStatus::RUNNING;
+        llm.description = "formulate requirement";
+        llm.payload = nlohmann::json::object();
+
+        PlanStep retrieval;
+        retrieval.step_id = "r-follow";
+        retrieval.type = StepType::RETRIEVAL;
+        retrieval.status = StepStatus::PENDING;
+        retrieval.depends_on = {"formulate"};
+        retrieval.payload = {
+            {"query", "src/main.cpp"},
+            {"retrieval_mode", "requirement_directed"},
+            {"query_from_depends_on", true}};
+
+        PlanStep static_req;
+        static_req.step_id = "r-static";
+        static_req.type = StepType::RETRIEVAL;
+        static_req.status = StepStatus::PENDING;
+        static_req.depends_on = {"formulate"};
+        static_req.payload = {
+            {"query", "src/main.cpp"},
+            {"retrieval_mode", "requirement_directed"}};
+
+        plan.steps = {llm, retrieval, static_req};
+        Thoth::ExecutiveControllerP0TestAccess::installPlan(controller, plan);
+
+        if (Thoth::ExecutiveControllerP0TestAccess::isRetrievalPrefetchCandidate(
+                controller, retrieval)) {
+            return fail("controller allowed prefetch for query_from_depends_on");
+        }
+        if (!Thoth::ExecutiveControllerP0TestAccess::isRetrievalPrefetchCandidate(
+                controller, static_req)) {
+            return fail("controller blocked prefetch for static requirement_directed");
+        }
+
+        // After LLM succeeds with a blocked path, controller auth query must follow it.
+        plan = Thoth::ExecutiveControllerP0TestAccess::currentPlan(controller);
+        plan.steps[0].status = StepStatus::SUCCESS;
+        plan.steps[0].result = {
+            {"status", "success"},
+            {"data", {{"response", "/etc/passwd"}}}};
+        Thoth::ExecutiveControllerP0TestAccess::installPlan(controller, plan);
+        const std::string auth_q =
+            Thoth::ExecutiveControllerP0TestAccess::retrievalAuthorizationQuery(
+                controller, plan.steps[1]);
+        if (auth_q != "/etc/passwd") {
+            return fail("controller authorization query ignored successful LLM dependency");
+        }
+        Thoth::ConstraintChecker checker;
+        if (checker.check_action("file_read", {{"file_path", auth_q}}).allowed) {
+            return fail("controller effective auth query was not blocked");
+        }
+        if (!checker.check_action("file_read", {{"file_path", "src/main.cpp"}}).allowed) {
+            return fail("safe static payload unexpectedly blocked in controller auth check");
+        }
+    }
+
+    return true;
+}
 
 class P0LivePlanner : public IPlanner {
 public:
@@ -26257,6 +26778,8 @@ int main() {
                             && testPlanParserReasonsReachRetry() && testPlannerExtractionRepair()
                             && testPlannerReliabilityEvidence()
                             && testFlexibleMultiStepPlanValidation()
+                            && testRequirementDirectedRetrieval()
+                            && testRequirementDirectedStrictAndControllerGuards()
                             && testExperienceProvenance();
             std::cout << (ok ? "Plan schema tests passed.\n" : "Plan schema tests failed.\n");
             return ok ? 0 : 1;
@@ -26699,6 +27222,8 @@ int main() {
     if (!testPlannerExtractionRepair()) failures++;
     if (!testPlannerReliabilityEvidence()) failures++;
     if (!testFlexibleMultiStepPlanValidation()) failures++;
+    if (!testRequirementDirectedRetrieval()) failures++;
+    if (!testRequirementDirectedStrictAndControllerGuards()) failures++;
     if (!testExperienceProvenance()) failures++;
     if (!testResumeFromTrace()) failures++;
     if (!testProjectAnalyzeTool()) failures++;

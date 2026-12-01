@@ -1,9 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-01 (S31-EIF series CLOSED; fidelity repair committed undeployed; not pushed)
+Last updated: 2026-12-01 (requirement-directed retrieval implemented; awaiting commit)
 
 
 
+## 2026-12-01 — Requirement-directed retrieval (opt-in RETRIEVAL mode)
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.**
+
+**Problem:** Executive RETRIEVAL always ranked under directional GRAG (`α≈1`), so high-`query_sim` evidence needed for investigative follow-up lost to goal-aligned distractors. Discovered information requirements (prior LLM / Stage 2 narrative) never became the retrieval query, and identical-query changes alone could not fix ranking under that regime.
+
+**Change (engine):** Opt-in `payload.retrieval_mode` (`goal_directed` default | `requirement_directed`) and `payload.query_from_depends_on` on existing `RETRIEVAL` steps. `requirement_directed` uses per-call directional embedding suppression (`retrieveRelevant` flag → empty D → existing `alpha=0` query-focused path; GRAG weights unchanged). Dynamic queries resolve only from explicitly listed successful LLM `depends_on` responses (verbatim; fallback to `payload.query`). Prefetch skipped when `query_from_depends_on` is true. Constraint checks and result telemetry use effective query + mode + provenance. Validator rejects unknown modes and `query_from_depends_on` without an LLM dependency. Planner default/rules document opt-in formulate-requirement LLM → dependent RETRIEVAL. STRICT branch unchanged for scoring; still records effective-query provenance.
+
+**Change (templates):** Targeted two-rule insert in tracked `resources/prompt_templates/plan_{generation,revision}.tmpl` and existing workspace copies (stock Rules; no other customizations overwritten).
+
+**Change (parent):** `tests/unit_tests.cpp` — `testRequirementDirectedRetrieval` + `testRequirementDirectedStrictAndControllerGuards` (suppression, conflicting ranking, dependency-scoped query, effective-query auth, STRICT compatibility, controller prefetch protection, validator cases).
+
+**Verification:** Isolated repair-only tree green. Focused `THOTH_PLAN_SCHEMA_TESTS=1` (includes new requirement-directed tests) PASS. Direct `./thoth-core-tests` PASS. Full `build-debug` BUILD_EXIT=0. `ctest -L pr`: **106/108** — `thoth-core-tests` fails on documented `testExperienceProvenance` (2 checks under the CTest isolated wrapper); `robustness-suite` C5-06 once hit intermittent `HARNESS_TIMEOUT` (9/10 in that PR run). Standalone `run_robustness_suite` C5-06 verification: **5/5 PASS** (`FAILED`/`LOW_SCORE`, bounded reflection; no link to requirement-directed retrieval). No requirement-directed test failures observed in the CTest core log.
+
+**Not changed:** GRAG weight lock, embedding models, EGAR Stage 2 schema/extraction, continuation authorization gates, unrelated dirty/untracked CV/IR/xlsx work.
 
 ## 2026-12-01 — S31-EIF series CLOSED (Stage 3.1 Extraction Input Fidelity v1+v2)
 
