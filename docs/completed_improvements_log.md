@@ -1,9 +1,23 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-01 (CM1 idle-discovery test sync; not pushed)
+Last updated: 2026-12-01 (Stage 3.1 extraction-input fidelity; not pushed)
 
 
 
+
+## 2026-12-01 — EGAR Stage 3.1 extraction-input fidelity
+
+**Status:** Engine + parent committed locally. **Not pushed.** Prompt assembly + Stage 3 regressions only. No live inference experiments. No sealed FP-LV writes.
+
+**Problem:** Stage 3.1 extraction prompts omitted Stage 2 `goal_satisfaction` / `goal_progress`, labeled conclusions indistinctly from evidence, and rendered resolved included-evidence content without citable ref metadata — so models could not address `source_step_id`+`content_sha256` refs that the sanitizer already accepts.
+
+**Change (engine):** `include/experience_skeleton.h` — `buildBudgetedSkeletonExtractionPrompt` includes Stage 2 GS/GP when present; conclusions header `[Model-generated conclusions / responses]`; each resolved included-evidence item is one atomic budgeted piece (`ref=<json>` + `content=...`); instructions state both `type=step_id` and `source_step_id`+`content_sha256` are valid without preference. Schema, sanitizer, storage, lifecycle, body order, and eligibility unchanged.
+
+**Change (parent):** `tests/egar_stage3_skeleton_tests.cpp` — fidelity axes/refs, atomic truncation, legacy compatibility. Submodule gitlink bumped to the engine commit.
+
+**Verification:** Stage 1 / 2 / 3 suites PASS. Offline FP-LV reconstruction from sealed `cells/*/live/harvest/memory.db` (read-only): all **20** included-evidence refs (4 cells × 5) delivered with sha + content; sealed tree untouched. Full `build-debug` BUILD_EXIT=0. PR gate `ctest -L pr`: **107/108** — unchanged accepted baseline; only remaining failure is documented `testExperienceProvenance`.
+
+**Not changed:** Planner context, strategy promotion, new reasoning categories, mandatory weaknesses, live re-extraction, unrelated dirty/untracked work.
 
 ## 2026-12-01 — CM1 idle-discovery test synchronization repair
 

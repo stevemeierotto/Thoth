@@ -6,6 +6,7 @@
  * Licensed under the MIT License (see LICENSE in project root)
  */
 
+#include "alp_sha256.h"
 #include "config.h"
 #include "executive_controller.h"
 #include "experience_evaluation.h"
@@ -422,6 +423,193 @@ void testLegacyWithoutSkeletons() {
     expect(t.capture_present, "legacy: capture present");
     expect(!t.capture.contains("reasoning_skeletons"), "legacy: no skeletons field");
     expect(t.capture.contains("evaluation"), "legacy: Stage2 evaluation intact");
+
+    // Prompt builder remains compatible with Stage-2-only capture (no GS/GP, no evidence).
+    const auto built = Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPrompt(
+        legacy, Thoth::ExperienceEvaluation::kEvalMinBudgetChars);
+    expect(!built.core_exceeds_budget, "legacy: prompt builds within default budget");
+    expect(built.prompt.find("outcome_quality") != std::string::npos
+               || built.prompt.find("\"status\":\"unevaluated\"") != std::string::npos
+               || built.prompt.find("[Prior Stage 2 evaluation") != std::string::npos,
+           "legacy: Stage2 evaluation still rendered");
+    expect(built.prompt.find("goal_satisfaction") == std::string::npos,
+           "legacy: absent goal_satisfaction omitted");
+    expect(built.prompt.find("goal_progress") == std::string::npos,
+           "legacy: absent goal_progress omitted");
+    expect(built.prompt.find("[Model-generated conclusions / responses]") != std::string::npos,
+           "legacy: conclusions header present even without responses");
+}
+
+nlohmann::json fidelityFixtureTraj() {
+    const std::string c1 = "Held-out ledger paragraph alpha.";
+    const std::string c2 = "Held-out handbook paragraph beta.";
+    const std::string sha1 = Thoth::sha256Hex(c1);
+    const std::string sha2 = Thoth::sha256Hex(c2);
+    return {
+        {"trajectory_id", "traj-s3-fidelity"},
+        {"goal", "fidelity goal"},
+        {"steps",
+         nlohmann::json::array(
+             {{{"step_id", "retrieve-1"},
+               {"description", "retrieve"},
+               {"result",
+                {{"data",
+                  {{"chunks",
+                    nlohmann::json::array({{{"file", "ledger.txt"},
+                                           {"content", c1},
+                                           {"content_sha256", sha1}},
+                                          {{"file", "handbook.txt"},
+                                           {"content", c2},
+                                           {"content_sha256", sha2}}})}}}}}},
+              {{"step_id", "llm-1"},
+               {"description", "synthesize"},
+               {"result",
+                {{"data", {{"response", "Model closing answer about the relay."}}},
+                 {"included_evidence",
+                  nlohmann::json::array(
+                      {{{"source_step_id", "retrieve-1"},
+                        {"content_sha256", sha1},
+                        {"chunk_index", 0},
+                        {"file", "ledger.txt"}},
+                       {{"source_step_id", "retrieve-1"},
+                        {"content_sha256", sha2},
+                        {"chunk_index", 1},
+                        {"file", "handbook.txt"}}})}}}}})},
+        {"capture",
+         {{"mechanical_completion", {{"kind", "mechanical"}, {"score", 1.0}}},
+          {"evaluation",
+           {{"schema_version", 1},
+            {"outcome_quality",
+             {{"status", "assessed"}, {"polarity", "positive"}, {"confidence", "medium"}}},
+            {"learning_value",
+             {{"status", "assessed"}, {"polarity", "mixed"}, {"confidence", "low"}}},
+            {"goal_satisfaction",
+             {{"status", "assessed"}, {"polarity", "partial"}, {"confidence", "medium"}}},
+            {"goal_progress",
+             {{"status", "assessed"}, {"polarity", "advanced"}, {"confidence", "low"}}},
+            {"history", nlohmann::json::array()}}}}},
+    };
+}
+
+void testExtractionInputFidelityAxesAndEvidenceRefs() {
+    const auto traj = fidelityFixtureTraj();
+    const auto sha1 = traj["steps"][0]["result"]["data"]["chunks"][0]["content_sha256"]
+                          .get<std::string>();
+    const auto sha2 = traj["steps"][0]["result"]["data"]["chunks"][1]["content_sha256"]
+                          .get<std::string>();
+    const auto c1 =
+        traj["steps"][0]["result"]["data"]["chunks"][0]["content"].get<std::string>();
+    const auto c2 =
+        traj["steps"][0]["result"]["data"]["chunks"][1]["content"].get<std::string>();
+
+    const auto built = Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPrompt(
+        traj, Thoth::ExperienceEvaluation::kEvalMinBudgetChars);
+    expect(!built.core_exceeds_budget && !built.truncated, "fidelity: full prompt fits");
+    expect(built.prompt.find("\"polarity\":\"partial\"") != std::string::npos,
+           "fidelity: goal_satisfaction present");
+    expect(built.prompt.find("\"polarity\":\"advanced\"") != std::string::npos,
+           "fidelity: goal_progress present");
+    expect(built.prompt.find("[Model-generated conclusions / responses]") != std::string::npos,
+           "fidelity: conclusions labeled model-generated");
+    expect(built.prompt.find("Model closing answer about the relay.") != std::string::npos,
+           "fidelity: model conclusion content present");
+    expect(built.prompt.find("[Resolved included evidence]") != std::string::npos,
+           "fidelity: evidence section distinct");
+    expect(built.prompt.find("Both type=step_id and source_step_id+content_sha256")
+               != std::string::npos,
+           "fidelity: both ref formats explained without preference");
+
+    const auto ev_hdr = built.prompt.find("[Resolved included evidence]");
+    const auto steps_hdr = built.prompt.find("[Steps]");
+    expect(ev_hdr != std::string::npos && steps_hdr != std::string::npos && ev_hdr < steps_hdr,
+           "fidelity: evidence precedes steps");
+    const std::string evidence_block =
+        built.prompt.substr(ev_hdr, steps_hdr - ev_hdr);
+
+    auto entryContainsRefAndContent = [&](const std::string& sha, const std::string& content) {
+        const auto ref_pos = evidence_block.find(sha);
+        if (ref_pos == std::string::npos) return false;
+        const auto content_pos = evidence_block.find("content=" + content, ref_pos);
+        if (content_pos == std::string::npos) return false;
+        // Same atomic entry: content line immediately after the ref line for this sha.
+        const auto line_end = evidence_block.find('\n', ref_pos);
+        return line_end != std::string::npos && content_pos > line_end
+               && content_pos < line_end + 32 + content.size();
+    };
+    expect(evidence_block.find("\"source_step_id\":\"retrieve-1\"") != std::string::npos,
+           "fidelity: source_step_id rendered with evidence");
+    expect(entryContainsRefAndContent(sha1, c1), "fidelity: sha1 paired with content1");
+    expect(entryContainsRefAndContent(sha2, c2), "fidelity: sha2 paired with content2");
+    expect(evidence_block.find("ref=") != std::string::npos
+               && evidence_block.find(sha1) != std::string::npos
+               && evidence_block.find(c1) != std::string::npos,
+           "fidelity: first evidence entry carries ref and content");
+
+    // Chunk-ref sanitize still accepts included_evidence-shaped supporting refs.
+    nlohmann::json chunk_ref_skel = {
+        {"summary", "cite held-out ledger"},
+        {"supporting_evidence",
+         nlohmann::json::array({{{"source_step_id", "retrieve-1"},
+                                 {"content_sha256", sha1},
+                                 {"chunk_index", 0}}})},
+        {"uncertainty", "medium"},
+    };
+    expect(Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, chunk_ref_skel, "skel-e").has_value(),
+           "fidelity: chunk-ref supporting evidence still sanitizes");
+}
+
+void testAtomicEvidenceBudgetTruncation() {
+    const auto traj = fidelityFixtureTraj();
+    const auto sha1 = traj["steps"][0]["result"]["data"]["chunks"][0]["content_sha256"]
+                          .get<std::string>();
+    const auto sha2 = traj["steps"][0]["result"]["data"]["chunks"][1]["content_sha256"]
+                          .get<std::string>();
+    const auto c1 =
+        traj["steps"][0]["result"]["data"]["chunks"][0]["content"].get<std::string>();
+    const auto c2 =
+        traj["steps"][0]["result"]["data"]["chunks"][1]["content"].get<std::string>();
+
+    const auto full = Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPrompt(
+        traj, Thoth::ExperienceEvaluation::kEvalMinBudgetChars);
+    expect(!full.truncated && !full.core_exceeds_budget, "trunc: baseline fits");
+
+    // Measure first atomic evidence piece size under the same formatting.
+    const nlohmann::json ref1 = traj["steps"][1]["result"]["included_evidence"][0];
+    const nlohmann::json ref2 = traj["steps"][1]["result"]["included_evidence"][1];
+    const std::string piece1 = "- ref=" + ref1.dump() + "\n  content=" + c1 + "\n";
+    const std::string piece2 = "- ref=" + ref2.dump() + "\n  content=" + c2 + "\n";
+    const std::string conclusions_hdr = "[Model-generated conclusions / responses]\n";
+    const std::string evidence_hdr = "[Resolved included evidence]\n";
+
+    // Rebuild conclusions size from the full prompt path: conclusions precede evidence.
+    const auto conc_pos = full.prompt.find(conclusions_hdr);
+    const auto ev_pos = full.prompt.find(evidence_hdr);
+    expect(conc_pos != std::string::npos && ev_pos != std::string::npos && conc_pos < ev_pos,
+           "trunc: section order conclusions then evidence");
+    const std::size_t conclusions_chars = ev_pos - (full.core_chars);
+    // Body starts at core_chars; conclusions occupy from body start to evidence header.
+    expect(conclusions_chars > 0, "trunc: conclusions occupy body prefix");
+
+    // Budget admits conclusions + evidence header + first piece only.
+    const std::size_t tight_budget =
+        full.core_chars + conclusions_chars + evidence_hdr.size() + piece1.size();
+    const auto tight =
+        Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPrompt(traj, tight_budget);
+    expect(tight.truncated, "trunc: tight budget marks truncation");
+    expect(tight.prompt.find(sha1) != std::string::npos
+               && tight.prompt.find(c1) != std::string::npos,
+           "trunc: first evidence piece kept intact (ref+content)");
+    expect(tight.prompt.find(sha2) == std::string::npos,
+           "trunc: second evidence sha omitted entirely");
+    expect(tight.prompt.find(c2) == std::string::npos,
+           "trunc: second evidence content omitted entirely");
+    // No orphan: if sha1 present, its content must also be present (atomic append).
+    expect(!(tight.prompt.find(sha1) != std::string::npos
+             && tight.prompt.find(c1) == std::string::npos),
+           "trunc: no orphaned sha without content");
+    expect(!(tight.prompt.find(c1) != std::string::npos
+             && tight.prompt.find(sha1) == std::string::npos),
+           "trunc: no orphaned content without sha");
 }
 
 }  // namespace
@@ -432,6 +620,8 @@ int main() {
     testUnsuccessfulEpisodeEligible();
     testInterruptedExtractionRecoversIndependently();
     testLegacyWithoutSkeletons();
+    testExtractionInputFidelityAxesAndEvidenceRefs();
+    testAtomicEvidenceBudgetTruncation();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " Stage 3 skeleton assertion(s) failed\n";
