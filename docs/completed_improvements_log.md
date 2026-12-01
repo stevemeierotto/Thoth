@@ -1,9 +1,21 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-30 (GUI test SQLite linkage repair; not pushed)
+Last updated: 2026-11-30 (CM1 memory-limit test watchdog; not pushed)
 
 
 
+
+## 2026-11-30 — CM1 memory-limit test watchdog correction
+
+**Status:** Parent committed locally. **Not pushed.** Harness/CTest timeout only. No engine submodule change. No production indexing or memory-management changes.
+
+**Problem:** `testEnforceMemoryLimitsRebuildsWithoutDeadlock` used a 30s per-`indexFile` watchdog labeled as a deadlock. Debug Tf-IDF indexing of the 2801-chunk `limit_beta.md` fixture takes ~38s and consistently tripped the budget mid-ingest, aborting via `std::_Exit` before later CM1 cases. Isolated timing showed the call completes and eviction runs when allowed to finish.
+
+**Change:** `tests/cm1_telemetry_tests.cpp` — raise the per-`indexFile` deadline to **90s** and report failure as a **timeout** (not a confirmed deadlock). `tests/CMakeLists.txt` — raise `thoth-cm1-tests` CTest `TIMEOUT` from 120 to **180**.
+
+**Verification:** Memory-limit / eviction asserts all PASS: sentinel indexed; eviction reduces stored chunk count; oldest file evicted; surviving chunk copies with text; fingerprint retained when chunks remain; fully evicted file reindexed. Standalone CM1 ~41.8s; CM1 in PR gate 41.65s. Full `build-debug` BUILD_EXIT=0. PR gate 106/108 (known provenance; idle-discovery assert newly visible after the early `_Exit` was removed — not repaired here).
+
+**Not changed:** Production `IndexManager` / `enforceMemoryLimits`, fixture size, eviction assertions, Stage 3.1, unrelated dirty work.
 
 ## 2026-11-30 — GUI test target SQLite linkage repair
 

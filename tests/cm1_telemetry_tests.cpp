@@ -2390,12 +2390,12 @@ void testEnforceMemoryLimitsRebuildsWithoutDeadlock() {
             index.indexFile(path.string());
             done.store(true);
         });
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
         while (!done.load() && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         if (!done.load()) {
-            std::cerr << "FAIL: enforceMemoryLimits deadlock: indexFile exceeded 30s for "
+            std::cerr << "FAIL: enforceMemoryLimits timeout: indexFile exceeded 90s for "
                       << path.filename().string() << "\n";
             std::_Exit(1);
         }

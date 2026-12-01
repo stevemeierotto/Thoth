@@ -353,7 +353,7 @@ target_link_libraries(thoth-cm1-tests PRIVATE basic_agent sqlite3 Threads::Threa
 add_test(NAME thoth-cm1-tests COMMAND thoth-cm1-tests)
 set_tests_properties(thoth-cm1-tests PROPERTIES
     LABELS "pr;unit;cm1"
-    TIMEOUT 120
+    TIMEOUT 180
 )
 
 add_executable(thoth-cm1-twin-equivalence cm1_twin_equivalence.cpp)
