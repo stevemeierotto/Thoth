@@ -2886,8 +2886,15 @@ bool testIdleDiscoveryLifecycle() {
     expect(Thoth::cm1ForegroundGoalCount().load() == 0,
            "idle: an early return drops the foreground count");
 
-    expect(waitUntil([&]() { return calls.load() >= 1; }, 3000),
-           "idle: discovery calls the model once the goal is gone");
+    expect(waitUntil([&]() {
+               const auto pending = repo->listCm1ClaimVerifications(answer.answer_id);
+               return pending.size() == 1
+                      && pending[0].outcome == "unverifiable"
+                      && pending[0].calibration_eligibility == "provisional"
+                      && pending[0].egar_eligibility == "excluded";
+           }, 3000),
+           "idle: discovery stores a verification once the goal is gone");
+    expect(calls.load() >= 1, "idle: discovery calls the model once the goal is gone");
     expect(seen_timeout.load() == expected_timeout,
            "idle: discovery passes its timeout to the model request");
     const auto rows = repo->listCm1ClaimVerifications(answer.answer_id);

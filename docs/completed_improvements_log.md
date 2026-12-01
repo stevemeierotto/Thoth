@@ -1,9 +1,21 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-30 (CM1 memory-limit test watchdog; not pushed)
+Last updated: 2026-12-01 (CM1 idle-discovery test sync; not pushed)
 
 
 
+
+## 2026-12-01 — CM1 idle-discovery test synchronization repair
+
+**Status:** Parent committed locally. **Not pushed.** Test harness only. No engine submodule change. No production CM1 / discovery changes.
+
+**Problem:** After the memory-limit watchdog no longer `_Exit`ed early, `testIdleDiscoveryLifecycle` intermittently failed on “a stored discovery row stays unverifiable, provisional, and excluded”. Readiness waited only for the mock inference call count (`calls >= 1`) while the discovery worker still had to assess and insert the verification row afterward — a harness race, not wrong eligibility semantics.
+
+**Change:** `tests/cm1_telemetry_tests.cpp` — bounded `waitUntil` for the expected verification record (`size==1`, `outcome=unverifiable`, `calibration_eligibility=provisional`, `egar_eligibility=excluded`). Preserve a separate call-count expect, the timeout expect, and the original row assertions. No fixed sleep; no assertion weakening.
+
+**Accepted development baseline (post-repair):** Full `build-debug` successful. PR gate `ctest -L pr`: **107/108**. Only remaining failure is the previously documented `testExperienceProvenance` (2 checks) in `thoth-core-tests`. Repeated CM1 (5×) and CM1 in the PR gate: PASS.
+
+**Not changed:** Production code, Stage 3.1, provenance assertions, unrelated dirty/untracked work.
 
 ## 2026-11-30 — CM1 memory-limit test watchdog correction
 
