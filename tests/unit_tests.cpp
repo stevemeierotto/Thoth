@@ -1210,6 +1210,183 @@ static bool testLlmSynthesisRetriesDisabled() {
     return true;
 }
 
+/** Flexible multi-step RETRIEVAL/LLM plans: accept graphs, repair empty deps, reject NODE/cycles. */
+static bool testFlexibleMultiStepPlanValidation() {
+    int failures = 0;
+    auto check = [&](const std::string& name, bool ok) {
+        if (!ok) {
+            std::cerr << "testFlexibleMultiStepPlanValidation: FAILED - " << name << "\n";
+            ++failures;
+        }
+    };
+
+    auto retrieval = [](const std::string& id, const std::string& query) {
+        PlanStep step;
+        step.step_id = id;
+        step.description = "retrieve " + id;
+        step.type = StepType::RETRIEVAL;
+        step.payload = {{"query", query}};
+        return step;
+    };
+    auto llm = [](const std::string& id, std::vector<std::string> deps) {
+        PlanStep step;
+        step.step_id = id;
+        step.description = "reason " + id;
+        step.type = StepType::LLM;
+        step.depends_on = std::move(deps);
+        step.payload = nlohmann::json::object();
+        return step;
+    };
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-parallel";
+        plan.goal = "parallel retrievals";
+        plan.steps = {
+            retrieval("r1", "alpha"),
+            retrieval("r2", "beta"),
+            llm("l1", {"r1", "r2"})};
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("RETRIEVAL+RETRIEVAL+LLM with explicit deps accepted",
+              v.valid && !v.depends_on_repaired);
+        check("parallel retrievals stay independent",
+              plan.steps[0].depends_on.empty() && plan.steps[1].depends_on.empty());
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-chain";
+        plan.goal = "llm chain";
+        plan.steps = {
+            retrieval("r1", "alpha"),
+            llm("l1", {"r1"}),
+            llm("l2", {"l1"})};
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("RETRIEVAL+LLM+LLM accepted", v.valid && !v.depends_on_repaired);
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-repair";
+        plan.goal = "empty llm deps";
+        plan.steps = {
+            retrieval("r1", "alpha"),
+            llm("l1", {"r1"}),
+            llm("l2", {})};
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("empty LLM depends_on repaired to all preceding",
+              v.valid && v.depends_on_repaired
+                  && plan.steps[2].depends_on.size() == 2
+                  && plan.steps[2].depends_on[0] == "r1"
+                  && plan.steps[2].depends_on[1] == "l1");
+        check("explicit prior LLM depends_on preserved",
+              plan.steps[1].depends_on.size() == 1 && plan.steps[1].depends_on[0] == "r1");
+    }
+
+    {
+        Plan two = Thoth::PlanValidator::createFallbackPlan("flex-two", "goal");
+        two.steps[1].depends_on.clear();
+        const auto v = Thoth::PlanValidator::validateAndRepair(two, false);
+        check("two-step empty depends_on repairs to retrieval id",
+              v.valid && v.depends_on_repaired
+                  && two.steps[1].depends_on.size() == 1
+                  && two.steps[1].depends_on[0] == "retrieve-context");
+    }
+
+    {
+        const std::string schemaExample =
+            R"({"plan":[{"step_id":"retrieve-context","step_type":"RETRIEVAL","description":"Retrieve relevant corpus context","payload":{"query":"...","top_k":5}},{"step_id":"synthesize","step_type":"LLM","description":"Reason over retrieved context","depends_on":["retrieve-context"],"payload":{}}]})";
+        const auto parsed = Thoth::PlanParser::parse(schemaExample, "schema-example");
+        check("prompt schema example parses", parsed.has_value());
+        if (parsed) {
+            Plan mutableExample = *parsed;
+            const auto v = Thoth::PlanValidator::validateAndRepair(mutableExample, false);
+            check("prompt schema example validates without repair",
+                  v.valid && !v.depends_on_repaired);
+        }
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-node";
+        plan.steps = {retrieval("r1", "q"), llm("l1", {"r1"})};
+        plan.steps.push_back(PlanStep{});
+        plan.steps.back().step_id = "n1";
+        plan.steps.back().description = "node";
+        plan.steps.back().type = StepType::NODE;
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("NODE rejected", !v.valid && v.reason.rfind("NODE steps", 0) == 0);
+        check("NODE classified as schema",
+              Thoth::classifyPlannerFailure(true, "stop", v.reason, false)
+                  == Thoth::PlannerFailureClass::Schema);
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-dup";
+        plan.steps = {retrieval("same", "q1"), retrieval("same", "q2"), llm("l1", {"same"})};
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("duplicate step_id rejected",
+              !v.valid && v.reason.rfind("Duplicate step_id", 0) == 0);
+        check("duplicate classified as schema",
+              Thoth::classifyPlannerFailure(true, "stop", v.reason, false)
+                  == Thoth::PlannerFailureClass::Schema);
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-unknown";
+        plan.steps = {retrieval("r1", "q"), llm("l1", {"missing"})};
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("unknown depends_on rejected",
+              !v.valid && v.reason.rfind("Unknown depends_on", 0) == 0);
+        check("unknown dep classified as schema",
+              Thoth::classifyPlannerFailure(true, "stop", v.reason, false)
+                  == Thoth::PlannerFailureClass::Schema);
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-cycle";
+        plan.steps = {retrieval("r1", "q"), llm("l1", {"l2"}), llm("l2", {"l1"})};
+        // First step must be RETRIEVAL with empty deps — insert cycle only among LLM steps.
+        plan.steps[1].depends_on = {"l2"};
+        plan.steps[2].depends_on = {"l1"};
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("dependency cycle rejected",
+              !v.valid && v.reason.rfind("Dependency cycle", 0) == 0);
+        check("cycle classified as schema",
+              Thoth::classifyPlannerFailure(true, "stop", v.reason, false)
+                  == Thoth::PlannerFailureClass::Schema);
+    }
+
+    {
+        Plan plan;
+        plan.plan_id = "flex-first-deps";
+        plan.steps = {retrieval("r1", "q"), llm("l1", {"r1"})};
+        plan.steps[0].depends_on = {"l1"};
+        const auto v = Thoth::PlanValidator::validateAndRepair(plan, false);
+        check("first RETRIEVAL with depends_on rejected",
+              !v.valid && v.reason.rfind("First RETRIEVAL step", 0) == 0);
+    }
+
+    {
+        const std::string lengthRetry = Thoth::buildPlannerRetryPrompt(
+            "BASE", "truncated", "", Thoth::PlannerFailureClass::Length);
+        check("length retry allows flexible RETRIEVAL/LLM",
+              lengthRetry.find("further RETRIEVAL and LLM") != std::string::npos
+                  && lengthRetry.find("Step 2 MUST be LLM") == std::string::npos);
+        const std::string schemaRetry = Thoth::buildPlannerRetryPrompt(
+            "BASE", "NODE steps are not allowed for corpus Q&A plans", "",
+            Thoth::PlannerFailureClass::Schema);
+        check("schema retry forbids NODE and keeps nonempty description",
+              schemaRetry.find("Do not emit TOOL or NODE steps") != std::string::npos
+                  && schemaRetry.find("nonempty description") != std::string::npos);
+    }
+
+    return failures == 0;
+}
+
 static bool testDecisionTapeTimeoutDisplay() {
     using namespace Thoth::CognitiveStatusDisplay;
     auto step_started = formatDecisionLine(
@@ -3250,6 +3427,18 @@ static bool testPlannerReliabilityEvidence() {
           planPrompt.find("nonempty string description") != std::string::npos);
     check("prompt requires a retrieval query", planPrompt.find("nonempty string query") != std::string::npos);
     check("prompt forbids tool steps", planPrompt.find("Do not emit TOOL steps.") != std::string::npos);
+    check("prompt allows additional RETRIEVAL/LLM",
+          planPrompt.find("Additional RETRIEVAL and LLM steps are allowed") != std::string::npos);
+    check("prompt describes reasoning-capable LLM",
+          planPrompt.find("reasoning-capable") != std::string::npos);
+    check("prompt treats top_k as optional default",
+          planPrompt.find("Optional top_k defaults to 5") != std::string::npos
+              && planPrompt.find("query and top_k 5") == std::string::npos);
+    check("prompt forbids NODE steps", planPrompt.find("Do not emit NODE steps.") != std::string::npos);
+    const std::string revPrompt = prompts->buildRevisionPrompt("goal", "{}", "{}", nullptr);
+    check("revision prompt allows further RETRIEVAL and LLM",
+          revPrompt.find("further RETRIEVAL and LLM steps allowed") != std::string::npos
+              && revPrompt.find("RETRIEVAL first, then LLM with depends_on") == std::string::npos);
 
     check("length class",
           Thoth::classifyPlannerFailure(true, "length", "Malformed JSON: cutoff", false)
@@ -26067,6 +26256,7 @@ int main() {
             const bool ok = testPlanParser() && testPlanLlmFacingRevisionBoundary()
                             && testPlanParserReasonsReachRetry() && testPlannerExtractionRepair()
                             && testPlannerReliabilityEvidence()
+                            && testFlexibleMultiStepPlanValidation()
                             && testExperienceProvenance();
             std::cout << (ok ? "Plan schema tests passed.\n" : "Plan schema tests failed.\n");
             return ok ? 0 : 1;
@@ -26508,6 +26698,7 @@ int main() {
     if (!testPlanParserReasonsReachRetry()) failures++;
     if (!testPlannerExtractionRepair()) failures++;
     if (!testPlannerReliabilityEvidence()) failures++;
+    if (!testFlexibleMultiStepPlanValidation()) failures++;
     if (!testExperienceProvenance()) failures++;
     if (!testResumeFromTrace()) failures++;
     if (!testProjectAnalyzeTool()) failures++;

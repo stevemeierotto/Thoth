@@ -1,9 +1,37 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-30 (goal wall-clock scheduling budget; not pushed)
+Last updated: 2026-11-30 (flexible multi-step RETRIEVAL/LLM planning; not pushed)
 
 
 
+
+## 2026-11-30 — Flexible multi-step RETRIEVAL/LLM planning repair
+
+**Status:** Engine + parent committed locally. **Not pushed.** No live inference. No deployment. No StrategyEngine redesign. No retrieval API changes.
+
+**Engine:** `3bc44d570c1a5e90cf0add16865e250aa8ba1b70` on `fix/g1e-trajectory-default` (on top of wall-clock budget `774cec4`).
+
+**Problem:** Production planner prompts and retry text forced a two-step `RETRIEVAL`→`LLM` shape even though `ExecutiveController` already runs dependency graphs. Multi-step plans also lacked validator checks for duplicate ids, unknown deps, cycles, and unsupported `NODE` steps; empty LLM `depends_on` only wired to the first retrieval.
+
+**Change:**
+- Generation, revision, and retry instructions allow additional `RETRIEVAL` and `LLM` steps without prescribing a reasoning method. LLM steps are described as reasoning-capable (analyze / compare / synthesize). `top_k` 5 remains an example/default (execution still defaults missing `top_k` to 5).
+- `PlanValidator::validateAndRepair` rejects `TOOL`/`NODE` on the corpus path, duplicate `step_id`, unknown `depends_on`, dependency cycles, and a first `RETRIEVAL` with nonempty `depends_on`. Empty LLM `depends_on` is repaired to **all preceding** step ids; explicit lists are preserved.
+- Two-step C++ `createFallbackPlan` unchanged. Schema reject reasons classified for the existing one-retry path.
+- Embedded defaults (`prompt_factory.cpp`) and `resources/prompt_templates/plan_{generation,revision}.tmpl` updated so new workspaces / `writeIfMissing` stay aligned.
+
+**Workspace templates (operator note):** `PromptFactory::loadTemplate` prefers `agent_workspace/prompt_templates/` when `Rules:` / `Schema:` are present; `ensureDefaultTemplatesExist` / `writeIfMissing` **do not overwrite** an existing file. Existing customized workspace templates therefore keep their local text until an operator applies a **targeted** update. This commit does not change that load/overwrite policy and does not ship `agent_workspace/` (gitignored).
+
+**Preserved:** fixed-plan experimental two-step constraint, tool authorization (`allow_tool_steps=false`), retrieval scope, cognitive continuity (continuation brief / lineage), and the goal wall-clock scheduling budget.
+
+**Tests:** `testFlexibleMultiStepPlanValidation` + extended `testPlannerReliabilityEvidence` under `THOTH_PLAN_SCHEMA_TESTS=1` (PASS). Also: LLM timeout focused suite, robustness suite 10/10 (incl. C5-05 depends_on repair), fixed-plan `helpers`/`valid`, reflection recovery, episode recovery, goal wall-clock budget tests — all passed.
+
+**Remaining limitations:**
+- No new plan step-count ceiling (existing step timeout, parallel retrieval cap, synthesis budget, and optional goal wall-clock budget still bound work).
+- Explicit narrow `depends_on` can start an LLM before sibling retrievals finish; the synthesis prompt only includes successful finished steps.
+- `NODE` remains injectable outside `PlanValidator` (existing harnesses); corpus LLM plans reject it.
+- Live workspace copies with older pair rules need the targeted template edit above before they emit flexible prompts.
+
+**Not changed:** StrategyEngine promotion, GRAG / retrieval APIs, fixed experimental plan loader, production Slice C default, LLM step cancellation.
 
 ## 2026-11-30 — Goal wall-clock scheduling budget (resource abort, default OFF)
 
