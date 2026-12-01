@@ -1,9 +1,21 @@
 # Completed Improvements Log
 
-Last updated: 2026-11-30 (wall-clock EventTap harness lifetime repair; not pushed)
+Last updated: 2026-11-30 (GUI test SQLite linkage repair; not pushed)
 
 
 
+
+## 2026-11-30 — GUI test target SQLite linkage repair
+
+**Status:** Parent committed locally. **Not pushed.** CMake test-target link only. No engine submodule change. No production code changes.
+
+**Problem:** Debug build failed linking `thoth-gui-tests` because `alp_migration` requires SQLite symbols and the GUI test target did not pass `-lsqlite3` (unlike `thoth-core-tests`).
+
+**Change:** `tests/CMakeLists.txt` — add `sqlite3` to `thoth-gui-tests` `target_link_libraries`. `Threads::Threads` was considered for parity with `thoth-core-tests` and **omitted**: not required for the link; retained dependency is SQLite only.
+
+**Verification:** `thoth-gui-tests` links successfully (`libsqlite3.so.0` in NEEDED / `ldd`). Full `build-debug` BUILD_EXIT=0. PR gate `ctest -L pr` still shows known `testExperienceProvenance` failures; wall-clock suite and robustness C5-06 passed. `thoth-gui-tests` remains `LABELS "gui"` (excluded from `-L pr`).
+
+**Not changed:** Engine submodule, production services, CM1, Stage 3.1, experience-provenance assertions, workspace/submodule data.
 
 ## 2026-11-30 — Wall-clock test harness EventTap lifetime repair
 
