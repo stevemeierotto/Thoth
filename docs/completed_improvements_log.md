@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-02 (observe-only Stage 2 information-requirement projection committed locally; not pushed)
+Last updated: 2026-12-02 (mid-episode reasoning checkpoint Option A committed locally; not pushed)
 
 
+
+## 2026-12-02 — Mid-episode reasoning checkpoint (Option A, trajectory-native)
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.**
+
+**Problem:** Current understanding from completed in-episode steps could not reach later operations as a durable provisional checkpoint without ending the attempt (Slice C) or rewriting the plan (Option B).
+
+**Change:** Append-only `capture.mid_episode_assessment` on the active trajectory (`mid_episode_assessment.h`). After successful LLM commit, when flag ON, a single focused `mid_episode_assess` call records discoveries / goal_accomplished / unresolved / next (goal supplied from plan state — not model-restated). Attempt bound counts failures/recovery via `attempts`. Tip identity checked after unlock before accept. Full accepted record retained; synthesis delivery uses truncated `StepExecutionContext.in_episode_progress_brief` only. Default OFF (`THOTH_MID_EPISODE_REASONING_CHECKPOINT`). No plan revision, Slice C latch, Stage 2 `:0`, or IRREC schema.
+
+**Tests:** `thoth-mid-episode-assessment-tests`. Regressions PASS: Stage 2 eval/Slice B/Slice C, IR projection, lineage, reflection recovery, goal wall-clock (after rebuild for Config ABI).
+
+**Not changed:** Slice C defaults/authority, final Stage 2, StrategyEngine, GRAG weights, Option B.
 
 ## 2026-12-02 — Observe-only Stage 2 → `capture.information_requirements` projection
 

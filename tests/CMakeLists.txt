@@ -228,6 +228,19 @@ set_tests_properties(thoth-information-requirement-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-mid-episode-assessment-tests mid_episode_assessment_tests.cpp)
+target_include_directories(thoth-mid-episode-assessment-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-mid-episode-assessment-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-mid-episode-assessment-tests COMMAND thoth-mid-episode-assessment-tests)
+set_tests_properties(thoth-mid-episode-assessment-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-experimental-prompt-capture-tests experimental_prompt_capture_tests.cpp)
 target_include_directories(thoth-experimental-prompt-capture-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
