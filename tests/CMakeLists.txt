@@ -215,6 +215,19 @@ set_tests_properties(thoth-predecessor-lineage-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-information-requirement-tests information_requirement_tests.cpp)
+target_include_directories(thoth-information-requirement-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-information-requirement-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-information-requirement-tests COMMAND thoth-information-requirement-tests)
+set_tests_properties(thoth-information-requirement-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-experimental-prompt-capture-tests experimental_prompt_capture_tests.cpp)
 target_include_directories(thoth-experimental-prompt-capture-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

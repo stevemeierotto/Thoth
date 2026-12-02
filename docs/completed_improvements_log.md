@@ -1,8 +1,22 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-01 (requirement-directed retrieval implemented; awaiting commit)
+Last updated: 2026-12-02 (observe-only Stage 2 information-requirement projection committed locally; not pushed)
 
 
+
+## 2026-12-02 — Observe-only Stage 2 → `capture.information_requirements` projection
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.**
+
+**Problem:** Stage 2 `goal_progress.unresolved_reason` already records post-attempt information gaps, but trajectories had no first-class, provenance-faithful information-requirement object for later observe/analysis. Spontaneous in-episode recognition remains out of scope.
+
+**Change:** New `external/basic_agent/include/information_requirement.h` projects nonempty Stage 2 `unresolved_reason` into `capture.information_requirements` after a successful `applyAutonomousInferResult` merge. Envelope documents `scope=post_attempt_stage2_assessment_only`. Items are `provisional` only; statement and optional next_* fields are copied verbatim; justification / affected_decision / epistemic_class are never invented. Idempotent on `requirement_id`. Persists via existing trajectory evaluation JSON write path. Unused lifecycle transitions deferred.
+
+**Tests:** `thoth-information-requirement-tests` (IR-02/IR-03-style projection, satisfied empty-unresolved control, idempotence, Memory persistence, helper no-ops). Existing Stage 2 evaluation / Slice B / Slice C / lineage regressions PASS.
+
+**Verification:** Full `build-debug` BUILD_EXIT=0. `ctest -L pr`: **107/109**. New IR suite PASS. Failures match the documented accepted baseline (denominator +1 for the new IR target): (1) `thoth-core-tests` — `testExperienceProvenance` (2 checks under the CTest isolated wrapper); (2) `robustness-suite` C5-06 intermittent `HARNESS_TIMEOUT` (9/10 in that PR run). Neither failure is linked to this projection. Unrelated dirty/untracked CV/IR/xlsx work preserved.
+
+**Not changed:** Planner prompts, adaptive execution, retrieval ranking, Slice C continuation authorization, EGAR promotion.
 
 ## 2026-12-01 — Requirement-directed retrieval (opt-in RETRIEVAL mode)
 
