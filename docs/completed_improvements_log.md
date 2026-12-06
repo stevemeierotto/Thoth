@@ -1,12 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-06 (Stage 2 evaluate-only goal authorization committed locally; not pushed)
+Last updated: 2026-12-06 (Stage 3 evaluate synthesis delivery committed locally; not pushed)
 
 
+
+## 2026-12-06 — Stage 3 dependency-scoped evaluate synthesis delivery
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4 not started.
+
+**Change:** Successful `evaluate` results authorized by Stage 2 goal-plan dispatch are delivered into LLM synthesis only when the evaluate step is in the consumer's transitive `depends_on` closure. `PriorStepContext` carries `depends_on` and resolved `tool_name`. `WorkflowEngine` stamps durable `goal_plan_authorization={authorized:true,policy:evaluate_only}` on successful evaluate-only dispatch; delivery requires that stamp plus `kind=framework_computation`, `tool_name=evaluate`, and SUCCESS. Whole records are atomic under `synthesis_max_context_chars` (`full` or `omitted`, never truncated). Prompt order remains evidence → verified computations → provisional intermediates. Absent applicable compute (or all omitted for budget), the synthesis prompt is byte-identical to the prior no-computation path. Evidence budget is never reduced for compute.
+
+**Provenance:** The authorization stamp is framework-generated only after Stage 2 dispatch success; `EvaluateTool` does not emit it. `PlanParser` does not accept model-supplied `result` fields, so planner/revision payloads cannot forge the stamp. `PlanStep.result` persistence and `resume_from_plan` rehydrate the stamp into prior-step context. Direct-registry evaluate successes and non-evaluate forged shapes are excluded.
+
+**Verification:** Full `build-debug` with `--parallel 10` BUILD_EXIT=0. `ctest -L '^pr$'`: **112/113**. New `thoth-synthesis-computation-tests` PASS (dependency scope, transitive closure, provenance exclusions, atomic omit-not-truncate, byte-identical empty path). The sole failure is the established `thoth-core-tests` `testExperienceProvenance` baseline failure.
+
+**Not changed:** Stage 4 planner advertising, live inference, EGAR, GRAG, production defaults, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` work.
 
 ## 2026-12-06 — Stage 2 evaluate-only goal-plan authorization
 
-**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 3 not started.
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 3 completed separately on 2026-12-06.
 
 **Change:** Added default-off `allow_evaluate_tool_in_plans` / `THOTH_ALLOW_EVALUATE_TOOL_IN_PLANS`. Generated and revised plans use `ToolPlanPolicy::None` when off and `EvaluateOnly` when on; the latter accepts only `evaluate` TOOL steps after the first RETRIEVAL and continues to reject all other tools and NODE. Mandatory `WorkflowEngine` dispatch enforcement covers resumed, revised, manually constructed, and legacy plans. Flag off denies `evaluate` while preserving prior non-evaluate goal dispatch; flag on is evaluate-only. Chat rejects unadvertised `evaluate` calls before registry dispatch. Fixed-evidence containment remains first and denies every tool, including `evaluate`.
 

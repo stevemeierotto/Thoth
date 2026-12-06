@@ -401,8 +401,29 @@ Success `data`:
 ### Non-goals (remaining)
 
 - Planner advertising / spontaneous `evaluate` emission (Stage 4)
-- Automatic injection into synthesis from `depends_on` (Stage 3)
 - Provenance or document-identity checks
 - Chat execution of `evaluate`
+
+### Stage 3 synthesis delivery
+
+Successful, authorized `evaluate` results are delivered to an LLM step only when
+the evaluate step is in that consumer's declared transitive `depends_on` closure.
+The section `[Verified computations — deterministic framework]` follows retrieved
+evidence and precedes existing provisional intermediate conclusions.
+
+Each delivered record is complete JSON containing `source_step_id`, `kind`,
+`verification_scope`, the provenance/domain disclaimer, and every operation with
+its operands and result. Records are atomic under
+`synthesis_max_context_chars`: each is `full` or `omitted`; an individual
+computation is never text-truncated. `included_computations` records source step,
+content SHA-256, verification scope, source/delivered characters, and delivery;
+`computations_delivery` is `none|full|partial|omitted`.
+
+Failed, unauthorized, unrelated, and non-`evaluate` tool results are excluded.
+When no applicable computation exists—or all applicable records are omitted for
+budget—the synthesis prompt remains byte-identical to the existing no-computation
+path. Retrieved evidence remains first-priority and is never reduced for compute.
+This delivery verifies only the stated operation on caller-supplied operands; it
+does not verify operand provenance, document identity, or domain interpretation.
 
 End of Specification.
