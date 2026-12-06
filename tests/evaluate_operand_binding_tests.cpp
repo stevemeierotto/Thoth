@@ -1,0 +1,569 @@
+/*
+ * Copyright (c) 2026 Steve Meierotto
+ *
+ * Thoth — Stage 4b.1 evaluate operand binding (framework_op refs)
+ *
+ * Licensed under the MIT License (see LICENSE in the project root)
+ */
+
+#include "config.h"
+#include "embedding_engine.h"
+#include "evaluate_step_operands.h"
+#include "evaluate_tool.h"
+#include "index_manager.h"
+#include "memory.h"
+#include "plan.h"
+#include "plan_validator.h"
+#include "prompt_factory.h"
+#include "rag.h"
+#include "step_metrics_repository.h"
+#include "tools.h"
+#include "workflow_engine.h"
+
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <string>
+
+namespace {
+
+int g_failures = 0;
+
+void expect(bool condition, const std::string& name) {
+    if (!condition) {
+        std::cerr << "FAIL: " << name << "\n";
+        ++g_failures;
+    } else {
+        std::cout << "PASS: " << name << "\n";
+    }
+}
+
+PlanStep retrieval(const std::string& id, const std::string& query) {
+    PlanStep step;
+    step.step_id = id;
+    step.description = "retrieve";
+    step.type = StepType::RETRIEVAL;
+    step.payload = {{"query", query}, {"top_k", 5}};
+    return step;
+}
+
+PlanStep llm(const std::string& id, const std::vector<std::string>& deps) {
+    PlanStep step;
+    step.step_id = id;
+    step.description = "synthesize";
+    step.type = StepType::LLM;
+    step.depends_on = deps;
+    step.payload = nlohmann::json::object();
+    return step;
+}
+
+PlanStep evaluateOps(const std::string& id,
+                     const std::vector<std::string>& deps,
+                     const nlohmann::json& operations) {
+    PlanStep step;
+    step.step_id = id;
+    step.description = "evaluate";
+    step.type = StepType::TOOL;
+    step.depends_on = deps;
+    step.payload = {{"tool", "evaluate"}, {"operations", operations}};
+    return step;
+}
+
+nlohmann::json frameworkRef(const std::string& from_step, const std::string& op_id) {
+    return {
+        {"from_step", from_step},
+        {"kind", "framework_op"},
+        {"op_id", op_id},
+        {"field", "result"},
+    };
+}
+
+Thoth::PriorStepContext workflowPrior(const PlanStep& step, const Thoth::StepResult& result) {
+    Thoth::PriorStepContext prior;
+    prior.step_id = step.step_id;
+    prior.step_type = static_cast<int>(step.type);
+    prior.description = step.description;
+    prior.result = result.data;
+    prior.depends_on = step.depends_on;
+    prior.tool_name = "evaluate";
+    return prior;
+}
+
+std::shared_ptr<PromptFactory> makeFactory() {
+    static int n = 0;
+    Config cfg;
+    cfg.database_path =
+        (std::filesystem::temp_directory_path()
+         / ("thoth_s4b1_planner_" + std::to_string(++n) + ".db"))
+            .string();
+    auto memory = std::make_shared<Memory>(cfg);
+    auto embedder = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+    auto index = new IndexManager(embedder.get());
+    auto rag = std::make_shared<RAGPipeline>(std::move(embedder), index);
+    return std::make_shared<PromptFactory>(*memory, *rag);
+}
+
+}  // namespace
+
+int main() {
+    using Thoth::PlanValidator;
+    using Thoth::ToolPlanPolicy;
+    namespace ESO = Thoth::EvaluateStepOperands;
+
+    ::setenv("THOTH_MOCK_LLM", "true", 1);
+
+    auto factory = makeFactory();
+
+    // --- Planner advertising: bind OFF keeps Stage 4a literal wording ---
+    {
+        const std::string off = factory->buildPlanPrompt(
+            "Compute 12*7", "", "", nullptr, "", "", ToolPlanPolicy::EvaluateOnly, false);
+        expect(off.find("never references to other steps") != std::string::npos,
+               "bind-off generation keeps literal-only rule");
+        expect(off.find("framework_op") == std::string::npos,
+               "bind-off generation omits framework_op");
+
+        const std::string on = factory->buildPlanPrompt(
+            "Compute 12*7 then check", "", "", nullptr, "", "", ToolPlanPolicy::EvaluateOnly,
+            true);
+        expect(on.find("framework_op") != std::string::npos,
+               "bind-on generation advertises framework_op");
+        expect(on.find("unique string id") != std::string::npos,
+               "bind-on generation requires unique op ids");
+        expect(on.find("llm_extract") != std::string::npos,
+               "bind-on generation rejects llm_extract");
+    }
+
+    // --- Validator: bind OFF rejects refs; bind ON accepts framework_op ---
+    {
+        Plan plan;
+        plan.plan_id = "4b1-val-off";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+        }));
+        auto e2 = evaluateOps("e2", {"r1", "e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, e2, llm("s1", {"r1", "e1", "e2"})};
+        const auto off = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, false);
+        expect(!off.valid, "validator bind-off rejects framework_op refs");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-val-on";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+        }));
+        auto e2 = evaluateOps("e2", {"r1", "e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, e2, llm("s1", {"r1", "e1", "e2"})};
+        const auto on = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(on.valid, "validator bind-on accepts framework_op chain");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-missing-dep";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+        }));
+        auto e2 = evaluateOps("e2", {"r1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, e2, llm("s1", {"r1", "e1", "e2"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid, "validator rejects from_step missing from depends_on");
+        expect(v.reason.find("depends_on") != std::string::npos, "missing-dep reason");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-dup-id";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {2, 3}}, {"id", "x"}},
+            {{"op", "add"}, {"args", {1, 1}}, {"id", "x"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, llm("s1", {"r1", "e1"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid, "validator rejects duplicate operation ids");
+        expect(v.reason.find("duplicate") != std::string::npos, "duplicate-id reason");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-llm-extract";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"},
+             {"args",
+              nlohmann::json::array(
+                  {{{"from_step", "r1"}, {"kind", "llm_extract"}, {"op_id", "n"}}})},
+             {"id", "bad"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, llm("s1", {"r1", "e1"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid, "validator rejects llm_extract in 4b.1");
+        expect(v.reason.find("llm_extract") != std::string::npos
+                   || v.reason.find("4b.2") != std::string::npos,
+               "llm_extract rejection reason");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-missing-id";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, llm("s1", {"r1", "e1"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid, "validator requires op ids when binding enabled");
+    }
+
+    // --- Resolver unit coverage ---
+    {
+        PlanStep e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+        }));
+        std::string err;
+        auto lit = ESO::resolveEffectiveOperations(e1, {}, false, err);
+        expect(err.empty() && lit.operations.size() == 1, "resolver literals with bind off");
+        expect(!lit.used_binding, "literal resolve does not mark used_binding");
+        expect(lit.operand_resolution[0]["source_kind"] == ESO::kKindGoalLiteral,
+               "literal source_kind is goal_literal");
+    }
+    {
+        PlanStep e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+        }));
+        nlohmann::json e1_result = {
+            {"status", "success"},
+            {"goal_plan_authorization", {{"authorized", true}, {"policy", "evaluate_only"}}},
+            {"data",
+             {{"kind", "framework_computation"},
+              {"ops",
+               nlohmann::json::array(
+                   {{{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}, {"result", 84}}})}}},
+            {"operand_resolution",
+             nlohmann::json::array(
+                 {{{"op_id", "product"},
+                   {"arg_index", 0},
+                   {"source_kind", ESO::kKindGoalLiteral},
+                   {"lineage", nlohmann::json::array(
+                                   {{{"source_kind", ESO::kKindGoalLiteral}}})}}})},
+        };
+        ESO::PriorStepView prior;
+        prior.step_id = "e1";
+        prior.step_type = static_cast<int>(StepType::TOOL);
+        prior.tool_name = "evaluate";
+        prior.result = e1_result;
+
+        PlanStep e2 = evaluateOps("e2", {"e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        std::string err;
+        auto resolved = ESO::resolveEffectiveOperations(e2, {prior}, true, err);
+        expect(err.empty(), "resolver framework_op chain succeeds");
+        expect(resolved.used_binding, "chain marks used_binding");
+        expect(resolved.operations[0]["args"][0] == 84, "resolved arg is prior result");
+        expect(resolved.operand_resolution[0]["source_kind"] == ESO::kKindFrameworkVerified,
+               "framework source_kind");
+        expect(resolved.operand_resolution[0]["lineage"].is_array()
+                   && !resolved.operand_resolution[0]["lineage"].empty(),
+               "lineage preserved through chain");
+        expect(!resolved.inputs_include_model_extracted,
+               "4b.1 chain does not mark model_extracted");
+    }
+    {
+        PlanStep e2 = evaluateOps("e2", {"e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        std::string err;
+        auto missing = ESO::resolveEffectiveOperations(e2, {}, true, err);
+        expect(!err.empty() && missing.operations.empty(),
+               "resolver fails closed on missing prior");
+    }
+    {
+        PlanStep e2 = evaluateOps("e2", {"e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "missing"), 84})},
+             {"id", "equality"}},
+        }));
+        ESO::PriorStepView prior;
+        prior.step_id = "e1";
+        prior.step_type = static_cast<int>(StepType::TOOL);
+        prior.tool_name = "evaluate";
+        prior.result = {
+            {"status", "success"},
+            {"goal_plan_authorization", {{"authorized", true}, {"policy", "evaluate_only"}}},
+            {"data",
+             {{"kind", "framework_computation"},
+              {"ops",
+               nlohmann::json::array(
+                   {{{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}, {"result", 84}}})}}},
+        };
+        std::string err;
+        auto miss = ESO::resolveEffectiveOperations(e2, {prior}, true, err);
+        expect(!err.empty() && err.find("not found") != std::string::npos,
+               "resolver fails on missing op_id");
+        expect(miss.operations.empty(), "missing op_id yields empty ops");
+    }
+    {
+        PlanStep e2 = evaluateOps("e2", {"e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        ESO::PriorStepView prior;
+        prior.step_id = "e1";
+        prior.step_type = static_cast<int>(StepType::TOOL);
+        prior.tool_name = "evaluate";
+        prior.result = {
+            {"status", "success"},
+            {"goal_plan_authorization", {{"authorized", true}, {"policy", "evaluate_only"}}},
+            {"data",
+             {{"kind", "framework_computation"},
+              {"ops",
+               nlohmann::json::array({
+                   {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}, {"result", 84}},
+                   {{"op", "add"}, {"args", {1, 1}}, {"id", "product"}, {"result", 2}},
+               })}}},
+        };
+        std::string err;
+        auto amb = ESO::resolveEffectiveOperations(e2, {prior}, true, err);
+        expect(!err.empty() && err.find("ambiguous") != std::string::npos,
+               "resolver fails on ambiguous op_id");
+        expect(amb.operations.empty(), "ambiguous op_id yields empty ops");
+    }
+    {
+        PlanStep e2 = evaluateOps("e2", {"e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        ESO::PriorStepView prior;
+        prior.step_id = "e1";
+        prior.step_type = static_cast<int>(StepType::TOOL);
+        prior.tool_name = "evaluate";
+        prior.result = {
+            {"status", "success"},
+            {"data",
+             {{"kind", "framework_computation"},
+              {"ops",
+               nlohmann::json::array(
+                   {{{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}, {"result", 84}}})}}},
+        };
+        std::string err;
+        auto unauth = ESO::resolveEffectiveOperations(e2, {prior}, true, err);
+        expect(!err.empty() && err.find("authorization") != std::string::npos,
+               "resolver rejects unauthorized source");
+        expect(unauth.operations.empty(), "unauthorized source yields empty ops");
+    }
+    {
+        PlanStep e2 = evaluateOps("e2", {"bridge"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("bridge", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        ESO::PriorStepView prior;
+        prior.step_id = "bridge";
+        prior.step_type = static_cast<int>(StepType::LLM);
+        prior.tool_name = "";
+        prior.result = {{"status", "success"}, {"data", {{"response", "84"}}}};
+        std::string err;
+        auto wrong = ESO::resolveEffectiveOperations(e2, {prior}, true, err);
+        expect(!err.empty(), "resolver rejects non-evaluate source");
+        expect(wrong.operations.empty(), "non-evaluate source yields empty ops");
+    }
+    {
+        PlanStep e2 = evaluateOps("e2", {"e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        ESO::PriorStepView prior;
+        prior.step_id = "e1";
+        prior.step_type = static_cast<int>(StepType::TOOL);
+        prior.tool_name = "evaluate";
+        prior.result = {
+            {"status", "success"},
+            {"goal_plan_authorization", {{"authorized", true}, {"policy", "evaluate_only"}}},
+            {"data",
+             {{"kind", "framework_computation"},
+              {"ops",
+               nlohmann::json::array({{{"op", "mul"},
+                                       {"args", {12, 7}},
+                                       {"id", "product"},
+                                       {"result", "eighty-four"}}})}}},
+        };
+        std::string err;
+        auto badType = ESO::resolveEffectiveOperations(e2, {prior}, true, err);
+        expect(!err.empty() && err.find("number or boolean") != std::string::npos,
+               "resolver rejects invalid result type");
+        expect(badType.operations.empty(), "invalid type yields empty ops");
+    }
+    {
+        PlanStep e2 = evaluateOps("e2", {"e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        ESO::PriorStepView prior;
+        prior.step_id = "e1";
+        prior.step_type = static_cast<int>(StepType::TOOL);
+        prior.tool_name = "evaluate";
+        prior.result = {
+            {"status", "success"},
+            {"goal_plan_authorization", {{"authorized", true}, {"policy", "evaluate_only"}}},
+            {"data",
+             {{"kind", "framework_computation"},
+              {"ops",
+               nlohmann::json::array(
+                   {{{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}, {"result", 84}}})}}},
+        };
+        std::string err;
+        auto disabled = ESO::resolveEffectiveOperations(e2, {prior}, false, err);
+        expect(!err.empty() && err.find("disabled") != std::string::npos,
+               "resolver fails closed when binding disabled");
+        expect(disabled.operations.empty(), "bind-off ref yields empty ops");
+    }
+
+    // --- Workflow E2E: chained evaluate with provenance + EvaluateTool sees literals ---
+    {
+        const auto root =
+            std::filesystem::temp_directory_path() / "thoth_evaluate_operand_binding_tests";
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+
+        Config config;
+        config.allow_evaluate_tool_in_plans = true;
+        config.allow_evaluate_operand_binding = true;
+        auto registry = std::make_shared<ToolRegistry>();
+        auto metrics =
+            std::make_shared<Thoth::StepMetricsRepository>((root / "metrics.db").string());
+        Thoth::WorkflowEngine engine(registry, nullptr, nullptr, metrics);
+        engine.setConfig(&config);
+
+        PlanStep e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+        }));
+        // Nest under args the way production payloads often do.
+        e1.payload = {{"tool", "evaluate"},
+                      {"args",
+                       {{"operations",
+                         nlohmann::json::array(
+                             {{{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}}})}}}};
+
+        const auto e1Result = engine.executeStep(e1, "4b1-chain");
+        expect(e1Result.success, "E2E e1 literal evaluate succeeds");
+        expect(e1Result.data.contains("operand_resolution"),
+               "E2E e1 stamps operand_resolution");
+        expect(e1Result.data.value("operand_binding_used", true) == false,
+               "E2E e1 literal path does not mark binding used");
+
+        PlanStep e2 = evaluateOps("e2", {"e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 84})},
+             {"id", "equality"}},
+        }));
+        e2.payload = {
+            {"tool", "evaluate"},
+            {"args",
+             {{"operations",
+               nlohmann::json::array({{{"op", "eq"},
+                                       {"args",
+                                        nlohmann::json::array(
+                                            {frameworkRef("e1", "product"), 84})},
+                                       {"id", "equality"}}})}}}};
+
+        Thoth::StepExecutionContext ctx;
+        ctx.prior_steps = {workflowPrior(e1, e1Result)};
+        const auto e2Result = engine.executeStep(e2, "4b1-chain", ctx);
+        expect(e2Result.success, "E2E e2 framework_op evaluate succeeds");
+        expect(e2Result.data.contains("operand_resolution"),
+               "E2E e2 stamps operand_resolution");
+        expect(e2Result.data.value("operand_binding_used", false),
+               "E2E e2 marks operand_binding_used");
+        expect(e2Result.data.contains("data") && e2Result.data["data"].contains("ops")
+                   && e2Result.data["data"]["ops"][0]["args"][0] == 84
+                   && e2Result.data["data"]["ops"][0]["result"] == true,
+               "E2E e2 EvaluateTool received resolved literals and compared");
+        expect(e2Result.data["operand_resolution"][0]["source_kind"]
+                   == ESO::kKindFrameworkVerified,
+               "E2E e2 provenance source_kind framework_verified");
+        expect(e2Result.data["operand_resolution"][0].contains("lineage"),
+               "E2E e2 preserves lineage");
+
+        // Resume: re-resolve from persisted SUCCESS prior without re-running e1.
+        const auto e2Resume = engine.executeStep(e2, "4b1-resume", ctx);
+        expect(e2Resume.success, "resume re-resolves framework_op from persisted prior");
+        expect(e2Resume.data.contains("data") && e2Resume.data["data"]["ops"][0]["result"] == true,
+               "resume yields same comparison result");
+    }
+
+    // --- Auth: bind ON but evaluate-in-plans OFF → evaluate still denied ---
+    {
+        const auto root =
+            std::filesystem::temp_directory_path() / "thoth_evaluate_operand_binding_auth";
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+
+        Config config;
+        config.allow_evaluate_tool_in_plans = false;
+        config.allow_evaluate_operand_binding = true;
+        auto registry = std::make_shared<ToolRegistry>();
+        auto metrics =
+            std::make_shared<Thoth::StepMetricsRepository>((root / "metrics.db").string());
+        Thoth::WorkflowEngine engine(registry, nullptr, nullptr, metrics);
+        engine.setConfig(&config);
+
+        PlanStep e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+        }));
+        e1.payload = {{"tool", "evaluate"},
+                      {"args",
+                       {{"operations",
+                         nlohmann::json::array(
+                             {{{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}}})}}}};
+        const auto denied = engine.executeStep(e1, "4b1-auth");
+        expect(!denied.success, "bind-on without evaluate-in-plans still denies evaluate");
+        expect(denied.error_message.find("not authorized") != std::string::npos
+                   || (denied.data.contains("error_message")
+                       && denied.data["error_message"].get<std::string>().find("not authorized")
+                           != std::string::npos),
+               "deny reason mentions not authorized");
+    }
+
+    // --- Direct EvaluateTool remains literal-only (refs rejected by tool) ---
+    {
+        EvaluateTool tool;
+        nlohmann::json withRef = {
+            {"operations",
+             nlohmann::json::array({{{"op", "eq"},
+                                     {"args", nlohmann::json::array({frameworkRef("e1", "product"),
+                                                                     84})},
+                                     {"id", "equality"}}})}};
+        const auto out = tool.execute(withRef);
+        expect(out.value("status", "") == "error",
+               "EvaluateTool rejects framework_op refs (literal-only)");
+    }
+
+    if (g_failures != 0) {
+        std::cerr << g_failures << " Stage 4b.1 evaluate operand binding test(s) failed\n";
+        return 1;
+    }
+    std::cout << "All Stage 4b.1 evaluate operand binding tests passed\n";
+    return 0;
+}

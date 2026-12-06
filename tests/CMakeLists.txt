@@ -148,6 +148,19 @@ set_tests_properties(thoth-evaluate-planner-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-evaluate-operand-binding-tests evaluate_operand_binding_tests.cpp)
+target_include_directories(thoth-evaluate-operand-binding-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-evaluate-operand-binding-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-evaluate-operand-binding-tests COMMAND thoth-evaluate-operand-binding-tests)
+set_tests_properties(thoth-evaluate-operand-binding-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-trajectory-injection-format-tests trajectory_injection_format_tests.cpp)
 target_include_directories(thoth-trajectory-injection-format-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

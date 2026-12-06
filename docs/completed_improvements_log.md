@@ -1,20 +1,30 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-06 (Stage 4a evaluate planner advertising committed locally; not pushed)
+Last updated: 2026-12-06 (Stage 4b.1 evaluate operand binding committed locally; not pushed)
 
 
+
+## 2026-12-06 — Stage 4b.1 evaluate operand binding (prior authorized framework_op)
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4b.2 not started.
+
+**Change:** Shared `EvaluateStepOperands` resolves evaluate operands from Goal literals or prior authorized `framework_op` results only. New default-off `allow_evaluate_operand_binding` / `THOTH_ALLOW_EVALUATE_OPERAND_BINDING`. When binding is ON (with evaluate-in-plans), validator/planner/retry advertise unique op ids and `framework_op` refs (`from_step ∈ depends_on`); `llm_extract` remains rejected. `WorkflowEngine::executeTool(step, context)` resolves before `EvaluateTool` (which stays literal-only), stamps `operand_resolution` / lineage / `operand_binding_used` / `inputs_include_model_extracted` on success, and fail-closes on missing, ambiguous, unauthorized, wrong-tool, or invalid-type sources. Binding OFF preserves Stage 4a literal validator/planner wording and rejects refs at plan time and dispatch. Resolution does not mutate symbolic plan payloads or prior dependency results; restored reference-bearing plans cannot bypass binding authorization when the flag is OFF.
+
+**Verification:** Full `build-debug` with `--parallel 10` BUILD_EXIT=0. Focused suites PASS (`thoth-evaluate-operand-binding-tests`, planner/auth/synthesis/tool). Pre-commit confirmation: non-mutation of plan/prior; bind-OFF restore fail-closed. `ctest -L '^pr$'`: **113/115** (denominator +1 vs Stage 4a **112/114** for `thoth-evaluate-operand-binding-tests`). Failures match previously documented classes: (1) `thoth-core-tests` `testExperienceProvenance` baseline (2 checks); (2) `robustness-suite` C5-06 intermittent `HARNESS_TIMEOUT` (9/10 in that PR run). Neither is linked to Stage 4b.1.
+
+**Not changed:** Stage 4b.2 extraction envelopes, live inference, EGAR, GRAG, production defaults (both evaluate flags remain OFF), chat/Slice C advertising, fixed-evidence containment, Stage 3 delivery filters, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` work.
 
 ## 2026-12-06 — Stage 4a evaluate planner advertising (goal-literal operands)
 
-**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4b not started.
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4b.1 completed separately on 2026-12-06.
 
 **Change:** When `allow_evaluate_tool_in_plans` is ON, plan generation, revision, and retry instructions may emit the sole allowed TOOL `evaluate` with JSON number/boolean operands taken from the Goal text. Built-in EvaluateOnly templates are used (workspace `plan_*.tmpl` bypassed while the flag is ON so stale “Do not emit TOOL” files cannot suppress advertising). Flag OFF preserves prior RETRIEVAL/LLM-only templates and retries. Validator requires literal operands, wires each evaluate step into the nearest subsequent LLM `depends_on` when missing, and after all automatic dependency wiring revalidates unknown `depends_on` and dependency cycles (fail closed). Non-cyclic forward edges remain allowed. Chat, Slice C / `getPromptAdvertisedTools`, Stage 2 dispatch authorization and provenance stamps, Stage 3 delivery, fixed-evidence containment, and other tools are unchanged.
 
-**Limitations retained:** No runtime operand binding from retrieved evidence or prior-step refs (Stage 4b). Corpus Q&A still requires a leading RETRIEVAL. Future custom workspace-only template additions are ignored under EvaluateOnly.
+**Limitations retained (at Stage 4a close):** No runtime operand binding from retrieved evidence or prior-step refs (addressed in Stage 4b.1 for authorized evaluate chains only). Corpus Q&A still requires a leading RETRIEVAL. Future custom workspace-only template additions are ignored under EvaluateOnly.
 
 **Verification:** Full `build-debug` with `--parallel 10` BUILD_EXIT=0. `ctest -L '^pr$'`: **112/114** (denominator +1 vs Stage 3 **112/113** for `thoth-evaluate-planner-tests`). New planner suite PASS (gated templates/retries, dependency wiring, post-wiring cycle rejection for evaluate and preceding-LLM cases, valid repairs, non-cyclic forward edges, chat/Slice C exclusion). Failures match previously documented classes: (1) `thoth-core-tests` `testExperienceProvenance` baseline (2 checks); (2) `robustness-suite` C5-06 intermittent `HARNESS_TIMEOUT` (9/10 in that PR run). Neither is linked to Stage 4a.
 
-**Not changed:** Stage 4b binding, live inference, EGAR, GRAG, production defaults, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` work.
+**Not changed:** Stage 4b.2, live inference, EGAR, GRAG, production defaults, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` work.
 
 ## 2026-12-06 — Stage 3 dependency-scoped evaluate synthesis delivery
 
