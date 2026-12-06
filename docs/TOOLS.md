@@ -351,9 +351,15 @@ in their pull request description.
 
 ---
 
-## Appendix A — `evaluate` (Stage 1, 2026-12-06)
+## Appendix A — `evaluate` (Stage 1–2, 2026-12-06)
 
-**Status**: Implemented and registered in `ToolRegistry`. **Not** advertised in chat tool lists (`PromptFactory::getToolList` / `getPromptAdvertisedTools`) or mid-episode capability tool names. Planner `allow_tool_steps` remains unchanged (still rejects TOOL steps). Stage 2+ dispatch-time authorization and depends_on-aware delivery are **out of scope** for Stage 1.
+**Status**: Implemented and registered in `ToolRegistry`. **Not** advertised in chat tool lists (`PromptFactory::getToolList` / `getPromptAdvertisedTools`) or mid-episode capability tool names. Planner templates still forbid TOOL emission (Stage 4).
+
+**Stage 2 authorization (default OFF):** `Config::allow_evaluate_tool_in_plans` / `THOTH_ALLOW_EVALUATE_TOOL_IN_PLANS=1`.
+
+- **Validator** (`ToolPlanPolicy::EvaluateOnly`): TOOL steps allowed **iff** tool name is exactly `evaluate`, after the first RETRIEVAL; all other tools and NODE rejected. Flag off → `ToolPlanPolicy::None` (reject all TOOL; prior behavior).
+- **Dispatch** (`WorkflowEngine::executeTool`): Mandatory for resumed/revised/hand-built plans. Flag off → deny `evaluate` only (other tools retain prior goal-path behavior). Flag on → evaluate-only (no blanket external tools). Fixed-evidence containment still denies **all** tools first (including `evaluate`).
+- **Chat**: `evaluate` tool calls are always rejected (`evaluate is not available for chat tool calls`). Legitimate chat tools unchanged.
 
 **Name**: `evaluate`  
 **Category**: Utility / framework computation (organizational list historically named `math_eval`)  
@@ -392,11 +398,11 @@ Success `data`:
 
 `result_rendered` is present for numeric arithmetic results only (stable decimal rendering for trajectory/prompt consumers).
 
-### Non-goals (Stage 1)
+### Non-goals (remaining)
 
-- Planner or chat selection / advertising
-- Dispatch-time authorization allowlists
-- Automatic injection into synthesis from `depends_on`
+- Planner advertising / spontaneous `evaluate` emission (Stage 4)
+- Automatic injection into synthesis from `depends_on` (Stage 3)
 - Provenance or document-identity checks
+- Chat execution of `evaluate`
 
 End of Specification.

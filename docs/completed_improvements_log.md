@@ -1,8 +1,22 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-06 (Stage 1 deterministic `evaluate` tool committed locally; not pushed)
+Last updated: 2026-12-06 (Stage 2 evaluate-only goal authorization committed locally; not pushed)
 
 
+
+## 2026-12-06 — Stage 2 evaluate-only goal-plan authorization
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 3 not started.
+
+**Change:** Added default-off `allow_evaluate_tool_in_plans` / `THOTH_ALLOW_EVALUATE_TOOL_IN_PLANS`. Generated and revised plans use `ToolPlanPolicy::None` when off and `EvaluateOnly` when on; the latter accepts only `evaluate` TOOL steps after the first RETRIEVAL and continues to reject all other tools and NODE. Mandatory `WorkflowEngine` dispatch enforcement covers resumed, revised, manually constructed, and legacy plans. Flag off denies `evaluate` while preserving prior non-evaluate goal dispatch; flag on is evaluate-only. Chat rejects unadvertised `evaluate` calls before registry dispatch. Fixed-evidence containment remains first and denies every tool, including `evaluate`.
+
+**Authorization matrix:** Generated/revised plans receive validator plus dispatch enforcement. Resumed/manual/legacy plans receive dispatch enforcement even though they do not re-enter planner validation. Workflow-injected `confirmed` is added only after authorization and is ignored by `EvaluateTool`, so it cannot authorize or alter computation. Existing legitimate chat tools, direct registry use, and flag-off non-evaluate goal execution retain prior behavior.
+
+**Verification:** Full `build-debug` BUILD_EXIT=0. `ctest -L '^pr$'`: **111/112**. New `thoth-evaluate-auth-tests` and existing `thoth-evaluate-tool-tests` PASS; all 16 containment cases PASS. The sole failure is the established `thoth-core-tests` `testExperienceProvenance` baseline failure (2 checks). The previously intermittent robustness C5-06 timeout did not occur.
+
+**Pre-existing limitations retained:** Flag-off manual/legacy non-evaluate goal plans can execute through the existing workflow path. Direct `ToolRegistry::executeTool` is context-free and does not consult the Stage 2 flag. Workflow auto-injection of `confirmed: true` for existing tools predates Stage 2. Stage 2 does not advertise `evaluate`, modify synthesis delivery, or broaden tool authority.
+
+**Not changed:** Planner templates/synthesis prompts, EGAR, GRAG, trajectory schemas, production default configuration, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` work.
 
 ## 2026-12-06 — Stage 1 deterministic `evaluate` tool (registered, not advertised)
 
