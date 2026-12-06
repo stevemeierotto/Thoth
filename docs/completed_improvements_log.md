@@ -1,8 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-02 (mid-episode reasoning checkpoint Option A committed locally; not pushed)
+Last updated: 2026-12-06 (Stage 1 deterministic `evaluate` tool committed locally; not pushed)
 
 
+
+## 2026-12-06 — Stage 1 deterministic `evaluate` tool (registered, not advertised)
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 2 not started.
+
+**Problem:** Framework lacked a side-effect-free, deterministic computation surface for arithmetic, numeric comparison, and Boolean checks. LLM-invented intermediates remain unreliable for exact relations (e.g. equality / factor checks).
+
+**Change (engine / `basic_agent`):** New `EvaluateTool` (`evaluate`) on `ITool` / `ToolRegistry`: bounded batch (max 32) of `add|sub|mul|div|eq|ne|lt|le|gt|ge|and|or|not`; atomic failure; IEEE-754 double with exact equality; reject NaN/Inf, div0, overflow. Success payload `kind=framework_computation` with verification-scope disclaimer. `getPromptAdvertisedTools` / `isPromptAdvertised` exclude `evaluate` from `PromptFactory::getToolList` and mid-episode capability tool names. Planner `allow_tool_steps` unchanged.
+
+**Change (parent):** `thoth-evaluate-tool-tests`; `docs/TOOLS.md` Appendix A.
+
+**Verification:** Full `build-debug` BUILD_EXIT=0. `ctest -L '^pr$'`: **109/111**. New evaluate suite PASS. Failures match the established accepted baseline (denominator +1 for the new evaluate target vs prior **108/110**): (1) `thoth-core-tests` — `testExperienceProvenance` (2 checks under the CTest isolated wrapper); (2) `robustness-suite` C5-06 intermittent `HARNESS_TIMEOUT` (9/10 in that PR run). Neither failure is linked to Stage 1.
+
+**Outstanding (Stage 2+):** Prompt/capability **advertisement** is filtered; **dispatch-time execution authorization** is not. `evaluate` remains executable via `ToolRegistry::executeTool` / workflow if invoked. Mandatory dispatch allowlisting and depends_on-aware delivery deferred.
+
+**Not changed:** Planner TOOL rejection defaults, chat behavior beyond advertise filter, EGAR, GRAG, production config. Unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` work preserved.
 
 ## 2026-12-02 — Mid-episode reasoning checkpoint (Option A, trajectory-native)
 

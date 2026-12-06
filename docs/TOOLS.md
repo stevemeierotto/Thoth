@@ -349,4 +349,54 @@ All new tools must reference:
 
 in their pull request description.
 
+---
+
+## Appendix A — `evaluate` (Stage 1, 2026-12-06)
+
+**Status**: Implemented and registered in `ToolRegistry`. **Not** advertised in chat tool lists (`PromptFactory::getToolList` / `getPromptAdvertisedTools`) or mid-episode capability tool names. Planner `allow_tool_steps` remains unchanged (still rejects TOOL steps). Stage 2+ dispatch-time authorization and depends_on-aware delivery are **out of scope** for Stage 1.
+
+**Name**: `evaluate`  
+**Category**: Utility / framework computation (organizational list historically named `math_eval`)  
+**Confirmation**: none (`requires_confirmation() == false`)  
+**Side effects**: none
+
+### Contract
+
+Input:
+
+```json
+{
+  "operations": [
+    { "op": "add|sub|mul|div|eq|ne|lt|le|gt|ge|and|or|not", "args": [...], "id": "optional" }
+  ]
+}
+```
+
+- Max **32** operations per call.
+- Batch is **atomic**: any invalid operation fails the entire call with `status=error` (no partial success payload).
+- Arithmetic/compare ops require exactly **2** JSON numbers (finite; NaN/Inf rejected).
+- `and` / `or` require exactly **2** JSON booleans; `not` requires exactly **1** JSON boolean. No truthiness coercion from numbers/strings.
+- Division by zero → error. Non-finite IEEE-754 results (overflow) → error.
+- Floating-point: IEEE-754 **double**; equality (`eq`/`ne`) is exact binary equality, not a tolerance band. Callers must not treat results as domain/provenance verification.
+
+Success `data`:
+
+```json
+{
+  "kind": "framework_computation",
+  "verification_scope": "arithmetic_comparison_boolean_only",
+  "disclaimer": "<provenance/domain disclaimer>",
+  "ops": [ { "op": "...", "args": [...], "result": ..., "result_rendered": "..." } ]
+}
+```
+
+`result_rendered` is present for numeric arithmetic results only (stable decimal rendering for trajectory/prompt consumers).
+
+### Non-goals (Stage 1)
+
+- Planner or chat selection / advertising
+- Dispatch-time authorization allowlists
+- Automatic injection into synthesis from `depends_on`
+- Provenance or document-identity checks
+
 End of Specification.
