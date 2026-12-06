@@ -351,15 +351,16 @@ in their pull request description.
 
 ---
 
-## Appendix A — `evaluate` (Stage 1–2, 2026-12-06)
+## Appendix A — `evaluate` (Stage 1–4a, 2026-12-06)
 
-**Status**: Implemented and registered in `ToolRegistry`. **Not** advertised in chat tool lists (`PromptFactory::getToolList` / `getPromptAdvertisedTools`) or mid-episode capability tool names. Planner templates still forbid TOOL emission (Stage 4).
+**Status**: Implemented and registered in `ToolRegistry`. **Not** advertised in chat tool lists (`PromptFactory::getToolList` / `getPromptAdvertisedTools`) or Slice C / mid-episode capability tool names. When `allow_evaluate_tool_in_plans` is ON, planner generation/revision/retry may emit `evaluate` with goal-literal operands (Stage 4a). Flag OFF preserves RETRIEVAL/LLM-only planner templates.
 
 **Stage 2 authorization (default OFF):** `Config::allow_evaluate_tool_in_plans` / `THOTH_ALLOW_EVALUATE_TOOL_IN_PLANS=1`.
 
-- **Validator** (`ToolPlanPolicy::EvaluateOnly`): TOOL steps allowed **iff** tool name is exactly `evaluate`, after the first RETRIEVAL; all other tools and NODE rejected. Flag off → `ToolPlanPolicy::None` (reject all TOOL; prior behavior).
+- **Validator** (`ToolPlanPolicy::EvaluateOnly`): TOOL steps allowed **iff** tool name is exactly `evaluate`, after the first RETRIEVAL; all other tools and NODE rejected. Flag off → `ToolPlanPolicy::None` (reject all TOOL; prior behavior). Stage 4a also requires literal JSON number/boolean operands and wires each evaluate step into the nearest subsequent LLM `depends_on` when missing. After all automatic dependency wiring (including empty-LLM preceding repair), unknown `depends_on` and dependency cycles are revalidated and fail closed; non-cyclic forward edges remain allowed.
 - **Dispatch** (`WorkflowEngine::executeTool`): Mandatory for resumed/revised/hand-built plans. Flag off → deny `evaluate` only (other tools retain prior goal-path behavior). Flag on → evaluate-only (no blanket external tools). Fixed-evidence containment still denies **all** tools first (including `evaluate`).
 - **Chat**: `evaluate` tool calls are always rejected (`evaluate is not available for chat tool calls`). Legitimate chat tools unchanged.
+- **Planner (Stage 4a):** Flag ON swaps built-in EvaluateOnly generation/revision rules and schema (and gated retry text). Operands must already appear as numbers/booleans in the Goal; no runtime binding from retrieval.
 
 **Name**: `evaluate`  
 **Category**: Utility / framework computation (organizational list historically named `math_eval`)  
@@ -400,9 +401,11 @@ Success `data`:
 
 ### Non-goals (remaining)
 
-- Planner advertising / spontaneous `evaluate` emission (Stage 4)
-- Provenance or document-identity checks
+- Runtime operand binding from retrieved evidence or prior-step refs (Stage 4b)
+- Provenance or document-identity checks on operands
 - Chat execution of `evaluate`
+- Slice C / mid-episode capability advertising of `evaluate`
+- Advertising or authorizing any TOOL other than `evaluate`
 
 ### Stage 3 synthesis delivery
 
@@ -425,5 +428,22 @@ budget—the synthesis prompt remains byte-identical to the existing no-computat
 path. Retrieved evidence remains first-priority and is never reduced for compute.
 This delivery verifies only the stated operation on caller-supplied operands; it
 does not verify operand provenance, document identity, or domain interpretation.
+
+### Stage 4a planner selection (goal-literal operands)
+
+When `allow_evaluate_tool_in_plans` is enabled, plan generation, revision, and
+retry instructions may emit a single allowed TOOL — `evaluate` — whose
+`operations[].args` are JSON numbers or booleans taken from the Goal text.
+Corpus Q&A shape is unchanged (leading RETRIEVAL required). The consuming LLM
+must list the evaluate `step_id` in `depends_on` (validator repairs a missing
+link to the nearest subsequent LLM). Flag OFF keeps prior “Do not emit TOOL”
+templates and retries.
+
+**Limitations:** Stage 4a does not resolve operands from retrieved documents,
+prior-step results, or placeholders. Quantities known only after retrieval remain
+out of scope (Stage 4b). Chat, Slice C capability lists, EGAR, and other tools
+are unchanged. Workspace `plan_generation.tmpl` / `plan_revision.tmpl` files are
+bypassed while EvaluateOnly is active so stale RETRIEVAL/LLM-only files cannot
+suppress evaluate advertising.
 
 End of Specification.

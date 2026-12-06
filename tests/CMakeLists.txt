@@ -135,6 +135,19 @@ set_tests_properties(thoth-synthesis-computation-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-evaluate-planner-tests evaluate_planner_tests.cpp)
+target_include_directories(thoth-evaluate-planner-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-evaluate-planner-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-evaluate-planner-tests COMMAND thoth-evaluate-planner-tests)
+set_tests_properties(thoth-evaluate-planner-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-trajectory-injection-format-tests trajectory_injection_format_tests.cpp)
 target_include_directories(thoth-trajectory-injection-format-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

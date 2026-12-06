@@ -1,12 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-06 (Stage 3 evaluate synthesis delivery committed locally; not pushed)
+Last updated: 2026-12-06 (Stage 4a evaluate planner advertising committed locally; not pushed)
 
 
+
+## 2026-12-06 — Stage 4a evaluate planner advertising (goal-literal operands)
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4b not started.
+
+**Change:** When `allow_evaluate_tool_in_plans` is ON, plan generation, revision, and retry instructions may emit the sole allowed TOOL `evaluate` with JSON number/boolean operands taken from the Goal text. Built-in EvaluateOnly templates are used (workspace `plan_*.tmpl` bypassed while the flag is ON so stale “Do not emit TOOL” files cannot suppress advertising). Flag OFF preserves prior RETRIEVAL/LLM-only templates and retries. Validator requires literal operands, wires each evaluate step into the nearest subsequent LLM `depends_on` when missing, and after all automatic dependency wiring revalidates unknown `depends_on` and dependency cycles (fail closed). Non-cyclic forward edges remain allowed. Chat, Slice C / `getPromptAdvertisedTools`, Stage 2 dispatch authorization and provenance stamps, Stage 3 delivery, fixed-evidence containment, and other tools are unchanged.
+
+**Limitations retained:** No runtime operand binding from retrieved evidence or prior-step refs (Stage 4b). Corpus Q&A still requires a leading RETRIEVAL. Future custom workspace-only template additions are ignored under EvaluateOnly.
+
+**Verification:** Full `build-debug` with `--parallel 10` BUILD_EXIT=0. `ctest -L '^pr$'`: **112/114** (denominator +1 vs Stage 3 **112/113** for `thoth-evaluate-planner-tests`). New planner suite PASS (gated templates/retries, dependency wiring, post-wiring cycle rejection for evaluate and preceding-LLM cases, valid repairs, non-cyclic forward edges, chat/Slice C exclusion). Failures match previously documented classes: (1) `thoth-core-tests` `testExperienceProvenance` baseline (2 checks); (2) `robustness-suite` C5-06 intermittent `HARNESS_TIMEOUT` (9/10 in that PR run). Neither is linked to Stage 4a.
+
+**Not changed:** Stage 4b binding, live inference, EGAR, GRAG, production defaults, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` work.
 
 ## 2026-12-06 — Stage 3 dependency-scoped evaluate synthesis delivery
 
-**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4 not started.
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4a completed separately on 2026-12-06.
 
 **Change:** Successful `evaluate` results authorized by Stage 2 goal-plan dispatch are delivered into LLM synthesis only when the evaluate step is in the consumer's transitive `depends_on` closure. `PriorStepContext` carries `depends_on` and resolved `tool_name`. `WorkflowEngine` stamps durable `goal_plan_authorization={authorized:true,policy:evaluate_only}` on successful evaluate-only dispatch; delivery requires that stamp plus `kind=framework_computation`, `tool_name=evaluate`, and SUCCESS. Whole records are atomic under `synthesis_max_context_chars` (`full` or `omitted`, never truncated). Prompt order remains evidence → verified computations → provisional intermediates. Absent applicable compute (or all omitted for budget), the synthesis prompt is byte-identical to the prior no-computation path. Evidence budget is never reduced for compute.
 
