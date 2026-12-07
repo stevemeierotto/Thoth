@@ -276,6 +276,75 @@ int main() {
         const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
         expect(!v.valid, "validator requires op ids when binding enabled");
     }
+    // --- Plan-time framework_op source must be evaluate TOOL with existing unique op_id ---
+    {
+        Plan plan;
+        plan.plan_id = "4b1-fop-llm-source";
+        plan.goal = "g";
+        auto e2 = evaluateOps("evaluate-result", {"r1", "double-allotment"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("double-allotment", "doubled"), 108})},
+             {"id", "matches"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), llm("double-allotment", {"r1"}), e2,
+                      llm("s1", {"r1", "double-allotment", "evaluate-result"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid, "validator rejects framework_op from LLM source step");
+        expect(v.reason.find("not an evaluate TOOL") != std::string::npos,
+               "LLM-source rejection reason");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-fop-retrieval-source";
+        plan.goal = "g";
+        auto e2 = evaluateOps("e2", {"r1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("r1", "product"), 1})},
+             {"id", "bad"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e2, llm("s1", {"r1", "e2"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid, "validator rejects framework_op from RETRIEVAL source");
+        expect(v.reason.find("not an evaluate TOOL") != std::string::npos,
+               "RETRIEVAL-source rejection reason");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-fop-missing-op-id";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+        }));
+        auto e2 = evaluateOps("e2", {"r1", "e1"}, nlohmann::json::array({
+            {{"op", "eq"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "missing_id"), 84})},
+             {"id", "equality"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, e2, llm("s1", {"r1", "e1", "e2"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid, "validator rejects framework_op op_id absent from source payload");
+        expect(v.reason.find("not found") != std::string::npos
+                   || v.reason.find("missing_id") != std::string::npos,
+               "missing source op_id reason");
+    }
+    {
+        // Positive: binding ON still accepts evaluate→evaluate with declared op_id
+        Plan plan;
+        plan.plan_id = "4b1-fop-source-ok";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+            {{"op", "add"}, {"args", {1, 2}}, {"id", "sum"}},
+        }));
+        auto e2 = evaluateOps("e2", {"r1", "e1"}, nlohmann::json::array({
+            {{"op", "ge"},
+             {"args", nlohmann::json::array({frameworkRef("e1", "product"), 90})},
+             {"id", "meets_floor"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, e2, llm("s1", {"r1", "e1", "e2"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(v.valid, "validator accepts framework_op to evaluate source with existing op_id");
+    }
 
     // --- Resolver unit coverage ---
     {

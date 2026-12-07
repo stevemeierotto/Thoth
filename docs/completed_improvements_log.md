@@ -1,8 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-07 (Stage 4b.1 A1–A3 planner Schema-retry / binding-example repair committed locally; not pushed)
+Last updated: 2026-12-07 (Stage 4b.1 P0 plan-time framework_op source validation committed locally; not pushed)
 
 
+
+## 2026-12-07 — Stage 4b.1 P0 plan-time framework_op source and op_id validation
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4b.2 not started. Both sealed Stage 4b.1 pilots preserved. Intra-batch `batch_op` not implemented.
+
+**Change:** When operand binding is ON, plan-time `validateEvaluateOperandFields` requires each `framework_op` `from_step` to exist in the plan, to be an evaluate TOOL (`isEvaluateToolStep`), and to declare the referenced `op_id` uniquely in that source’s payload operations (`findOpById`). Closes the gap where LLM/RETRIEVAL sources could validate then fail only at runtime (repair-repeat E4B1-04/B class). Runtime authorization, `depends_on` membership, bind-OFF literal-only behavior, EvaluateTool literal-only execution, and Stage 3 delivery are unchanged.
+
+**Verification:** Focused `thoth-evaluate-operand-binding-tests` PASS (LLM/RETRIEVAL source negatives, missing op_id negative, evaluate→evaluate positive). Full `build-debug` with `--parallel 10` BUILD_EXIT=0. `ctest -L '^pr$'`: **113/115**. Failures match the documented baseline: (1) `thoth-core-tests` `testExperienceProvenance`; (2) `robustness-suite` C5-06 intermittent `HARNESS_TIMEOUT`.
+
+**Not changed:** Planner prompts, `batch_op` / intra-batch refs, live inference, Stage 4b.2, sealed pilot archives, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` paths.
 
 ## 2026-12-07 — Stage 4b.1 A1–A3 planner Schema-retry and binding-example repair
 

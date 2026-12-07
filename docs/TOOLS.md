@@ -359,7 +359,7 @@ in their pull request description.
 
 **Stage 4b.1 operand binding (default OFF):** `Config::allow_evaluate_operand_binding` / `THOTH_ALLOW_EVALUATE_OPERAND_BINDING=1`. Requires evaluate-in-plans for planner advertising; dispatch still denies `evaluate` when evaluate-in-plans is OFF even if binding is ON.
 
-- **Validator** (`ToolPlanPolicy::EvaluateOnly`): TOOL steps allowed **iff** tool name is exactly `evaluate`, after the first RETRIEVAL; all other tools and NODE rejected. Flag off → `ToolPlanPolicy::None` (reject all TOOL; prior behavior). Stage 4a requires literal JSON number/boolean operands and wires each evaluate step into the nearest subsequent LLM `depends_on` when missing. Stage 4b.1 (binding ON) additionally accepts `framework_op` refs `{from_step, kind, op_id, field:"result"}` with `from_step ∈ depends_on`, unique nonempty operation `id`s, and rejects `llm_extract` / unknown kinds. After all automatic dependency wiring (including empty-LLM preceding repair), unknown `depends_on` and dependency cycles are revalidated and fail closed; non-cyclic forward edges remain allowed.
+- **Validator** (`ToolPlanPolicy::EvaluateOnly`): TOOL steps allowed **iff** tool name is exactly `evaluate`, after the first RETRIEVAL; all other tools and NODE rejected. Flag off → `ToolPlanPolicy::None` (reject all TOOL; prior behavior). Stage 4a requires literal JSON number/boolean operands and wires each evaluate step into the nearest subsequent LLM `depends_on` when missing. Stage 4b.1 (binding ON) additionally accepts `framework_op` refs `{from_step, kind, op_id, field:"result"}` with `from_step ∈ depends_on`, unique nonempty operation `id`s, and rejects `llm_extract` / unknown kinds. Plan-time also requires `from_step` to be an evaluate TOOL whose payload declares the referenced `op_id` (unique via `findOpById`); LLM/RETRIEVAL/other sources fail closed before dispatch. After all automatic dependency wiring (including empty-LLM preceding repair), unknown `depends_on` and dependency cycles are revalidated and fail closed; non-cyclic forward edges remain allowed.
 - **Dispatch** (`WorkflowEngine::executeTool`): Mandatory for resumed/revised/hand-built plans. Flag off → deny `evaluate` only (other tools retain prior goal-path behavior). Flag on → evaluate-only (no blanket external tools). Fixed-evidence containment still denies **all** tools first (including `evaluate`). When binding is ON, `EvaluateStepOperands` resolves refs against successful authorized prior evaluate results before `EvaluateTool` runs; `EvaluateTool` remains literal-only. Fail-closed on missing/unauthorized/ambiguous/invalid sources. Successful results stamp `operand_resolution` (+ lineage) and `operand_binding_used` / `inputs_include_model_extracted`.
 - **Chat**: `evaluate` tool calls are always rejected (`evaluate is not available for chat tool calls`). Legitimate chat tools unchanged.
 - **Planner (Stage 4a / 4b.1):** Evaluate-in-plans ON swaps built-in EvaluateOnly generation/revision rules and schema (and gated retry text). Binding OFF keeps Stage 4a literal-only wording on generation, revision, Length retry, and Schema retry. Binding ON advertises `framework_op` refs and unique op ids on those same paths (Schema retry must not fall back to literal-only); still no RETRIEVAL numeric bind and no `llm_extract` (Stage 4b.2). Binding templates illustrate a chain that needs a prior result against an independent Goal threshold (not a verify-against-derived-literal example).
@@ -446,12 +446,15 @@ templates and retries.
 When both `allow_evaluate_tool_in_plans` and `allow_evaluate_operand_binding`
 are enabled, evaluate operands may be Goal literals **or** `framework_op` refs
 to a prior evaluate step’s `ops[].result` (unique `op_id`, explicit `depends_on`,
-authorized SUCCESS source, strict number/boolean types). Planner generation,
-revision, Length retry, and Schema retry share that operand policy. Binding
-templates show a computation chain against an independent Goal threshold and
-discourage unnecessary verification of a derived literal. Runtime resolution is
-fail-closed; lineage is stamped on `operand_resolution` and re-resolved on
-resume. Binding OFF preserves Stage 4a literal validator/planner wording.
+authorized SUCCESS source, strict number/boolean types). Plan-time validation
+requires the `from_step` source to be an evaluate TOOL that declares that
+`op_id` in its payload; runtime still re-checks authorization and SUCCESS.
+Planner generation, revision, Length retry, and Schema retry share the binding
+operand policy. Binding templates show a computation chain against an
+independent Goal threshold and discourage unnecessary verification of a derived
+literal. Runtime resolution is fail-closed; lineage is stamped on
+`operand_resolution` and re-resolved on resume. Binding OFF preserves Stage 4a
+literal validator/planner wording.
 
 **Limitations:** Stage 4b.1 does not resolve operands from retrieved documents,
 LLM extraction envelopes, or placeholders (`llm_extract` is Stage 4b.2). Chat,
