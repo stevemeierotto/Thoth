@@ -80,6 +80,14 @@ nlohmann::json frameworkRef(const std::string& from_step, const std::string& op_
     };
 }
 
+nlohmann::json batchRef(const std::string& op_id) {
+    return {
+        {"kind", "batch_op"},
+        {"op_id", op_id},
+        {"field", "result"},
+    };
+}
+
 Thoth::PriorStepContext workflowPrior(const PlanStep& step, const Thoth::StepResult& result) {
     Thoth::PriorStepContext prior;
     prior.step_id = step.step_id;
@@ -664,7 +672,7 @@ int main() {
                "deny reason mentions not authorized");
     }
 
-    // --- Direct EvaluateTool remains literal-only (refs rejected by tool) ---
+    // --- Direct EvaluateTool: framework_op still rejected; batch_op single-pass OK ---
     {
         EvaluateTool tool;
         nlohmann::json withRef = {
@@ -675,7 +683,252 @@ int main() {
                                      {"id", "equality"}}})}};
         const auto out = tool.execute(withRef);
         expect(out.value("status", "") == "error",
-               "EvaluateTool rejects framework_op refs (literal-only)");
+               "EvaluateTool rejects framework_op refs (cross-step only via resolver)");
+    }
+
+    // --- Named intra-batch batch_op (Stage 1) ---
+    {
+        Plan plan;
+        plan.plan_id = "4b1-batch-ok";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+            {{"op", "ge"},
+             {"args", nlohmann::json::array({batchRef("product"), 90})},
+             {"id", "meets_floor"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, llm("s1", {"r1", "e1"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(v.valid, "validator accepts named batch_op to earlier op_id");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-batch-forward";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "ge"},
+             {"args", nlohmann::json::array({batchRef("product"), 90})},
+             {"id", "meets_floor"}},
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, llm("s1", {"r1", "e1"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid && v.reason.find("earlier") != std::string::npos,
+               "validator rejects forward batch_op");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-batch-dup";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "add"}, {"args", {1, 2}}, {"id", "x"}},
+            {{"op", "mul"}, {"args", {3, 4}}, {"id", "x"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, llm("s1", {"r1", "e1"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid && v.reason.find("duplicate") != std::string::npos,
+               "validator rejects duplicate operation ids");
+    }
+    {
+        Plan plan;
+        plan.plan_id = "4b1-batch-missing";
+        plan.goal = "g";
+        auto e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "add"}, {"args", {1, 2}}, {"id", "a"}},
+            {{"op", "mul"},
+             {"args", nlohmann::json::array({batchRef("nope"), 3})},
+             {"id", "b"}},
+        }));
+        plan.steps = {retrieval("r1", "q"), e1, llm("s1", {"r1", "e1"})};
+        const auto v = PlanValidator::validateAndRepair(plan, ToolPlanPolicy::EvaluateOnly, true);
+        expect(!v.valid && v.reason.find("batch_op") != std::string::npos,
+               "validator rejects missing batch_op target");
+    }
+    {
+        PlanStep e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+            {{"op", "ge"},
+             {"args", nlohmann::json::array({batchRef("product"), 90})},
+             {"id", "meets_floor"}},
+        }));
+        std::string err;
+        auto resolved = ESO::resolveEffectiveOperations(e1, {}, true, err);
+        expect(err.empty(), "resolver passes through batch_op");
+        expect(resolved.used_binding, "batch_op marks used_binding");
+        expect(resolved.operations[1]["args"][0].is_object()
+                   && resolved.operations[1]["args"][0]["kind"] == "batch_op",
+               "batch_op not pre-evaluated to literal in resolver");
+        expect(resolved.operand_resolution[2]["source_kind"] == ESO::kKindIntraBatch,
+               "batch_op provenance source_kind intra_batch");
+    }
+    {
+        PlanStep e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+            {{"op", "ge"},
+             {"args", nlohmann::json::array({batchRef("product"), 90})},
+             {"id", "meets_floor"}},
+        }));
+        std::string err;
+        auto disabled = ESO::resolveEffectiveOperations(e1, {}, false, err);
+        expect(!err.empty() && err.find("disabled") != std::string::npos,
+               "resolver rejects batch_op when binding disabled");
+        expect(disabled.operations.empty(), "bind-off batch_op yields empty ops");
+    }
+    {
+        const auto root =
+            std::filesystem::temp_directory_path() / "thoth_evaluate_batch_op_e2e";
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+
+        Config config;
+        config.allow_evaluate_tool_in_plans = true;
+        config.allow_evaluate_operand_binding = true;
+        auto registry = std::make_shared<ToolRegistry>();
+        auto metrics =
+            std::make_shared<Thoth::StepMetricsRepository>((root / "metrics.db").string());
+        Thoth::WorkflowEngine engine(registry, nullptr, nullptr, metrics);
+        engine.setConfig(&config);
+
+        PlanStep e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "mul"}, {"args", {12, 7}}, {"id", "product"}},
+            {{"op", "ge"},
+             {"args", nlohmann::json::array({batchRef("product"), 80})},
+             {"id", "meets_floor"}},
+        }));
+        const auto result = engine.executeStep(e1, "4b1-batch");
+        expect(result.success, "E2E batch_op evaluate succeeds");
+        expect(result.data.value("operand_binding_used", false),
+               "E2E batch_op marks operand_binding_used");
+        expect(result.data.contains("data") && result.data["data"]["ops"].size() == 2
+                   && result.data["data"]["ops"][0]["result"] == 84
+                   && result.data["data"]["ops"][1]["args"][0] == 84
+                   && result.data["data"]["ops"][1]["result"] == true,
+               "E2E batch_op single-pass results (mul then ge)");
+        expect(result.data.contains("operand_resolution")
+                   && result.data["operand_resolution"].is_array(),
+               "E2E batch_op stamps operand_resolution");
+        bool found_intra = false;
+        for (const auto& entry : result.data["operand_resolution"]) {
+            if (entry.is_object() && entry.value("source_kind", "") == ESO::kKindIntraBatch) {
+                found_intra = true;
+                expect(entry.contains("value") && entry["value"] == 84,
+                       "E2E intra-batch provenance value filled after tool");
+            }
+        }
+        expect(found_intra, "E2E intra-batch provenance present");
+    }
+    {
+        EvaluateTool tool;
+        const auto bypass = tool.execute(nlohmann::json{
+            {"operations",
+             nlohmann::json::array({
+                 {{"op", "add"}, {"args", {1, 2}}, {"id", "a"}},
+                 {{"op", "mul"},
+                  {"args", nlohmann::json::array({batchRef("a"), 3})},
+                  {"id", "b"}},
+             })}});
+        expect(bypass.value("status", "") == "error",
+               "direct EvaluateTool rejects batch_op without allow_intra_batch_refs");
+        expect(bypass.value("error_message", "").find("allow_intra_batch_refs")
+                   != std::string::npos,
+               "bypass denial mentions allow_intra_batch_refs");
+        expect(!bypass.contains("goal_plan_authorization"),
+               "direct bypass failure has no goal_plan_authorization");
+        expect(!bypass["data"].contains("ops"),
+               "direct bypass failure exposes no ops array");
+
+        const auto reg_bypass = ToolRegistry::instance().executeTool(
+            "evaluate",
+            nlohmann::json{
+                {"operations",
+                 nlohmann::json::array({
+                     {{"op", "add"}, {"args", {1, 2}}, {"id", "a"}},
+                     {{"op", "mul"},
+                      {"args", nlohmann::json::array({batchRef("a"), 3})},
+                      {"id", "b"}},
+                 })}});
+        expect(reg_bypass.value("status", "") == "error",
+               "direct registry executeTool cannot bypass default-off batch_op policy");
+
+        const auto ok = tool.execute(nlohmann::json{
+            {"allow_intra_batch_refs", true},
+            {"operations",
+             nlohmann::json::array({
+                 {{"op", "add"}, {"args", {96, 28}}, {"id", "after_in"}},
+                 {{"op", "sub"},
+                  {"args", nlohmann::json::array({batchRef("after_in"), 40})},
+                  {"id", "after_out"}},
+                 {{"op", "div"},
+                  {"args", nlohmann::json::array({batchRef("after_out"), 9})},
+                  {"id", "full_pallets"}},
+             })}});
+        expect(ok.value("status", "") == "success", "EvaluateTool batch_op chain success");
+        expect(ok["data"]["ops"][2]["result"].get<double>() == (84.0 / 9.0),
+               "EvaluateTool batch_op IEEE-754 div 84/9");
+
+        const auto fwd = tool.execute(nlohmann::json{
+            {"allow_intra_batch_refs", true},
+            {"operations",
+             nlohmann::json::array({
+                 {{"op", "mul"},
+                  {"args", nlohmann::json::array({batchRef("later"), 2})},
+                  {"id", "early"}},
+                 {{"op", "add"}, {"args", {1, 1}}, {"id", "later"}},
+             })}});
+        expect(fwd.value("status", "") == "error", "EvaluateTool rejects forward batch_op");
+        expect(!fwd["data"].contains("ops"), "forward failure exposes no partial ops");
+
+        const auto mid_fail = tool.execute(nlohmann::json{
+            {"allow_intra_batch_refs", true},
+            {"operations",
+             nlohmann::json::array({
+                 {{"op", "add"}, {"args", {2, 3}}, {"id", "sum"}},
+                 {{"op", "div"},
+                  {"args", nlohmann::json::array({batchRef("sum"), 0})},
+                  {"id", "boom"}},
+             })}});
+        expect(mid_fail.value("status", "") == "error",
+               "later batch_op failure fails atomically");
+        expect(!mid_fail["data"].contains("ops"),
+               "later failure exposes no partial successful ops");
+        expect(!mid_fail.contains("goal_plan_authorization"),
+               "tool-level failure has no authorization provenance");
+
+        const auto dup = tool.execute(nlohmann::json{
+            {"allow_intra_batch_refs", true},
+            {"operations",
+             nlohmann::json::array({
+                 {{"op", "add"}, {"args", {1, 1}}, {"id", "x"}},
+                 {{"op", "add"}, {"args", {2, 2}}, {"id", "x"}},
+             })}});
+        expect(dup.value("status", "") == "error", "EvaluateTool rejects duplicate ids");
+    }
+    {
+        // Workflow mid-batch failure: no auth stamp / no partial ops delivery.
+        const auto root =
+            std::filesystem::temp_directory_path() / "thoth_evaluate_batch_op_atomic";
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+        Config config;
+        config.allow_evaluate_tool_in_plans = true;
+        config.allow_evaluate_operand_binding = true;
+        auto registry = std::make_shared<ToolRegistry>();
+        auto metrics =
+            std::make_shared<Thoth::StepMetricsRepository>((root / "metrics.db").string());
+        Thoth::WorkflowEngine engine(registry, nullptr, nullptr, metrics);
+        engine.setConfig(&config);
+        PlanStep e1 = evaluateOps("e1", {"r1"}, nlohmann::json::array({
+            {{"op", "add"}, {"args", {2, 3}}, {"id", "sum"}},
+            {{"op", "div"},
+             {"args", nlohmann::json::array({batchRef("sum"), 0})},
+             {"id", "boom"}},
+        }));
+        const auto failed = engine.executeStep(e1, "4b1-batch-atomic");
+        expect(!failed.success, "workflow batch_op mid failure fails step");
+        expect(!failed.data.contains("goal_plan_authorization"),
+               "workflow mid failure does not stamp goal_plan_authorization");
+        expect(!(failed.data.contains("data") && failed.data["data"].contains("ops")),
+               "workflow mid failure does not expose partial ops");
     }
 
     if (g_failures != 0) {

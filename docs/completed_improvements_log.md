@@ -1,8 +1,36 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-07 (Stage 4b.1 P0 plan-time framework_op source validation committed locally; not pushed)
+Last updated: 2026-12-07 (Stage 1 named batch_op committed locally; not pushed)
 
 
+
+## 2026-12-07 — Stage 1 named intra-batch `batch_op` (default-off)
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 2 intent scaffolding and Stage 4b.2 not started. Sealed EIR / Supp-1 archives preserved.
+
+**Change:** Binding-ON evaluate plans may use named intra-batch refs `{kind:batch_op,op_id,field:result}` to earlier ops in the same `operations[]`. Plan-time validation rejects forward/self/unknown/dup targets. Runtime pass-through leaves `batch_op` args for `EvaluateTool`, which resolves them in the same left-to-right IEEE-754 loop (single arithmetic authority). WorkflowEngine sets `allow_intra_batch_refs=true` only when `allow_evaluate_operand_binding` is ON; direct `EvaluateTool` / `ToolRegistry::executeTool` calls without that flag are rejected (default-off policy cannot be bypassed via registry). Atomic batch failure returns empty `data` (no partial `ops`) and does not stamp `goal_plan_authorization`. Cross-step `framework_op` and bind-OFF literal-only paths are unchanged. Production defaults remain OFF.
+
+**Verification:** Focused suites PASS (`thoth-evaluate-operand-binding-tests` incl. registry bypass deny, mid-batch atomicity, literal/`framework_op` non-regression; `thoth-evaluate-tool-tests`; `thoth-evaluate-planner-tests`). Full `build-debug` with `--parallel 10` BUILD_EXIT=0. `ctest -L '^pr$'`: **113/115**. Failures match the documented Stage 4b.1 baseline: (1) `thoth-core-tests` `testExperienceProvenance`; (2) `robustness-suite` C5-06 intermittent `HARNESS_TIMEOUT`.
+
+**Not changed:** Stage 2 scaffolding, Stage 4b.2 / `llm_extract`, live inference, sealed EIR/Supp-1/pilot archives, production defaults, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` paths.
+
+## 2026-12-07 — Offline intent-repr Supp-1 CLOSED
+
+**Status:** Executed, independently reviewed, preserved. Frozen scores unchanged.
+
+**Seal:** `/home/steve/egar_research_sealed/evaluate_intent_repr_offline_supp1_20261207`
+**Review:** Bid usable **2/3**, Bpos **0/3**, Cp **1/3** — named ordered refs preferred.
+**Follow-on (plan only):** `docs/evaluate_intra_batch_named_ops_PLAN.md`
+
+## 2026-12-07 — Offline computational-intent representation experiment v1.0 (EIR) CLOSED
+
+**Status:** Executed, independently reviewed, and preserved. **Not** a production enablement. No Engine/`batch_op`/parser/Stage 4b.2/commits/push/deployment.
+
+**Seal:** `/home/steve/egar_research_sealed/evaluate_intent_repr_offline_v1_20261207`  
+**Result (frozen):** Arm B usable_strict on 01–04 **2/4** vs Arm A **1/4**; tokens **−40.1%**; latency_ms **−80.9%**.  
+**Closeout findings (scores unchanged):** F1 Arm C omits explicit comparison operators; F2 E4B1-02/B `gt` vs `ge` fixture-pass only. E4B1-04/B = mechanical dup-id; E4B1-03/B = semantic false abstain.
+
+**Follow-on (plan only):** `docs/evaluate_intent_repr_offline_supp1/EXPERIMENT_PLAN.md`
 
 ## 2026-12-07 — Stage 4b.1 P0 plan-time framework_op source and op_id validation
 
