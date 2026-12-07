@@ -1,12 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-07 (Stage 1 named batch_op committed locally; not pushed)
+Last updated: 2026-12-07 (Stage 2 intent scaffold committed locally; not pushed)
 
 
+
+## 2026-12-07 — Stage 2 computational intent scaffold (Path A, default-off)
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4b.2 not started. Sealed EIR / Supp-1 / pilot archives preserved.
+
+**Change:** Operator-selected `allow_evaluate_intent_scaffold` / `THOTH_ALLOW_EVALUATE_INTENT_SCAFFOLD` (default OFF; requires evaluate-in-plans). When ON, `create_plan` asks only for a Bid envelope (`abstain` / `operations`); `EvaluateIntentScaffold` builds fixed `retrieve-context` → optional `evaluate-intent` → `synthesize` and reuses `validateAndRepair` / WorkflowEngine auth / synthesis delivery. Ops copied verbatim (no silent repair). Durable `Plan.intent_scaffold` provenance (`compute` | `abstain` | `invalid_fallback`; `structure_source=framework`; `operations_source=model|none`) survives plan_json persistence/recovery, trajectory `plan_initial`, and final trajectory `capture` stamp. Full-plan revision stays EvaluateOnly (not envelope mode), keeps evaluate/binding gates, and retains superseded intent audit when revising a scaffolded plan. Intent OFF preserves full-plan EvaluateOnly and unrestricted RETRIEVAL–LLM investigative planning.
+
+**Pre-commit confirmation:** Persistence/recovery/trajectory capture of `intent_scaffold` PASS; revision auth+binding restrictions PASS; intent-OFF full-plan behavior PASS.
+
+**Verification:** Focused suites PASS (`thoth-evaluate-intent-scaffold-tests`, operand-binding, planner, tool). Full `build-debug` with `--parallel 10` BUILD_EXIT=0. `ctest -L '^pr$'`: **114/116**. Failures match the documented baseline: (1) `thoth-core-tests` `testExperienceProvenance`; (2) `robustness-suite` C5-06 intermittent `HARNESS_TIMEOUT`. Denominator +1 vs Stage 1 for the new intent-scaffold target.
+
+**Not changed:** Stage 4b.2 / `llm_extract`, live inference, production defaults (all evaluate flags remain OFF), sealed archives, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` paths.
 
 ## 2026-12-07 — Stage 1 named intra-batch `batch_op` (default-off)
 
-**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 2 intent scaffolding and Stage 4b.2 not started. Sealed EIR / Supp-1 archives preserved.
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 2 intent scaffolding completed separately on 2026-12-07. Stage 4b.2 not started. Sealed EIR / Supp-1 archives preserved.
 
 **Change:** Binding-ON evaluate plans may use named intra-batch refs `{kind:batch_op,op_id,field:result}` to earlier ops in the same `operations[]`. Plan-time validation rejects forward/self/unknown/dup targets. Runtime pass-through leaves `batch_op` args for `EvaluateTool`, which resolves them in the same left-to-right IEEE-754 loop (single arithmetic authority). WorkflowEngine sets `allow_intra_batch_refs=true` only when `allow_evaluate_operand_binding` is ON; direct `EvaluateTool` / `ToolRegistry::executeTool` calls without that flag are rejected (default-off policy cannot be bypassed via registry). Atomic batch failure returns empty `data` (no partial `ops`) and does not stamp `goal_plan_authorization`. Cross-step `framework_op` and bind-OFF literal-only paths are unchanged. Production defaults remain OFF.
 

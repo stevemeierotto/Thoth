@@ -161,6 +161,19 @@ set_tests_properties(thoth-evaluate-operand-binding-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-evaluate-intent-scaffold-tests evaluate_intent_scaffold_tests.cpp)
+target_include_directories(thoth-evaluate-intent-scaffold-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-evaluate-intent-scaffold-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-evaluate-intent-scaffold-tests COMMAND thoth-evaluate-intent-scaffold-tests)
+set_tests_properties(thoth-evaluate-intent-scaffold-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-trajectory-injection-format-tests trajectory_injection_format_tests.cpp)
 target_include_directories(thoth-trajectory-injection-format-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

@@ -1,6 +1,6 @@
 # Plan — Named intra-batch evaluate ops + deterministic plan scaffolding
 
-**Status:** Stage 1 (named `batch_op` validate+resolve+single-pass tool) **implemented and locally committed** (not pushed). Intent scaffolding and Stage 4b.2 remain unauthorized.
+**Status:** Stage 1 **closed**. Stage 2 Path A intent scaffold **implemented and locally committed** (default OFF; not pushed). Stage 4b.2 remains unauthorized.
 
 ### Stage 1 execution model (resolved before coding)
 
