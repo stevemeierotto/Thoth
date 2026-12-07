@@ -131,6 +131,10 @@ int main() {
             "BASE", "bad", "", Thoth::PlannerFailureClass::Schema, ToolPlanPolicy::EvaluateOnly);
         expect(onRetry.find("evaluate TOOL steps") != std::string::npos,
                "EvaluateOnly schema retry mentions evaluate");
+        expect(onRetry.find("must use literal operands") != std::string::npos,
+               "EvaluateOnly schema retry (binding off) requires literal operands");
+        expect(onRetry.find("framework_op") == std::string::npos,
+               "EvaluateOnly schema retry (binding off) omits framework_op");
         expect(onRetry.find("Do not emit other TOOL or NODE steps") != std::string::npos,
                "EvaluateOnly schema retry forbids other tools");
         expect(onRetry.find("Do not emit TOOL or NODE steps. Do not repeat") == std::string::npos,

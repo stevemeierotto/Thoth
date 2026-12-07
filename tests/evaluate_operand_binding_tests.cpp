@@ -11,6 +11,7 @@
 #include "evaluate_step_operands.h"
 #include "evaluate_tool.h"
 #include "index_manager.h"
+#include "llm_planner.h"
 #include "memory.h"
 #include "plan.h"
 #include "plan_validator.h"
@@ -133,6 +134,54 @@ int main() {
                "bind-on generation requires unique op ids");
         expect(on.find("llm_extract") != std::string::npos,
                "bind-on generation rejects llm_extract");
+        expect(on.find(",84]") == std::string::npos && on.find(", 84]") == std::string::npos,
+               "bind-on generation schema avoids derived-literal verify example");
+        expect(on.find("\"op\":\"ge\"") != std::string::npos
+                   && on.find(",90]") != std::string::npos,
+               "bind-on generation schema chains product into goal-leaf threshold");
+        expect(on.find("floor of 90") != std::string::npos
+                   || on.find("meet a floor of 90") != std::string::npos,
+               "bind-on generation includes sample goal with independent literals");
+        expect(on.find("re-checks a derived product") != std::string::npos
+                   || on.find("same derived value") != std::string::npos,
+               "bind-on generation warns against unnecessary derived verification");
+
+        const std::string onRev = factory->buildRevisionPrompt(
+            "goal", "{}", "{}", nullptr, ToolPlanPolicy::EvaluateOnly, true);
+        expect(onRev.find("framework_op") != std::string::npos,
+               "bind-on revision advertises framework_op");
+        expect(onRev.find(",84]") == std::string::npos,
+               "bind-on revision schema avoids derived-literal verify example");
+        expect(onRev.find(",90]") != std::string::npos,
+               "bind-on revision schema uses goal-leaf threshold chain");
+    }
+
+    // --- Schema retry: binding policy consistent with generation ---
+    {
+        const std::string schemaOff = Thoth::buildPlannerRetryPrompt(
+            "BASE", "bad", "", Thoth::PlannerFailureClass::Schema, ToolPlanPolicy::EvaluateOnly,
+            false);
+        expect(schemaOff.find("must use literal operands") != std::string::npos,
+               "schema retry bind-off requires literal operands");
+        expect(schemaOff.find("framework_op") == std::string::npos,
+               "schema retry bind-off omits framework_op");
+
+        const std::string schemaOn = Thoth::buildPlannerRetryPrompt(
+            "BASE", "bad", "", Thoth::PlannerFailureClass::Schema, ToolPlanPolicy::EvaluateOnly,
+            true);
+        expect(schemaOn.find("framework_op") != std::string::npos,
+               "schema retry bind-on allows framework_op");
+        expect(schemaOn.find("must use literal operands") == std::string::npos,
+               "schema retry bind-on does not force literal-only");
+        expect(schemaOn.find("Goal literal") != std::string::npos
+                   || schemaOn.find("Goal literals") != std::string::npos,
+               "schema retry bind-on still allows Goal literals");
+
+        const std::string lengthOn = Thoth::buildPlannerRetryPrompt(
+            "BASE", "bad", "", Thoth::PlannerFailureClass::Length, ToolPlanPolicy::EvaluateOnly,
+            true);
+        expect(lengthOn.find("framework_op") != std::string::npos,
+               "length retry bind-on keeps framework_op policy");
     }
 
     // --- Validator: bind OFF rejects refs; bind ON accepts framework_op ---

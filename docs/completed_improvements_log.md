@@ -1,8 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-06 (Stage 4b.1 evaluate operand binding committed locally; not pushed)
+Last updated: 2026-12-07 (Stage 4b.1 A1–A3 planner Schema-retry / binding-example repair committed locally; not pushed)
 
 
+
+## 2026-12-07 — Stage 4b.1 A1–A3 planner Schema-retry and binding-example repair
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** Stage 4b.2 not started. Sealed Stage 4b.1 chain pilot and scores preserved.
+
+**Change:** Binding-enabled EvaluateOnly **Schema** retry instructions now match generation/revision/Length retry operand policy (Goal literals or `framework_op` refs when binding ON; literal-only when OFF). Binding planner templates replace the prior `mul`→`eq(ref,84)` example with a meaningful chain (`mul(12,7)` → `ge(ref,90)`), include a sample Goal carrying all independent literals (12/7/90), and warn against a second evaluate that only re-checks a derived product. Bind-OFF wording, validator strictness, authorization, runtime resolution, and synthesis delivery are unchanged. Provenance terminology and harvest-reader corrections remain deferred.
+
+**Verification:** Focused `thoth-evaluate-planner-tests` and `thoth-evaluate-operand-binding-tests` PASS. Full `build-debug` with `--parallel 10` BUILD_EXIT=0. `ctest -L '^pr$'`: **113/115**. Failures match the documented Stage 4b.1 baseline: (1) `thoth-core-tests` `testExperienceProvenance`; (2) `robustness-suite` C5-06 intermittent `HARNESS_TIMEOUT`.
+
+**Not changed:** Sealed pilot artifacts, live inference, Stage 4b.2, provenance renames, harvest-reader work, production defaults, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` paths.
 
 ## 2026-12-06 — Stage 4b.1 evaluate operand binding (prior authorized framework_op)
 
