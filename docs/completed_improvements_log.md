@@ -1,12 +1,40 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-07 (Stage 2 intent prompt correction committed locally; not pushed)
+Last updated: 2026-12-07 (`testExperienceProvenance` observability repair ACCEPTED / committed)
 
 
+
+## 2026-12-07 — `testExperienceProvenance` observability repair (structured planner provenance)
+
+**Status:** **ACCEPTED** and selectively committed (parent pin after this commit). **Not pushed / not deployed.** No engine changes. No inference. Stage 4b.2 not started. Sealed Stage 2 A/B / generalization / EIR / Supp-1 / pilot archives preserved.
+
+**Change:** Test-only. In `tests/unit_tests.cpp` `testExperienceProvenance`, replace brittle `app_log.jsonl` filesystem scrapes with assertions against durable `Plan.experience_capture.observed_planner_context` (`selected` / `delivered`). Preserve original intent: eligible model trajectory selected+delivered; eligible model strategy selected+delivered; ineligible experiences excluded. Missing provenance, empty IDs, or zero delivered byte counts **fail** (no vacuous pass). Experience selection, injection, production logging, and eligibility policies unchanged.
+
+**Verification (clean environment required):** Focused `THOTH_PLAN_SCHEMA_TESTS=1` → `testExperienceProvenance: **44/44** checks, 0 failures. Full `build-debug` with `--parallel 10` BUILD_EXIT=0. Clean-env `ctest -L '^pr$'` (unset focused-test `THOTH_*` exports such as `THOTH_MOCK_LLM` / `THOTH_TEST_SUITE_DEV` / `THOTH_PLAN_SCHEMA_TESTS` before the PR gate): **115/116**. `thoth-core-tests` **Passed** under CTest isolation. A polluted-env first PR run falsely failed chat-routing and fixed-plan-spine; clean re-run recovered both — document clean-env as a verification requirement for this gate.
+
+**Outstanding (not repaired in this change):**
+1. `robustness-suite` — C5-06 intermittent `HARNESS_TIMEOUT` / reflection-budget harness outcome (sole remaining PR failure on the clean 115/116 run).
+
+**Not changed:** Engine / selection / injection / logging / eligibility policies, Stage 4b.2, production defaults, sealed experiment trees, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` / continuation_validation paths.
+
+## 2026-12-07 — Stage 2 generalization A/B closed + computational reasoning phase close
+
+**Status:** **CLOSED / PRESERVED** after independent review confirmation. **No commits / push / deployment** in this closeout. No implementation. No new inference. Stage 4b.2 not started.
+
+**Seal:** `/home/steve/egar_research_sealed/evaluate_stage2_intent_scaffold_generalization_v1_20261207`  
+**Prior Stage 2 A/B seal preserved:** `/home/steve/egar_research_sealed/evaluate_stage2_intent_scaffold_ab_v1_20261207`
+
+**Frozen panel scores:** S6 F **4/6**, S **5/6**; tokens −17.6%; wall −7.9%. S2G-05 computational restraint (R5) scored separately from insufficient-info recognition (S6); both PASS on both arms.
+
+**Descriptive both-panel rollup (review-confirmed):** S6 **8/12** vs **10/12**; **29.1%** fewer tokens; **14.8%** lower elapsed.
+
+**Documented limitations (scores unchanged):** S2G-01/F `round` accepted in plan payload then **ignored** by operand resolution; S2G-02 not an equality-boundary fixture; Boolean `kind:literal` failures persist; scaffold cost gains not universal. Evaluate/scaffold flags remain **default OFF**.
+
+**Separate investigation (no repair):** `testExperienceProvenance` baseline — root cause is **test/log observability** under CTest isolation (sticky `StructuredLogger` path + scrape candidates missing `…/workspace/app_log.jsonl`), not demonstrated experience selection/delivery failure. Smallest warranted repair: assert `Plan.experience_capture` selected IDs instead of brittle `app_log` scrape (see seal `PROVENANCE_BASELINE_INVESTIGATION.md`).
 
 ## 2026-12-07 — Stage 2 intent scaffold prompt correction (arithmetic / comparison / Boolean)
 
-**Status:** Locally committed after verification. **Not pushed / not deployed.** No live inference. Stage 4b.2 not started. Sealed Stage 2 A/B and prior EIR / Supp-1 / pilot archives preserved (scores unchanged).
+**Status:** **CLOSED / ACCEPTED** after owner verification acceptance (parent `6f95f3e`, engine `b5df5ff`). Locally committed. **Not pushed / not deployed.** No live inference in the correction itself. Stage 4b.2 not started. Sealed Stage 2 A/B and prior EIR / Supp-1 / pilot archives preserved (scores unchanged). Follow-on prepare: `docs/evaluate_stage2_intent_scaffold_generalization_v1/` (protocol review; inference not authorized).
 
 **Change:** Prompt-only edit to existing Stage 2 intent generation templates and matching intent-mode Schema-retry hints. Advertise Goal-literal **arithmetic, comparison, and Boolean** evaluate ops; require bare JSON number/boolean args (explicitly forbid `{"kind":"literal",...}` wrappers); add a compact generic Boolean schema example (`and` with `[true,false]`). Generation and retry copy stay consistent. Strict validation, IEEE-754 arithmetic semantics, authorization, provenance, and default-off flags unchanged. No new operators, aliases, subsystems, or fixture-specific coaching.
 

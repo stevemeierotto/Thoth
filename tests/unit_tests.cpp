@@ -26080,51 +26080,59 @@ static bool testExperienceProvenance() {
         Thoth::RobustnessMockResponses::reset();
         Thoth::RobustnessMockResponses::push(
             R"({"plan":[{"step_id":"retrieve-context","step_type":"RETRIEVAL","description":"Retrieve relevant corpus context","payload":{"query":"widget relay-cache","top_k":5}},{"step_id":"synthesize","step_type":"LLM","description":"Summarize findings","depends_on":["retrieve-context"],"payload":{}}]})");
-        const std::string sessionId = "session-provenance-9b";
-        StructuredLogger::instance().setContext("req-provenance-9b", sessionId);
         const Plan planned = planner->create_plan(goal + reuseContext);
-        StructuredLogger::instance().clearContext();
         check("conditioned planning still accepts a model plan", planned.plan_origin == "model");
 
-        std::vector<fs::path> logCandidates;
-        logCandidates.push_back(workspace / "app_log.jsonl");
-        logCandidates.push_back(fs::current_path() / "agent_workspace" / "app_log.jsonl");
-        std::error_code walkError;
-        for (const auto& entry : fs::directory_iterator(fs::temp_directory_path(), walkError)) {
-            const fs::path candidate = entry.path() / "app_log.jsonl";
-            std::error_code fileError;
-            if (fs::is_regular_file(candidate, fileError) && !fileError) {
-                logCandidates.push_back(candidate);
-            }
-        }
-        bool sawModelTrajectory = false;
-        bool sawFallbackTrajectory = false;
-        bool sawUnknownTrajectory = false;
-        bool sawModelStrategy = false;
-        bool sawUnknownStrategy = false;
-        bool sawReuse = false;
-        for (const auto& logPath : logCandidates) {
-            std::ifstream log(logPath);
-            std::string line;
-            while (std::getline(log, line)) {
-            if (line.find(sessionId) == std::string::npos) {
-                continue;
-            }
-            if (line.find("traj-model-lower") != std::string::npos) sawModelTrajectory = true;
-            if (line.find("traj-fallback-high") != std::string::npos) sawFallbackTrajectory = true;
-            if (line.find("traj-unknown-high") != std::string::npos) sawUnknownTrajectory = true;
-            if (line.find("strat-eligible-model") != std::string::npos) sawModelStrategy = true;
-            if (line.find("strat-unknown-block") != std::string::npos) sawUnknownStrategy = true;
-            if (line.find("PLANNER_CONTEXT_ASSEMBLY") != std::string::npos
-                && line.find("\"plan_reuse_in_goal\":true") != std::string::npos) {
-                sawReuse = true;
-            }
-            }
-        }
-        check("lower eligible trajectory is injected", sawModelTrajectory && sawReuse);
+        // Assert durable planner provenance on the Plan — not app_log filesystem scrapes.
+        // Missing/empty observed_planner_context must fail (no vacuous passes).
+        const bool havePlannerProvenance =
+            planned.experience_capture_present && planned.experience_capture.is_object()
+            && planned.experience_capture.contains("observed_planner_context")
+            && planned.experience_capture["observed_planner_context"].is_object();
+        const nlohmann::json selected =
+            havePlannerProvenance
+                ? planned.experience_capture["observed_planner_context"].value(
+                      "selected", nlohmann::json::object())
+                : nlohmann::json::object();
+        const nlohmann::json delivered =
+            havePlannerProvenance
+                ? planned.experience_capture["observed_planner_context"].value(
+                      "delivered", nlohmann::json::object())
+                : nlohmann::json::object();
+        const std::string selectedTrajectoryId =
+            (selected.is_object() && selected.contains("trajectory_id")
+             && selected["trajectory_id"].is_string())
+                ? selected["trajectory_id"].get<std::string>()
+                : std::string{};
+        const std::string selectedStrategyId =
+            (selected.is_object() && selected.contains("strategy_id")
+             && selected["strategy_id"].is_string())
+                ? selected["strategy_id"].get<std::string>()
+                : std::string{};
+
+        check("lower eligible trajectory is injected",
+              havePlannerProvenance && selected.is_object() && delivered.is_object()
+                  && selected.value("trajectory_selected", false)
+                  && selectedTrajectoryId == "traj-model-lower"
+                  && delivered.value("trajectory_delivered", false)
+                  && delivered.value("trajectory_bytes", 0) > 0
+                  && selected.value("plan_reuse_selected", false)
+                  && delivered.value("plan_reuse_delivered", false)
+                  && delivered.value("plan_reuse_bytes", 0) > 0);
         check("fallback and unknown trajectories are not injected",
-              !sawFallbackTrajectory && !sawUnknownTrajectory);
-        check("only the model strategy is injected", sawModelStrategy && !sawUnknownStrategy);
+              havePlannerProvenance && selected.is_object()
+                  && selected.value("trajectory_selected", false)
+                  && !selectedTrajectoryId.empty()
+                  && selectedTrajectoryId == "traj-model-lower"
+                  && selectedTrajectoryId != "traj-fallback-high"
+                  && selectedTrajectoryId != "traj-unknown-high");
+        check("only the model strategy is injected",
+              havePlannerProvenance && selected.is_object() && delivered.is_object()
+                  && selected.value("strategy_selected", false)
+                  && selectedStrategyId == "strat-eligible-model"
+                  && selectedStrategyId != "strat-unknown-block"
+                  && delivered.value("strategy_delivered", false)
+                  && delivered.value("strategy_bytes", 0) > 0);
         Thoth::RobustnessMockResponses::reset();
         fs::remove(cfg.database_path);
     }
