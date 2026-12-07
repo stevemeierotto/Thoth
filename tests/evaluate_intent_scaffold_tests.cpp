@@ -85,6 +85,13 @@ int main() {
                "intent-on literal prompt forbids plan topology");
         expect(intentLit.find("\"abstain\"") != std::string::npos,
                "intent-on literal prompt advertises abstain");
+        expect(intentLit.find("arithmetic, comparison, or Boolean") != std::string::npos,
+               "intent-on literal prompt advertises arithmetic/comparison/Boolean");
+        expect(intentLit.find("{\"kind\":\"literal\"") != std::string::npos,
+               "intent-on literal prompt forbids kind:literal wrappers");
+        expect(intentLit.find("\"op\":\"and\"") != std::string::npos
+                   && intentLit.find("\"args\":[true,false]") != std::string::npos,
+               "intent-on literal prompt includes compact Boolean example");
         expect(intentLit.find("\"kind\":\"batch_op\"") == std::string::npos,
                "intent-on without binding omits batch_op schema examples");
         expect(intentLit.find("named intra-batch") == std::string::npos,
@@ -101,6 +108,13 @@ int main() {
                "intent-on binding prompt advertises batch_op");
         expect(intentBind.find("meet a floor of 90") != std::string::npos,
                "intent-on binding prompt keeps sample goal prose");
+        expect(intentBind.find("arithmetic, comparison, or Boolean") != std::string::npos,
+               "intent-on binding prompt advertises arithmetic/comparison/Boolean");
+        expect(intentBind.find("{\"kind\":\"literal\"") != std::string::npos,
+               "intent-on binding prompt forbids kind:literal wrappers");
+        expect(intentBind.find("\"op\":\"and\"") != std::string::npos
+                   && intentBind.find("\"args\":[true,false]") != std::string::npos,
+               "intent-on binding prompt includes compact Boolean example");
         expect(intentBind.find("Do not use framework_op") != std::string::npos,
                "intent-on binding prompt forbids framework_op");
         expect(intentBind.find("framework_op refs") == std::string::npos,
@@ -124,6 +138,21 @@ int main() {
                "intent schema retry stays envelope-only");
         expect(retry.find("First step MUST be RETRIEVAL") == std::string::npos,
                "intent retry does not demand plan topology");
+        expect(retry.find("arithmetic, comparison, or Boolean") != std::string::npos,
+               "intent schema retry advertises arithmetic/comparison/Boolean");
+        expect(retry.find("{\"kind\":\"literal\"") != std::string::npos,
+               "intent schema retry forbids kind:literal wrappers");
+
+        const std::string retryLit = Thoth::buildPlannerRetryPrompt(
+            "BASE", "unsupported operand ref kind 'literal'", "{}",
+            Thoth::PlannerFailureClass::Schema, ToolPlanPolicy::EvaluateOnly, false, true);
+        expect(retryLit.find("bare Goal-literal JSON number/boolean") != std::string::npos
+                   || retryLit.find("bare Goal-literal JSON numbers/booleans") != std::string::npos
+                   || retryLit.find("not {\"kind\":\"literal\"") != std::string::npos,
+               "intent literal-mode retry clarifies bare JSON literals");
+        expect(retryLit.find("batch_op") != std::string::npos
+                   && retryLit.find("Do not emit a plan array, steps, batch_op") != std::string::npos,
+               "intent literal-mode retry still forbids batch_op");
     }
 
     // --- Scaffold unit: abstain / compute / fail-closed ---

@@ -1,8 +1,22 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-07 (Stage 2 intent scaffold committed locally; not pushed)
+Last updated: 2026-12-07 (Stage 2 intent prompt correction committed locally; not pushed)
 
 
+
+## 2026-12-07 — Stage 2 intent scaffold prompt correction (arithmetic / comparison / Boolean)
+
+**Status:** Locally committed after verification. **Not pushed / not deployed.** No live inference. Stage 4b.2 not started. Sealed Stage 2 A/B and prior EIR / Supp-1 / pilot archives preserved (scores unchanged).
+
+**Change:** Prompt-only edit to existing Stage 2 intent generation templates and matching intent-mode Schema-retry hints. Advertise Goal-literal **arithmetic, comparison, and Boolean** evaluate ops; require bare JSON number/boolean args (explicitly forbid `{"kind":"literal",...}` wrappers); add a compact generic Boolean schema example (`and` with `[true,false]`). Generation and retry copy stay consistent. Strict validation, IEEE-754 arithmetic semantics, authorization, provenance, and default-off flags unchanged. No new operators, aliases, subsystems, or fixture-specific coaching.
+
+**Verification:** Focused suites PASS (`thoth-evaluate-intent-scaffold-tests`, planner, operand-binding). Full `build-debug` with `--parallel 10` BUILD_EXIT=0. `ctest -L '^pr$'`: **114/116** — accepted against the documented baseline (denominator unchanged vs prior Stage 2 pin).
+
+**Outstanding baseline failures (separate investigation; not repaired in this change):**
+1. `thoth-core-tests` — `testExperienceProvenance` (2 checks: lower eligible trajectory injection; model-only strategy injection), under the CTest isolated wrapper.
+2. `robustness-suite` — C5-06 intermittent `HARNESS_TIMEOUT` / reflection-budget harness outcome (9/10 in this PR run).
+
+**Not changed:** EvaluateTool op set, operand validators, Stage 4b.2 / `llm_extract`, production defaults, sealed experiment trees, or unrelated dirty/untracked CV/IR/xlsx/`.research_runtime` / continuation_validation paths.
 
 ## 2026-12-07 — Stage 2 computational intent scaffold (Path A, default-off)
 
