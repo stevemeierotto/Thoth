@@ -709,6 +709,305 @@ void testEvidenceRefContractShapes() {
            "ref-contract: prompt names forbidden concatenated type for clarity");
 }
 
+void testShortEvidenceIdRegistryAndSanitize() {
+    using Thoth::ExperienceSkeleton::EvidenceCiteMode;
+    const auto traj = fidelityFixtureTraj();
+    const auto sha1 = traj["steps"][0]["result"]["data"]["chunks"][0]["content_sha256"]
+                          .get<std::string>();
+    const auto sha2 = traj["steps"][0]["result"]["data"]["chunks"][1]["content_sha256"]
+                          .get<std::string>();
+    const auto c1 =
+        traj["steps"][0]["result"]["data"]["chunks"][0]["content"].get<std::string>();
+    const auto c2 =
+        traj["steps"][0]["result"]["data"]["chunks"][1]["content"].get<std::string>();
+
+    // Deterministic mapping + B-arm display (eid+content only).
+    const auto b1 = Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPromptEx(
+        traj, Thoth::ExperienceEvaluation::kEvalMinBudgetChars,
+        EvidenceCiteMode::ShortIdExperimental);
+    const auto b2 = Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPromptEx(
+        traj, Thoth::ExperienceEvaluation::kEvalMinBudgetChars,
+        EvidenceCiteMode::ShortIdExperimental);
+    expect(b1.delivered_evidence.size() == 2, "eid: two delivered evidence items");
+    expect(b2.delivered_evidence.size() == 2, "eid: second build same count");
+    expect(b1.delivered_evidence[0].eid == "E1" && b1.delivered_evidence[1].eid == "E2",
+           "eid: deterministic E1/E2 assignment");
+    expect(b1.delivered_evidence[0].eid == b2.delivered_evidence[0].eid
+               && b1.delivered_evidence[1].eid == b2.delivered_evidence[1].eid
+               && b1.delivered_evidence[0].canonical_ref == b2.delivered_evidence[0].canonical_ref
+               && b1.delivered_evidence[1].canonical_ref == b2.delivered_evidence[1].canonical_ref,
+           "eid: deterministic mapping across rebuilds");
+    expect(b1.delivered_evidence[0].content == c1 && b1.delivered_evidence[1].content == c2,
+           "eid: delivered content matches resolved chunks");
+    expect(b1.build.prompt.find("eid=E1") != std::string::npos
+               && b1.build.prompt.find("eid=E2") != std::string::npos,
+           "eid: B prompt lists short ids");
+    expect(b1.build.prompt.find("content=" + c1) != std::string::npos
+               && b1.build.prompt.find("content=" + c2) != std::string::npos,
+           "eid: B prompt includes evidence content");
+    expect(b1.build.prompt.find(sha1) == std::string::npos
+               && b1.build.prompt.find(sha2) == std::string::npos,
+           "eid: B prompt omits content_sha256 from body");
+    expect(b1.build.prompt.find("\"type\":\"evidence_id\",\"id\":\"E1\"") != std::string::npos,
+           "eid: B prompt JSON example uses evidence_id");
+    expect(b1.build.prompt.find("Do NOT invent reasoning") != std::string::npos,
+           "eid: shared reasoning instructions present");
+
+    // Production/default Canonical arm still shows full refs; no production enablement of eid.
+    const auto a = Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPrompt(
+        traj, Thoth::ExperienceEvaluation::kEvalMinBudgetChars);
+    expect(a.prompt.find(sha1) != std::string::npos, "eid: A/default still shows sha");
+    expect(a.prompt.find("eid=E1") == std::string::npos,
+           "eid: A/default does not advertise short ids");
+
+    const auto* reg = &b1.delivered_evidence;
+
+    // Valid eid expands and persists canonical.
+    nlohmann::json valid_eid = {
+        {"summary", "grounded-eid"},
+        {"supporting_evidence",
+         nlohmann::json::array({{{"type", "evidence_id"}, {"id", "E1"}}})},
+        {"uncertainty", "medium"},
+    };
+    auto sk_ok = Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, valid_eid, "skel-e1", reg);
+    expect(sk_ok.has_value(), "eid: valid E1 sanitizes");
+    if (sk_ok) {
+        expect(sk_ok->at("supporting_evidence").size() == 1, "eid: one durable ref");
+        const auto& dur = sk_ok->at("supporting_evidence")[0];
+        expect(dur.contains("source_step_id") && dur.contains("content_sha256"),
+               "eid: durable ref is canonical object");
+        expect(dur.value("content_sha256", "") == sha1, "eid: durable hash matches E1");
+        expect(!dur.contains("type") || dur.value("type", "") != "evidence_id",
+               "eid: short id not persisted");
+    }
+
+    // Unknown eid rejected.
+    nlohmann::json unknown = {
+        {"summary", "unknown"},
+        {"supporting_evidence",
+         nlohmann::json::array({{{"type", "evidence_id"}, {"id", "E99"}}})},
+        {"uncertainty", "low"},
+    };
+    expect(!Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, unknown, "skel-u", reg).has_value(),
+           "eid: unknown E99 rejected");
+
+    // Out-of-scope / not-delivered: truncate so only E1 is delivered, then E2 fails.
+    const std::string piece1_b =
+        std::string("- eid=E1\n  content=") + c1 + "\n";
+    const std::string piece2_b =
+        std::string("- eid=E2\n  content=") + c2 + "\n";
+    const std::string evidence_hdr = "[Resolved included evidence]\n";
+    const auto conc_pos = b1.build.prompt.find("[Model-generated conclusions / responses]\n");
+    const auto ev_pos = b1.build.prompt.find(evidence_hdr);
+    expect(conc_pos != std::string::npos && ev_pos != std::string::npos && conc_pos < ev_pos,
+           "eid: conclusions precede evidence");
+    const std::size_t conclusions_chars = ev_pos - b1.build.core_chars;
+    const std::size_t tight_budget =
+        b1.build.core_chars + conclusions_chars + evidence_hdr.size() + piece1_b.size();
+    const auto tight = Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPromptEx(
+        traj, tight_budget, EvidenceCiteMode::ShortIdExperimental);
+    expect(tight.build.truncated, "eid: tight budget truncates");
+    expect(tight.delivered_evidence.size() == 1, "eid: only first evidence delivered");
+    expect(tight.delivered_evidence[0].eid == "E1", "eid: delivered is E1");
+    expect(tight.build.prompt.find(piece2_b) == std::string::npos,
+           "eid: second evidence piece not delivered");
+    nlohmann::json oos = {
+        {"summary", "oos"},
+        {"supporting_evidence",
+         nlohmann::json::array({{{"type", "evidence_id"}, {"id", "E2"}}})},
+        {"uncertainty", "medium"},
+    };
+    expect(!Thoth::ExperienceSkeleton::sanitizeSkeleton(
+                traj, oos, "skel-oos", &tight.delivered_evidence)
+                .has_value(),
+           "eid: out-of-scope E2 (not delivered) rejected");
+
+    // Omitted supporting_evidence → reject.
+    nlohmann::json omitted = {{"summary", "no-refs"}, {"uncertainty", "medium"}};
+    expect(!Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, omitted, "skel-om", reg).has_value(),
+           "eid: omitted supporting_evidence rejected");
+    nlohmann::json empty_refs = {
+        {"summary", "empty-refs"},
+        {"supporting_evidence", nlohmann::json::array()},
+        {"uncertainty", "medium"},
+    };
+    expect(!Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, empty_refs, "skel-er", reg)
+                .has_value(),
+           "eid: empty supporting_evidence rejected");
+
+    // applySkeletonExtractionResult expands via registry and persists canonical.
+    nlohmann::json capture = traj["capture"];
+    const std::string model =
+        "{\"reasoning_skeletons\":[{\"summary\":\"via-eid\",\"structure\":{},"
+        "\"supporting_evidence\":[{\"type\":\"evidence_id\",\"id\":\"E2\"}],"
+        "\"uncertainty\":\"low\"}]}";
+    expect(Thoth::ExperienceSkeleton::applySkeletonExtractionResult(
+               capture, traj, "traj-eid-apply", model, 123, false, reg),
+           "eid: apply with registry succeeds");
+    const auto& skels = capture["reasoning_skeletons"]["skeletons"];
+    expect(skels.is_array() && skels.size() == 1, "eid: one applied skeleton");
+    if (skels.is_array() && !skels.empty()) {
+        const auto& se = skels[0]["supporting_evidence"][0];
+        expect(se.value("content_sha256", "") == sha2, "eid: apply persisted E2 canonical");
+        expect(se.value("type", "") != "evidence_id", "eid: apply did not persist short id");
+    }
+
+    // Empty-evidence episode: no delivered eids; eid cites fail; step_id still works.
+    nlohmann::json empty_ev = {
+        {"goal", "no retrieval"},
+        {"steps",
+         nlohmann::json::array(
+             {{{"step_id", "llm-only"},
+               {"description", "answer"},
+               {"result", {{"data", {{"response", "no corpus"}}}}}}})},
+        {"capture", {{"mechanical_completion", {{"kind", "mechanical"}, {"score", 0.5}}}}},
+    };
+    const auto empty_build =
+        Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPromptEx(
+            empty_ev, Thoth::ExperienceEvaluation::kEvalMinBudgetChars,
+            EvidenceCiteMode::ShortIdExperimental);
+    expect(empty_build.delivered_evidence.empty(), "eid: empty-evidence registry empty");
+    nlohmann::json eid_on_empty = {
+        {"summary", "bogus"},
+        {"supporting_evidence",
+         nlohmann::json::array({{{"type", "evidence_id"}, {"id", "E1"}}})},
+        {"uncertainty", "medium"},
+    };
+    expect(!Thoth::ExperienceSkeleton::sanitizeSkeleton(
+                empty_ev, eid_on_empty, "skel-ee", &empty_build.delivered_evidence)
+                .has_value(),
+           "eid: E1 rejected on empty-evidence episode");
+    nlohmann::json step_ok = {
+        {"summary", "step"},
+        {"supporting_evidence",
+         nlohmann::json::array({{{"type", "step_id"}, {"id", "llm-only"}}})},
+        {"uncertainty", "medium"},
+    };
+    expect(Thoth::ExperienceSkeleton::sanitizeSkeleton(
+               empty_ev, step_ok, "skel-st", &empty_build.delivered_evidence)
+               .has_value(),
+           "eid: step_id still resolves on empty-evidence episode");
+
+    // Without registry, evidence_id never resolves (production path).
+    expect(!Thoth::ExperienceSkeleton::evidenceRefResolves(
+               traj, nlohmann::json{{"type", "evidence_id"}, {"id", "E1"}}),
+           "eid: bare evidence_id does not resolve without expand");
+    expect(!Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, valid_eid, "skel-noreg").has_value(),
+           "eid: sanitize without registry rejects evidence_id");
+}
+
+void testStructureEvidenceIdPersistenceBoundary() {
+    const auto traj = fidelityFixtureTraj();
+    const auto sha1 = traj["steps"][0]["result"]["data"]["chunks"][0]["content_sha256"]
+                          .get<std::string>();
+    const auto sha2 = traj["steps"][0]["result"]["data"]["chunks"][1]["content_sha256"]
+                          .get<std::string>();
+    const auto built = Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPromptEx(
+        traj, Thoth::ExperienceEvaluation::kEvalMinBudgetChars,
+        Thoth::ExperienceSkeleton::EvidenceCiteMode::ShortIdExperimental);
+    const auto* reg = &built.delivered_evidence;
+    expect(reg->size() == 2, "persist: registry has E1/E2");
+
+    // Nested arrays + map-valued fields: valid eids expand; invalid dropped; empty
+    // grounding slots removed so relationships cannot look grounded without refs.
+    nlohmann::json raw = {
+        {"summary", "persist-boundary"},
+        {"supporting_evidence",
+         nlohmann::json::array({{{"type", "evidence_id"}, {"id", "E1"}}})},
+        {"structure",
+         {{"steps",
+           nlohmann::json::array({{{"type", "step_id"}, {"id", "retrieve-1"}}})},
+          {"included_evidence",
+           nlohmann::json::array({{{"type", "evidence_id"}, {"id", "E1"}},
+                                  {{"type", "evidence_id"}, {"id", "E2"}},
+                                  {{"type", "evidence_id"}, {"id", "E99"}}})},
+          {"constraint_application", {{"type", "evidence_id"}, {"id", "E1"}}},
+          {"device_identification", {{"type", "evidence_id"}, {"id", "E99"}}},
+          {"only_invalid_list",
+           nlohmann::json::array({{{"type", "evidence_id"}, {"id", "E99"}}})},
+          {"note", "keep-me"},
+          {"count", 3}}},
+        {"uncertainty", "low"},
+    };
+
+    auto sk = Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, raw, "skel-persist", reg);
+    expect(sk.has_value(), "persist: sanitizes with mixed structure eids");
+    if (!sk) return;
+
+    expect(!Thoth::ExperienceSkeleton::jsonContainsEvidenceIdRef(*sk),
+           "persist: no durable evidence_id anywhere in skeleton");
+    expect(!Thoth::ExperienceSkeleton::jsonContainsEvidenceIdRef(sk->at("structure")),
+           "persist: structure has no evidence_id");
+
+    const auto& st = sk->at("structure");
+    expect(st.contains("included_evidence") && st["included_evidence"].is_array()
+               && st["included_evidence"].size() == 2,
+           "persist: nested array keeps two expanded refs");
+    expect(st["included_evidence"][0].value("content_sha256", "") == sha1
+               && st["included_evidence"][1].value("content_sha256", "") == sha2,
+           "persist: nested array retains original evidence identity");
+    expect(st.contains("constraint_application")
+               && st["constraint_application"].value("content_sha256", "") == sha1,
+           "persist: map-valued field expanded to canonical");
+    expect(!st.contains("device_identification"),
+           "persist: invalid sole-ref relationship key removed (not empty stub)");
+    expect(!st.contains("only_invalid_list"),
+           "persist: array that lost all invalid eids removed (no empty grounded list)");
+    expect(st.value("note", "") == "keep-me" && st.value("count", 0) == 3,
+           "persist: ordinary non-reference content preserved");
+    expect(st.contains("steps") && st["steps"].is_array()
+               && st["steps"][0].value("id", "") == "retrieve-1",
+           "persist: unrelated step_id structure content preserved");
+
+    // supporting_evidence remains canonical with same identity.
+    expect(sk->at("supporting_evidence").size() == 1
+               && sk->at("supporting_evidence")[0].value("content_sha256", "") == sha1,
+           "persist: supporting_evidence canonical identity stable");
+
+    // Null registry: structure eids stripped; valid non-eid supporting keeps skeleton.
+    nlohmann::json raw_null_reg = {
+        {"summary", "null-reg"},
+        {"supporting_evidence",
+         nlohmann::json::array({{{"type", "step_id"}, {"id", "retrieve-1"}}})},
+        {"structure",
+         {{"included_evidence",
+           nlohmann::json::array({{{"type", "evidence_id"}, {"id", "E1"}}})},
+          {"label", "plain"}}},
+        {"uncertainty", "medium"},
+    };
+    auto sk_null =
+        Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, raw_null_reg, "skel-null", nullptr);
+    expect(sk_null.has_value(), "persist: null registry still sanitizes step_id supporting");
+    if (sk_null) {
+        expect(!Thoth::ExperienceSkeleton::jsonContainsEvidenceIdRef(*sk_null),
+               "persist: null registry leaves no durable evidence_id");
+        expect(!sk_null->at("structure").contains("included_evidence"),
+               "persist: null registry drops structure eid list entirely");
+        expect(sk_null->at("structure").value("label", "") == "plain",
+               "persist: null registry preserves ordinary content");
+    }
+
+    // Canonical object already in structure stays stable (no rewrite of non-eid refs).
+    nlohmann::json canon = {{"source_step_id", "retrieve-1"},
+                            {"content_sha256", sha2},
+                            {"chunk_index", 1}};
+    nlohmann::json raw_canon = {
+        {"summary", "canon-stable"},
+        {"supporting_evidence", nlohmann::json::array({canon})},
+        {"structure", {{"evidence", nlohmann::json::array({canon})}, {"tag", "x"}}},
+        {"uncertainty", "medium"},
+    };
+    auto sk_canon =
+        Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, raw_canon, "skel-canon", reg);
+    expect(sk_canon.has_value(), "persist: canonical structure sanitizes");
+    if (sk_canon) {
+        expect(sk_canon->at("structure")["evidence"][0] == canon,
+               "persist: pre-canonical structure refs remain identical");
+        expect(sk_canon->at("supporting_evidence")[0].value("content_sha256", "") == sha2,
+               "persist: supporting canonical identity unchanged");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -720,6 +1019,8 @@ int main() {
     testExtractionInputFidelityAxesAndEvidenceRefs();
     testAtomicEvidenceBudgetTruncation();
     testEvidenceRefContractShapes();
+    testShortEvidenceIdRegistryAndSanitize();
+    testStructureEvidenceIdPersistenceBoundary();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " Stage 3 skeleton assertion(s) failed\n";
