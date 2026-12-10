@@ -515,9 +515,16 @@ void testExtractionInputFidelityAxesAndEvidenceRefs() {
            "fidelity: model conclusion content present");
     expect(built.prompt.find("[Resolved included evidence]") != std::string::npos,
            "fidelity: evidence section distinct");
-    expect(built.prompt.find("Both type=step_id and source_step_id+content_sha256")
+    expect(built.prompt.find("Both step_id and included-evidence object refs are valid")
                != std::string::npos,
            "fidelity: both ref formats explained without preference");
+    expect(built.prompt.find(
+               "\"supporting_evidence\":[{\"type\":\"step_id\",\"id\":\"...\"},"
+               "{\"source_step_id\":\"...\",\"content_sha256\":\"...\"}]")
+               != std::string::npos,
+           "fidelity: JSON example demonstrates included-evidence object shape");
+    expect(built.prompt.find("Do NOT emit concatenated type or id strings") != std::string::npos,
+           "fidelity: concatenated composite ref shapes explicitly forbidden");
 
     const auto ev_hdr = built.prompt.find("[Resolved included evidence]");
     const auto steps_hdr = built.prompt.find("[Steps]");
@@ -612,6 +619,96 @@ void testAtomicEvidenceBudgetTruncation() {
            "trunc: no orphaned content without sha");
 }
 
+void testEvidenceRefContractShapes() {
+    const auto traj = fidelityFixtureTraj();
+    const auto sha1 = traj["steps"][0]["result"]["data"]["chunks"][0]["content_sha256"]
+                          .get<std::string>();
+    const auto sha2 = traj["steps"][0]["result"]["data"]["chunks"][1]["content_sha256"]
+                          .get<std::string>();
+
+    // Valid included-evidence object shape resolves and sanitizes.
+    nlohmann::json valid = {
+        {"summary", "grounded"},
+        {"supporting_evidence",
+         nlohmann::json::array({{{"source_step_id", "retrieve-1"},
+                                 {"content_sha256", sha1},
+                                 {"chunk_index", 0}}})},
+        {"uncertainty", "medium"},
+    };
+    expect(Thoth::ExperienceSkeleton::evidenceRefResolves(
+               traj, valid["supporting_evidence"][0]),
+           "ref-contract: valid source_step_id+content_sha256 object resolves");
+    expect(Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, valid, "skel-v").has_value(),
+           "ref-contract: valid object ref sanitizes");
+
+    // Malformed composite type/id (S31-PRES emission) must NOT resolve and must not sanitize
+    // when it is the only supporting ref — no coercion.
+    nlohmann::json composite_ref = {
+        {"type", "source_step_id+content_sha256"},
+        {"id", std::string("retrieve-1+") + sha1},
+    };
+    expect(!Thoth::ExperienceSkeleton::evidenceRefResolves(traj, composite_ref),
+           "ref-contract: composite type/id does not resolve");
+    nlohmann::json composite_only = {
+        {"summary", "composite-only"},
+        {"supporting_evidence", nlohmann::json::array({composite_ref})},
+        {"uncertainty", "medium"},
+    };
+    expect(!Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, composite_only, "skel-c").has_value(),
+           "ref-contract: composite-only skeleton rejected (no coercion)");
+
+    // Wrong hash: correct object keys but sha not in traj.
+    const std::string bad_sha(64, 'a');
+    nlohmann::json bad_hash_ref = {
+        {"source_step_id", "retrieve-1"},
+        {"content_sha256", bad_sha},
+        {"chunk_index", 0},
+    };
+    expect(!Thoth::ExperienceSkeleton::evidenceRefResolves(traj, bad_hash_ref),
+           "ref-contract: incorrect content_sha256 does not resolve");
+    nlohmann::json bad_hash_skel = {
+        {"summary", "bad-hash"},
+        {"supporting_evidence", nlohmann::json::array({bad_hash_ref})},
+        {"uncertainty", "medium"},
+    };
+    expect(!Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, bad_hash_skel, "skel-h").has_value(),
+           "ref-contract: incorrect hash alone does not sanitize");
+
+    // Mixed: composite dropped, valid kept — still no coercion of composite.
+    nlohmann::json mixed = {
+        {"summary", "mixed"},
+        {"supporting_evidence",
+         nlohmann::json::array({composite_ref,
+                                {{"source_step_id", "retrieve-1"},
+                                 {"content_sha256", sha2},
+                                 {"chunk_index", 1}}})},
+        {"uncertainty", "low"},
+    };
+    auto mixed_sk = Thoth::ExperienceSkeleton::sanitizeSkeleton(traj, mixed, "skel-m");
+    expect(mixed_sk.has_value(), "ref-contract: mixed refs sanitize via valid object only");
+    if (mixed_sk) {
+        expect(mixed_sk->at("supporting_evidence").size() == 1,
+               "ref-contract: only resolvable object ref retained");
+        expect(mixed_sk->at("supporting_evidence")[0].contains("source_step_id"),
+               "ref-contract: retained ref keeps object shape (not composite)");
+        expect(!mixed_sk->at("supporting_evidence")[0].contains("type")
+                   || mixed_sk->at("supporting_evidence")[0].value("type", "") !=
+                          "source_step_id+content_sha256",
+               "ref-contract: composite not rewritten into supporting_evidence");
+    }
+
+    // Prompt contract consistency (object example + anti-concat).
+    const auto built = Thoth::ExperienceSkeleton::buildBudgetedSkeletonExtractionPrompt(
+        traj, Thoth::ExperienceEvaluation::kEvalMinBudgetChars);
+    expect(built.prompt.find("{\"source_step_id\":\"...\",\"content_sha256\":\"...\"}")
+               != std::string::npos,
+           "ref-contract: prompt JSON example includes evidence object shape");
+    expect(built.prompt.find("Do NOT emit concatenated type or id strings") != std::string::npos,
+           "ref-contract: prompt forbids concatenated composite refs");
+    expect(built.prompt.find("\"type\":\"source_step_id+content_sha256\"") != std::string::npos,
+           "ref-contract: prompt names forbidden concatenated type for clarity");
+}
+
 }  // namespace
 
 int main() {
@@ -622,6 +719,7 @@ int main() {
     testLegacyWithoutSkeletons();
     testExtractionInputFidelityAxesAndEvidenceRefs();
     testAtomicEvidenceBudgetTruncation();
+    testEvidenceRefContractShapes();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " Stage 3 skeleton assertion(s) failed\n";
