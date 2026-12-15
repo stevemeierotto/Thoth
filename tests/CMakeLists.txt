@@ -958,3 +958,23 @@ if(THOTH_TEST_SUITE_FULL)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
 endif()
+
+# GRAG-CORE-VALIDATION-v1 — research-only math + synthetic-vector verification.
+# Links grag_core_validation static lib (not production libbasic_agent contents).
+# No embedding / LLM / real corpus (docs/GRAG_CORE_VALIDATION_PROTOCOL.md).
+add_executable(thoth-grag-core-validation-tests grag_core_validation_tests.cpp)
+target_include_directories(thoth-grag-core-validation-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-grag-core-validation-tests PRIVATE
+    grag_core_validation
+    basic_agent
+    Threads::Threads
+)
+add_test(NAME thoth-grag-core-validation-tests COMMAND thoth-grag-core-validation-tests)
+set_tests_properties(thoth-grag-core-validation-tests PROPERTIES
+    LABELS "pr;unit;grag-core-validation"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
