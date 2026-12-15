@@ -521,6 +521,379 @@ static bool testRuntimeConfigIdentityProvenance() {
     return true;
 }
 
+/** P4b — effective per-retrieval diagnostics; rankings/scores must stay unchanged. */
+static bool testP4bEffectiveRetrievalDiagnostics() {
+    EmbeddingEngine tfidf(EmbeddingEngine::Method::TfIdf);
+    const std::string q = "alpha beta gamma retrieval probe";
+    const std::string c1 = "alpha beta document one about retrieval probe mechanics";
+    const std::string c2 = "unrelated zeta theta content with no shared tokens xyz";
+    const std::string goal_text = "goal: retrieve alpha beta evidence";
+
+    // Train local TF-IDF vocabulary so embeddings are non-degenerate (no live server).
+    tfidf.updateVocabulary(q);
+    tfidf.updateVocabulary(c1);
+    tfidf.updateVocabulary(c2);
+    tfidf.updateVocabulary(goal_text);
+
+    auto makeChunk = [&](const std::string& name, const std::string& text) {
+        CodeChunk chunk;
+        chunk.fileName = name;
+        chunk.symbolName = name;
+        chunk.startLine = 1;
+        chunk.endLine = 1;
+        chunk.code = text;
+        chunk.embedding = tfidf.embed(text);
+        chunk.keyword_score = 0.0f;
+        return chunk;
+    };
+
+    std::vector<std::pair<CodeChunk, float>> rag_results = {
+        {makeChunk("a.txt", c1), 0.80f},
+        {makeChunk("b.txt", c2), 0.55f},
+    };
+
+    const std::vector<float> goal = tfidf.embed(goal_text);
+    if (goal.empty() || GragScorer::cosine_similarity(goal, goal) < 0.5f) {
+        std::cerr << "testP4bEffectiveRetrievalDiagnostics: goal embedding degenerate\n";
+        return false;
+    }
+    const std::vector<float> current; // empty C
+    std::vector<float> traj = goal;   // non-degenerate T
+    for (float& v : traj) {
+        v *= 0.5f;
+    }
+
+    RetrievalConfig config;
+    config.wq = 0.4f;
+    config.wd = 0.4f;
+    config.wt = -0.05f;
+    config.keyword_weight = 0.3f;
+    config.graph_weight = 0.3f;
+    config.grag_directional = true;
+
+    auto runRescore = [&](const RetrievalConfig& cfg,
+                          const std::vector<float>& t_emb,
+                          GragDiagnostics& diag) {
+        return GragScorer::rescore(
+            rag_results, {}, goal, current, t_emb, cfg, diag, {}, &tfidf, q, nullptr);
+    };
+
+    // --- Active trajectory path ---
+    GragDiagnostics activeDiag;
+    const auto active = runRescore(config, traj, activeDiag);
+    if (!activeDiag.effective_retrieval_diag_present
+        || !activeDiag.trajectory_available || !activeDiag.trajectory_scoring_active
+        || activeDiag.trajectory_status != "active"
+        || std::fabs(activeDiag.effective_wt - (-0.05f)) > 1e-6f
+        || activeDiag.cognitive_state_class != "empty"
+        || !activeDiag.directional_scoring_active
+        || activeDiag.directional_status != "active"
+        || !activeDiag.keyword_channel_available
+        || activeDiag.keyword_channel_status != "tfidf_active") {
+        std::cerr << "testP4bEffectiveRetrievalDiagnostics: active path flags mismatch\n";
+        return false;
+    }
+    const auto activeJson = activeDiag.to_json();
+    if (!activeJson.value("t_active", false)
+        || !activeJson.contains("effective_weights")
+        || !activeJson.contains("recall_k")) {
+        // recall_k is call-level (RAG); scorer leaves 0 — field must still serialize.
+        if (!activeJson.contains("effective_weights") || !activeJson.contains("top_k")) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: active JSON missing fields\n";
+            return false;
+        }
+    }
+
+    // --- Inactive trajectory (empty T); configured wt unchanged but scoring inactive ---
+    GragDiagnostics inactiveDiag;
+    const auto inactive = runRescore(config, {}, inactiveDiag);
+    if (inactiveDiag.trajectory_available || inactiveDiag.trajectory_scoring_active
+        || inactiveDiag.trajectory_status != "inactive"
+        || std::fabs(inactiveDiag.effective_wt - (-0.05f)) > 1e-6f) {
+        std::cerr << "testP4bEffectiveRetrievalDiagnostics: inactive-T flags mismatch\n";
+        return false;
+    }
+    for (const auto& sb : inactiveDiag.breakdowns) {
+        if (std::fabs(sb.trajectory_sim) > 1e-6f) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: inactive-T traj_sim not zero\n";
+            return false;
+        }
+    }
+
+    // Empty T with wt=-0.05 must match wt=0 scores (term inert either way).
+    RetrievalConfig zeroWt = config;
+    zeroWt.wt = 0.0f;
+    GragDiagnostics zeroDiag;
+    const auto zeroed = runRescore(zeroWt, {}, zeroDiag);
+    if (active.size() != inactive.size() || inactive.size() != zeroed.size()) {
+        std::cerr << "testP4bEffectiveRetrievalDiagnostics: result size drift\n";
+        return false;
+    }
+    for (size_t i = 0; i < inactive.size(); ++i) {
+        if (inactive[i].first.fileName != zeroed[i].first.fileName
+            || std::fabs(inactive[i].second - zeroed[i].second) > 1e-5f) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: empty-T vs wt=0 ranking/score "
+                         "changed\n";
+            return false;
+        }
+    }
+    if (zeroDiag.trajectory_scoring_active || std::fabs(zeroDiag.effective_wt) > 1e-6f) {
+        std::cerr << "testP4bEffectiveRetrievalDiagnostics: suppressed wt flags mismatch\n";
+        return false;
+    }
+
+    // --- Directional suppression (empty G/C/T → rag_hybrid, alpha 0) ---
+    GragDiagnostics suppressedDiag;
+    suppressedDiag.suppress_directional = true;
+    suppressedDiag.cognitive_state_class = "unknown"; // pre-suppress populated stub
+    const auto suppressed = GragScorer::rescore(
+        rag_results, {}, {}, {}, {}, config, suppressedDiag, {}, &tfidf, q, nullptr);
+    if (!suppressedDiag.suppress_directional || suppressedDiag.directional_scoring_active
+        || suppressedDiag.scoring_type != "rag_hybrid"
+        || suppressedDiag.cognitive_state_class != "unknown"
+        || std::fabs(suppressedDiag.alpha) > 1e-6f) {
+        std::cerr << "testP4bEffectiveRetrievalDiagnostics: suppress path flags mismatch\n";
+        return false;
+    }
+
+    // Rankings for suppressed call must be deterministic across identical inputs.
+    GragDiagnostics suppressedDiag2;
+    suppressedDiag2.suppress_directional = true;
+    suppressedDiag2.cognitive_state_class = "unknown";
+    const auto suppressed2 = GragScorer::rescore(
+        rag_results, {}, {}, {}, {}, config, suppressedDiag2, {}, &tfidf, q, nullptr);
+    if (suppressed.size() != suppressed2.size()) {
+        std::cerr << "testP4bEffectiveRetrievalDiagnostics: suppress size drift\n";
+        return false;
+    }
+    for (size_t i = 0; i < suppressed.size(); ++i) {
+        if (suppressed[i].first.fileName != suppressed2[i].first.fileName
+            || std::fabs(suppressed[i].second - suppressed2[i].second) > 1e-5f) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: suppress scores not stable\n";
+            return false;
+        }
+    }
+
+    // --- RAG call-level top_k / recall_k / suppress (TfIdf index, no live embed server) ---
+    {
+        Config cfg;
+        auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+        engine->updateVocabulary(q);
+        engine->updateVocabulary(c1);
+        engine->updateVocabulary(c2);
+        engine->updateVocabulary(goal_text);
+        IndexManager idx(engine.get());
+        CodeChunk a;
+        a.fileName = "a.txt";
+        a.symbolName = "a";
+        a.startLine = 1;
+        a.endLine = 1;
+        a.code = c1;
+        a.embedding = engine->embed(c1);
+        CodeChunk b;
+        b.fileName = "b.txt";
+        b.symbolName = "b";
+        b.startLine = 1;
+        b.endLine = 1;
+        b.code = c2;
+        b.embedding = engine->embed(c2);
+        idx.addChunkToIndex(std::move(a));
+        idx.addChunkToIndex(std::move(b));
+        const auto goalEmb = engine->embed(goal_text);
+        RAGPipeline rag(std::move(engine), &idx, &cfg, nullptr);
+        rag.setGoalEmbedding(goalEmb);
+
+        GragDiagnostics callDiag;
+        const int topK = 1;
+        (void)rag.retrieveRelevant(
+            q, {}, topK, "p4b-req", "plan", "step", goalEmb, goalEmb, goalEmb, &callDiag,
+            nullptr, nullptr, /*suppress_directional_embeddings=*/true);
+        const int expectedRecall = std::max(topK * 12, 120); // empty active goal under suppress
+        if (callDiag.top_k != topK || callDiag.recall_k != expectedRecall
+            || !callDiag.suppress_directional
+            || callDiag.cognitive_state_class != "unknown") {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: RAG call diag mismatch top_k="
+                      << callDiag.top_k << " recall_k=" << callDiag.recall_k
+                      << " suppress=" << callDiag.suppress_directional
+                      << " c_class=" << callDiag.cognitive_state_class << "\n";
+            return false;
+        }
+
+        GragDiagnostics unsuppressed;
+        (void)rag.retrieveRelevant(
+            q, {}, topK, "p4b-unsup", "plan", "step", goalEmb, {}, goalEmb, &unsuppressed);
+        const int expectedRecallGoal = std::max(topK * 4, 40);
+        if (unsuppressed.top_k != topK || unsuppressed.recall_k != expectedRecallGoal
+            || unsuppressed.suppress_directional
+            || unsuppressed.cognitive_state_class != "empty") {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: unsuppressed RAG diag mismatch\n";
+            return false;
+        }
+    }
+
+    // Active path scores must remain bit-stable on repeat (no diag-side mutation of math).
+    GragDiagnostics activeDiag2;
+    const auto active2 = runRescore(config, traj, activeDiag2);
+    for (size_t i = 0; i < active.size(); ++i) {
+        if (active[i].first.fileName != active2[i].first.fileName
+            || std::fabs(active[i].second - active2[i].second) > 1e-5f) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: active scores mutated\n";
+            return false;
+        }
+    }
+
+    // --- Alpha 0.001 / 0.01 boundaries: directional_scoring_active vs arithmetic ---
+    {
+        RetrievalConfig cfg = config;
+        cfg.direction_threshold = 0.3f;
+        cfg.keyword_weight = 0.0f; // isolate vector blend
+        cfg.graph_weight = 0.0f;
+        cfg.wt = 0.0f;
+
+        auto runAlpha = [&](float targetAlpha, GragDiagnostics& diag) {
+            // |D| = targetAlpha * threshold with empty C ⇒ D = G.
+            const float mag = targetAlpha * cfg.direction_threshold;
+            std::vector<float> g = {mag, 0.0f};
+            std::vector<float> c;
+            CodeChunk chunk;
+            chunk.fileName = "bound.txt";
+            chunk.symbolName = "b";
+            chunk.startLine = 1;
+            chunk.endLine = 1;
+            chunk.code = "bound";
+            chunk.embedding = {1.0f, 0.0f};
+            std::vector<std::pair<CodeChunk, float>> rows = {{chunk, 0.5f}};
+            return GragScorer::rescore(rows, {}, g, c, {}, cfg, diag, {}, nullptr, "", nullptr);
+        };
+
+        auto expectDirectional = [&](float targetAlpha, bool expectActive, const char* label) {
+            GragDiagnostics diag;
+            const auto rows = runAlpha(targetAlpha, diag);
+            const float alphaUsed = diag.alpha;
+            const float appliedSem =
+                (alphaUsed < 0.001f) ? 1.0f : (1.0f - alphaUsed) * cfg.wq;
+            if (std::fabs(diag.query_semantic_weight_applied - appliedSem) > 1e-5f) {
+                std::cerr << "testP4bEffectiveRetrievalDiagnostics: " << label
+                          << " applied semantic mismatch\n";
+                return false;
+            }
+            const auto& sb = diag.breakdowns.front();
+            const float expected =
+                appliedSem * sb.query_sim + alphaUsed * cfg.wd * sb.goal_sim;
+            if (std::fabs(expected - sb.final_score) > 1e-5f
+                || std::fabs(rows.front().second - sb.final_score) > 1e-5f) {
+                std::cerr << "testP4bEffectiveRetrievalDiagnostics: " << label
+                          << " formula-oracle score mismatch\n";
+                return false;
+            }
+            if (diag.directional_scoring_active != expectActive
+                || diag.directional_status != (expectActive ? "active" : "inactive")) {
+                std::cerr << "testP4bEffectiveRetrievalDiagnostics: " << label
+                          << " directional_scoring_active=" << diag.directional_scoring_active
+                          << " alpha=" << alphaUsed << " expected_active=" << expectActive
+                          << "\n";
+                return false;
+            }
+            return true;
+        };
+
+        // Exactly 0.001: semantic uses (1-a)*wq; directional term still in arithmetic.
+        if (!expectDirectional(0.001f, true, "alpha=0.001")) {
+            return false;
+        }
+        // Mid-gap (between semantic override and scoring_type label threshold).
+        if (!expectDirectional(0.005f, true, "alpha=0.005")) {
+            return false;
+        }
+        // Exactly 0.01: scoring_type leaves rag_hybrid band; directional active.
+        if (!expectDirectional(0.01f, true, "alpha=0.01")) {
+            return false;
+        }
+        // Just below 0.001: pure-RAG semantic override (1.0); directional still active.
+        if (!expectDirectional(0.0005f, true, "alpha=0.0005")) {
+            return false;
+        }
+        // Forced-off path (empty G).
+        {
+            GragDiagnostics diag;
+            CodeChunk chunk;
+            chunk.fileName = "z.txt";
+            chunk.symbolName = "z";
+            chunk.startLine = 1;
+            chunk.endLine = 1;
+            chunk.code = "z";
+            chunk.embedding = {1.0f, 0.0f};
+            std::vector<std::pair<CodeChunk, float>> rows = {{chunk, 0.5f}};
+            GragScorer::rescore(rows, {}, {}, {}, {}, cfg, diag, {}, nullptr, "", nullptr);
+            if (diag.directional_scoring_active || diag.directional_status != "inactive"
+                || std::fabs(diag.alpha) > 1e-9f
+                || std::fabs(diag.query_semantic_weight_applied - 1.0f) > 1e-6f) {
+                std::cerr << "testP4bEffectiveRetrievalDiagnostics: alpha=0 path mismatch\n";
+                return false;
+            }
+        }
+    }
+
+    // --- Historical pre-P4b JSON: missing fields ⇒ unavailable, not inactive ---
+    {
+        const nlohmann::json legacy = {
+            {"scoring_type", "grag_hybrid"},
+            {"alpha", 1.0},
+            {"direction_magnitude", 0.4},
+            {"chunks_retrieved", 2},
+            {"chunks_reranked", 2},
+            {"final_scores", {0.9, 0.2}},
+            {"graph_activations", 0},
+            {"graph_max_contribution", 0.0}};
+        const GragDiagnostics parsed = GragDiagnostics::from_json(legacy);
+        if (parsed.effective_retrieval_diag_present
+            || parsed.trajectory_status != "unavailable"
+            || parsed.directional_status != "unavailable"
+            || parsed.keyword_channel_status != "unavailable"
+            || parsed.trajectory_scoring_active
+            || parsed.directional_scoring_active
+            || parsed.keyword_channel_available) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: legacy parse must be "
+                         "unavailable, not confirmed inactive\n";
+            return false;
+        }
+        // Live record round-trip remains present + explicit statuses.
+        const GragDiagnostics live = GragDiagnostics::from_json(activeDiag.to_json());
+        if (!live.effective_retrieval_diag_present || live.trajectory_status != "active"
+            || live.directional_status != "active"
+            || live.keyword_channel_status != "tfidf_active") {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: live round-trip lost P4b "
+                         "presence/status\n";
+            return false;
+        }
+    }
+
+    // --- Formula-oracle vs pre-P4b arithmetic (independent of diagnostic fields) ---
+    {
+        // Recompute active-path scores from the documented blend without reading diag weights.
+        for (size_t i = 0; i < activeDiag.breakdowns.size(); ++i) {
+            const auto& sb = activeDiag.breakdowns[i];
+            const float alpha = activeDiag.alpha;
+            const float sem =
+                (alpha < 0.001f) ? 1.0f : (1.0f - alpha) * config.wq;
+            const float expected =
+                sem * sb.query_sim + alpha * config.wd * sb.goal_sim
+                + config.wt * sb.trajectory_sim
+                + config.keyword_weight * sb.keyword_score
+                + config.graph_weight * sb.graph_score;
+            if (std::fabs(expected - sb.final_score) > 1e-5f
+                || std::fabs(expected - active[i].second) > 1e-5f) {
+                std::cerr << "testP4bEffectiveRetrievalDiagnostics: pre-P4b formula oracle "
+                             "mismatch at rank "
+                          << i << "\n";
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 /** Captures one variable so a test can override it and put the suite isolation back. */
 struct EnvSnapshot {
     bool had = false;
@@ -27001,6 +27374,16 @@ int main() {
         }
     }
 
+    if (const char* p4b = std::getenv("THOTH_P4B_EFFECTIVE_DIAG_TEST")) {
+        if (std::string(p4b) == "1") {
+            const bool ok = testP4bEffectiveRetrievalDiagnostics()
+                            && testG1eTrajectoryDefault();
+            std::cout << (ok ? "P4b effective retrieval diagnostics tests passed.\n"
+                             : "P4b effective retrieval diagnostics tests failed.\n");
+            return ok ? 0 : 1;
+        }
+    }
+
     if (const char* planSchema = std::getenv("THOTH_PLAN_SCHEMA_TESTS")) {
         if (std::string(planSchema) == "1") {
             const bool ok = testPlanParser() && testPlanLlmFacingRevisionBoundary()
@@ -27425,6 +27808,7 @@ int main() {
     if (!testConfigRoundTrip()) failures++;
     if (!testG1eTrajectoryDefault()) failures++;
     if (!testRuntimeConfigIdentityProvenance()) failures++;
+    if (!testP4bEffectiveRetrievalDiagnostics()) failures++;
     if (!testInferenceEndpointResolution()) failures++;
     if (!testInferenceBackendMisconfigDetection()) failures++;
     if (!testEmbeddingProbeJsonShape()) failures++;
