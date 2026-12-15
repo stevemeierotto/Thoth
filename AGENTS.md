@@ -317,7 +317,7 @@ The right Observability notebook includes the Cognitive State **Decision Tape**.
 - **Multi-Index Routing**: Three modes (`PLAN_AWARE`, `GOAL_ONLY`, `CONVERSATIONAL`) with automated fallback
 - **Graph Memory**: Prototype SQLite-backed knowledge graph augments vector scores with relational context
 - **Explainable Retrieval**: Every chunk carries `ScoreBreakdown` (Query, Goal, Trajectory, Keyword, Graph signals)
-- **Config Locking**: Optimized weights stored in `agent_workspace/retrieval_config.json` ($w_q=0.4, w_d=0.4, w_k=0.3, w_g=0.3$)
+- **Config Locking**: Optimized weights live in workspace `retrieval_config.json` when present ($w_q=0.4, w_d=0.4, w_k=0.3$; G1e $w_t=-0.05$). Compiled defaults and `docker/experiment/retrieval_config.json` are authoritative seeds; gitignored host files may retain historical values until operator-aligned. Workspace root: `THOTH_WORKSPACE_PATH` else `<project_root>/agent_workspace`. Full intent-vs-implemented consolidation: `docs/GRAG.md` §8.
 
 **⚠️ Changes here affect retrieval quality. Tread carefully and verify with tests.**
 
@@ -616,7 +616,7 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 
 - **Build Configuration**: `CMakeLists.txt`, `CMakePresets.json`
 - **Dependencies**: `DEPENDENCIES.md`
-- **Retrieval Config**: `agent_workspace/retrieval_config.json` — Locked GRAG weights
+- **Retrieval Config**: workspace `retrieval_config.json` (see `docs/GRAG.md` §8.5–§8.6) — G1e seed in `docker/experiment/retrieval_config.json`
 
 ### Tracking & Logs
 

@@ -2,7 +2,7 @@
 
 **Purpose:** Single reference for tunable thresholds affecting plan history reuse, trajectory-aware GRAG, and reflection replan. Constants live in `external/basic_agent/include/plan_reuse_config.h`.
 
-**Last updated:** 2026-07-19 (G1e Phase 4 ✅ production `w_t=-0.05`; magnitude tuning paused open)
+**Last updated:** 2026-12-15 (G1e defaults vs persisted workspace overrides; see `GRAG.md` §8.6)
 
 ---
 
@@ -32,16 +32,24 @@
 |-------------------|---------|----------|--------|
 | `TrajectoryReuse::kMinEpisodeStepsForEmbedding` | **3** | `trajectory_builder.cpp` | Fewer steps → zero T vector |
 | `TrajectoryReuse::kZeroVectorEpsilon` | **1e-6** | `executive_controller.cpp` | Forces `wt=0` when T is effectively zero |
-| `agent_workspace/retrieval_config.json` → `trajectory` | **−0.05** | Loaded at runtime | Global GRAG trajectory weight when T is active |
-| `Config::wt` default | **−0.05** | `config.h` | Overridden by `retrieval_config.json` when present |
+| `Config::wt` default | **−0.05** | `config.h` / `config.cpp` | G1e compiled default |
+| `docker/experiment/retrieval_config.json` → `trajectory` | **−0.05** | Tracked Docker/EGAR seed | Copied into new isolated volumes by `isolated-up.sh` |
+| Workspace `retrieval_config.json` → `trajectory` | **On-disk value** | Under active workspace root | Overrides `Config::wt` at plugin load when file exists; **not** auto-migrated |
+
+**Load order (effective $w_t$):** compiled default (−0.05) → `loadRetrievalConfig(workspace/retrieval_config.json)` if present (may be historical +0.20) → synced into `RetrievalConfig` on retrieve → trajectory term contributes only when T is non-degenerate (≥3 episode steps and non-zero embedding). `testG1eTrajectoryDefault` locks non-migration of existing files.
+
+**Workspace root:** `THOTH_WORKSPACE_PATH` if set; else `<project_root>/agent_workspace`. Cursor agent shells may retain a research-run export across turns — do not confuse that override with the host product workspace (`docs/GRAG.md` §8.6).
 
 **G1d close-out (2026-07-18):** Positive-weight ablation → **DROP**. Superseded for production by G1e Phase 4.
 
-**G1e Phase 4 (2026-07-19):** Production `trajectory: -0.05` (KEEP). Evidence: `run-1784408754379`. Magnitude tuning **paused, not dropped** (e.g. `−0.40` later). Empty-T executive zeroing remains.
+**G1e Phase 4 (2026-07-19):** Accepted polarity `trajectory: -0.05` (KEEP). Evidence: `run-1784408754379`. Magnitude tuning **paused, not dropped** (e.g. `−0.40` later). Empty-T executive zeroing remains.
+
+**Host operator note (2026-12-15):** P0 aligned this host’s gitignored `agent_workspace/retrieval_config.json` from +0.20 → −0.05 (backup retained). Restart required for already-loaded processes; not performed in P0/P1.
 
 **Tuning notes:**
 - Resume magnitude probes only under a locked G1e amendment / owner approval.
 - Empty-T executive zeroing remains as defense in depth.
+- Prefer aligning on-disk workspace files to the Docker seed rather than changing compiled defaults.
 
 ---
 

@@ -104,6 +104,8 @@ Two independent logs:
 
 No cross-dependency; correlatable via shared `request_id` when present.
 
+**Architecture honesty (2026-12-15):** Intent vs implemented behavior, dense recall vs hybrid rescoring, α saturation, deferred C population, TF-IDF indexing, and G1e vs persisted workspace overrides are consolidated in [`GRAG.md`](GRAG.md) §8. Do not equate α=1 or stub C with scorer failure; do not assume host `retrieval_config.json` matches the Docker G1e seed without checking the active workspace root (`THOTH_WORKSPACE_PATH` overrides `<project_root>/agent_workspace`).
+
 ---
 
 ## 8. UI Sidebar & Observability Architecture

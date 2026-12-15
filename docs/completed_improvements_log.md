@@ -1,8 +1,16 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-15 (IEGR research-harness safeguards — local, not committed)
+Last updated: 2026-12-15 (GRAG documentation consolidation P1 — local)
 
 
+
+## 2026-12-15 — GRAG documentation consolidation (P1)
+
+**Status:** Documentation only. **No commits / push / deployment / service restarts.** No production code, inference, or tuning. Seals preserved. P0 host `retrieval_config.json` alignment (trajectory −0.05) accepted earlier; not re-done here.
+
+**Change:** Consolidated intent vs implemented GRAG behavior into `docs/GRAG.md` §8 (dense recall vs hybrid rescoring; α saturation; deferred C; production vs research TF-IDF; G1e defaults vs persisted overrides; workspace precedence including `THOTH_WORKSPACE_PATH`). Corrected `docker/README.md` host-equivalence assumption. Updated `docs/plan_reuse_tuning.md`, `docs/architectural_facts.md` §7 pointer, and `AGENTS.md` retrieval-config notes. Documented current agent-shell override source: persisted `export THOTH_WORKSPACE_PATH` from IEGR C0 panel `runs/IR-02-r2` (not login profile; sealed path untouched).
+
+**Verification:** Read-only path/env investigation; no Engine restart.
 
 ## 2026-12-15 — IEGR research-harness safeguards (protocol top_k, hybrid index gate, zero-overlap diagnosis)
 
