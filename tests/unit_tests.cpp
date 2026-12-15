@@ -311,6 +311,216 @@ private:
     bool hadPrevious_ = false;
 };
 
+static bool findRuntimeConfigIdentityEvent(const fs::path& appLog,
+                                           const std::string& expectedSource,
+                                           float expectedWt,
+                                           std::string* matchedWorkspacePath = nullptr) {
+    std::ifstream in(appLog);
+    if (!in.is_open()) {
+        return false;
+    }
+    using json = nlohmann::json;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        try {
+            const auto entry = json::parse(line);
+            if (entry.value("event_name", "") != "RUNTIME_CONFIG_IDENTITY") {
+                continue;
+            }
+            const auto& meta = entry.at("metadata");
+            if (meta.value("retrieval_config_source", "") != expectedSource) {
+                continue;
+            }
+            if (std::fabs(meta.at("retrieval_weights").at("trajectory").get<float>()
+                          - expectedWt)
+                > 1e-6f) {
+                continue;
+            }
+            if (matchedWorkspacePath) {
+                *matchedWorkspacePath = meta.value("workspace_path", "");
+            }
+            return meta.value("workspace_selection_source", "") == "THOTH_WORKSPACE_PATH"
+                && meta.contains("retrieval_config_path")
+                && meta.contains("retrieval_weights_governed_by")
+                && meta.at("retrieval_weights").contains("graph");
+        } catch (...) {
+            continue;
+        }
+    }
+    return false;
+}
+
+static bool testRuntimeConfigIdentityProvenance() {
+    const fs::path base = makeTempPath("thoth_runtime_cfg_id");
+    std::error_code cleanupError;
+    auto cleanup = [&]() { fs::remove_all(base, cleanupError); };
+    fs::create_directories(base);
+
+    // Diagnostics must stay off: durable identity is independent of verbose stderr.
+    ScopedEnvVar unsetDiag("THOTH_LOG_CONFIG", nullptr);
+    if (Thoth::runtimeConfigDiagnosticsEnabled(nullptr)) {
+        std::cerr << "testRuntimeConfigIdentityProvenance: diagnostics unexpectedly enabled\n";
+        cleanup();
+        return false;
+    }
+
+    const fs::path defaultsWs = base / "defaults";
+    fs::create_directories(defaultsWs);
+    Thoth::RetrievalConfigProvenance defaultsProv;
+    Config defaultsCfg;
+
+    // --- Defaults written when file missing ---
+    {
+        ScopedEnvVar ws("THOTH_WORKSPACE_PATH", defaultsWs.string().c_str());
+        if (Thoth::workspaceSelectionSource() != "THOTH_WORKSPACE_PATH") {
+            std::cerr << "testRuntimeConfigIdentityProvenance: override source mismatch\n";
+            cleanup();
+            return false;
+        }
+
+        defaultsProv = Thoth::resolveAndLoadRetrievalConfig(defaultsCfg);
+        if (defaultsProv.retrieval_config_source != "defaults_written"
+            || defaultsProv.retrieval_weights_from_persisted
+            || defaultsProv.retrieval_weights_governed_by != "compiled_defaults"
+            || std::fabs(defaultsProv.wt - (-0.05f)) > 1e-6f
+            || std::fabs(defaultsProv.graph_weight - defaultsCfg.graph_weight) > 1e-6f
+            || defaultsProv.workspace_selection_source != "THOTH_WORKSPACE_PATH") {
+            std::cerr << "testRuntimeConfigIdentityProvenance: defaults_written case failed\n";
+            cleanup();
+            return false;
+        }
+        const auto meta = Thoth::runtimeConfigIdentityMetadata(defaultsProv);
+        if (std::fabs(meta.at("retrieval_weights").at("trajectory").get<float>()
+                      - defaultsProv.wt)
+                > 1e-6f
+            || meta.at("retrieval_weights_governed_by").get<std::string>()
+                   != "compiled_defaults") {
+            std::cerr << "testRuntimeConfigIdentityProvenance: defaults metadata mismatch\n";
+            cleanup();
+            return false;
+        }
+        Thoth::logResolvedRuntimeConfig(&defaultsCfg, &defaultsProv);
+
+        // Durable sink file check: authoritative under focused gate (fresh process).
+        // Full suite may have already bound StructuredLogger to another workspace.
+        const char* focused = std::getenv("THOTH_RUNTIME_CONFIG_IDENTITY_TEST");
+        if (focused && std::string(focused) == "1") {
+            const fs::path appLog = defaultsWs / "app_log.jsonl";
+            std::string loggedWs;
+            if (!findRuntimeConfigIdentityEvent(appLog, "defaults_written", -0.05f,
+                                                &loggedWs)
+                || loggedWs != defaultsProv.workspace_path) {
+                std::cerr << "testRuntimeConfigIdentityProvenance: missing durable defaults "
+                             "identity in override workspace app_log.jsonl\n";
+                cleanup();
+                return false;
+            }
+        }
+    }
+
+    // --- Persisted historical +0.20 governs when file exists ---
+    {
+        const fs::path persistedWs = base / "persisted";
+        fs::create_directories(persistedWs);
+        const std::string existingBytes =
+            "{\n"
+            "    \"retrieval_weights\": {\n"
+            "        \"query\": 0.4,\n"
+            "        \"direction\": 0.4,\n"
+            "        \"trajectory\": 0.2,\n"
+            "        \"keyword\": 0.3\n"
+            "    }\n"
+            "}\n";
+        {
+            std::ofstream out(persistedWs / "retrieval_config.json", std::ios::binary);
+            out << existingBytes;
+        }
+        ScopedEnvVar ws("THOTH_WORKSPACE_PATH", persistedWs.string().c_str());
+        Config cfg;
+        const auto prov = Thoth::resolveAndLoadRetrievalConfig(cfg);
+        if (prov.retrieval_config_source != "persisted_file"
+            || !prov.retrieval_weights_from_persisted
+            || prov.retrieval_weights_governed_by != "persisted_retrieval_config"
+            || std::fabs(prov.wt - 0.2f) > 1e-6f
+            || std::fabs(cfg.wt - 0.2f) > 1e-6f) {
+            std::cerr << "testRuntimeConfigIdentityProvenance: persisted case failed wt="
+                      << prov.wt << "\n";
+            cleanup();
+            return false;
+        }
+        // Non-migration: file bytes unchanged
+        std::ifstream in(persistedWs / "retrieval_config.json", std::ios::binary);
+        const std::string after((std::istreambuf_iterator<char>(in)),
+                                std::istreambuf_iterator<char>());
+        if (after != existingBytes) {
+            std::cerr << "testRuntimeConfigIdentityProvenance: persisted file rewritten\n";
+            cleanup();
+            return false;
+        }
+        Thoth::logResolvedRuntimeConfig(&cfg, &prov);
+
+        const char* focused = std::getenv("THOTH_RUNTIME_CONFIG_IDENTITY_TEST");
+        if (focused && std::string(focused) == "1") {
+            // Logger sink is sticky at first construction (defaultsWs in this test).
+            const fs::path defaultsLog = defaultsWs / "app_log.jsonl";
+            std::string loggedWs;
+            if (!findRuntimeConfigIdentityEvent(defaultsLog, "persisted_file", 0.2f,
+                                                &loggedWs)
+                || loggedWs != prov.workspace_path) {
+                std::cerr << "testRuntimeConfigIdentityProvenance: missing durable "
+                             "persisted identity record\n";
+                cleanup();
+                return false;
+            }
+        }
+    }
+
+    // --- project_default selection when override unset ---
+    {
+        ScopedEnvVar clearWs("THOTH_WORKSPACE_PATH", nullptr);
+        if (Thoth::workspaceSelectionSource() != "project_default") {
+            std::cerr << "testRuntimeConfigIdentityProvenance: project_default source failed\n";
+            cleanup();
+            return false;
+        }
+    }
+
+    // --- Logging failure does not alter resolution (run last: may jam sticky sink) ---
+    {
+        const fs::path failWs = base / "log_fail";
+        fs::create_directories(failWs);
+        ScopedEnvVar ws("THOTH_WORKSPACE_PATH", failWs.string().c_str());
+        Config cfg;
+        const auto prov = Thoth::resolveAndLoadRetrievalConfig(cfg);
+        if (prov.retrieval_config_source != "defaults_written"
+            || std::fabs(prov.wt - (-0.05f)) > 1e-6f) {
+            std::cerr << "testRuntimeConfigIdentityProvenance: pre-log-fail resolve failed\n";
+            cleanup();
+            return false;
+        }
+        // Block the already-bound logger path if it is a regular file under defaultsWs.
+        const fs::path boundLog = defaultsWs / "app_log.jsonl";
+        if (fs::is_regular_file(boundLog)) {
+            fs::rename(boundLog, defaultsWs / "app_log.jsonl.bak", cleanupError);
+            fs::create_directories(boundLog);
+        }
+        Thoth::logResolvedRuntimeConfig(&cfg, &prov); // must not throw
+        if (std::fabs(cfg.wt - (-0.05f)) > 1e-6f
+            || prov.retrieval_config_source != "defaults_written") {
+            std::cerr << "testRuntimeConfigIdentityProvenance: logging failure mutated "
+                         "resolved config\n";
+            cleanup();
+            return false;
+        }
+    }
+
+    cleanup();
+    return true;
+}
+
 /** Captures one variable so a test can override it and put the suite isolation back. */
 struct EnvSnapshot {
     bool had = false;
@@ -26780,6 +26990,17 @@ int main() {
         }
     }
 
+    if (const char* runtimeId = std::getenv("THOTH_RUNTIME_CONFIG_IDENTITY_TEST")) {
+        if (std::string(runtimeId) == "1") {
+            const bool ok = testRuntimeConfigIdentityProvenance()
+                            && testG1eTrajectoryDefault()
+                            && testRuntimeBootstrapDiagnosticsDisabledByDefault();
+            std::cout << (ok ? "Runtime config identity tests passed.\n"
+                             : "Runtime config identity tests failed.\n");
+            return ok ? 0 : 1;
+        }
+    }
+
     if (const char* planSchema = std::getenv("THOTH_PLAN_SCHEMA_TESTS")) {
         if (std::string(planSchema) == "1") {
             const bool ok = testPlanParser() && testPlanLlmFacingRevisionBoundary()
@@ -27203,6 +27424,7 @@ int main() {
     if (!testEngineHttpGracefulShutdown()) failures++;
     if (!testConfigRoundTrip()) failures++;
     if (!testG1eTrajectoryDefault()) failures++;
+    if (!testRuntimeConfigIdentityProvenance()) failures++;
     if (!testInferenceEndpointResolution()) failures++;
     if (!testInferenceBackendMisconfigDetection()) failures++;
     if (!testEmbeddingProbeJsonShape()) failures++;
