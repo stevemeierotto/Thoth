@@ -291,5 +291,20 @@
       "author_action": "None",
       "final_status": "PASS (as written)"
     }
+  ],
+  "qualification_notes": [
+    {
+      "date": "2026-12-15",
+      "kind": "historical_grag_suite_integrity",
+      "immutable_audit_rule": "audit_disposition fields above are not rewritten",
+      "refs": [
+        "docs/GRAG.md §5.0",
+        "docs/benchmark_results.md integrity note",
+        "docs/baselines/phase_e_claims_audit.md Qualification note"
+      ],
+      "claim_ids_scoped": ["C-001", "C-007", "C-008", "C-010", "C-013"],
+      "summary": "Archived GRAG suite numbers remain citable; interpretation narrowed to harness-conditioned directional-rerank comparison. Not classical dense-only RAG. Mar 14 per-case jsonl missing. Progress-aware alpha remains unverified (C-004 context).",
+      "conditional_arithmetic": "Implied rest-bucket means are technical-audit inferences only; not experimental findings and not claim text."
+    }
   ]
 }

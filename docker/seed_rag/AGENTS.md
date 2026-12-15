@@ -304,7 +304,7 @@ The right Observability notebook includes the Cognitive State **Decision Tape**.
 ### GRAG (Goal-Relative Adaptive Graph Retrieval)
 
 **Status**: ✅ Fully operational — Core scoring, multi-index routing, graph memory prototype  
-**Empirical Validation**: +0.041 mean nDCG@5 on hardened 100-case research corpus (2026-03-14); +0.202 on goal-disambiguation bucket. Early 100-chunk sandbox showed +0.200 mean (2026-03-09) — see `docs/benchmark_results.md`
+**Empirical Validation (archived)**: Historical 2026-03-14 hardened 100-case / 311-chunk suite reported +0.041 mean nDCG@5 and +0.202 on the goal-disambiguation bucket (harness-conditioned; see `docs/GRAG.md` §5.0). Early 100-chunk sandbox showed +0.200 mean (2026-03-09) — not representative. Tables: `docs/benchmark_results.md`
 
 **Core Files**:
 

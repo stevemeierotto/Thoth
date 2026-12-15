@@ -1,6 +1,6 @@
 <!-- Docker seed corpus copy. Retrieval text. -->
 
-**Corpus copy of `docs/GRAG.md`.** Aligned 2026-09-25. Production trajectory weight in this copy is G1e `w_t=-0.05`. The March 2026 benchmark table records the weights of that historical run and says so. The 2026-07-15 seed snapshot that treated `w_t=0.2` and an Ollama-only embed path as current production is superseded.
+**Corpus copy of `docs/GRAG.md` claim surfaces.** Claim language aligned 2026-12-15 with repository `docs/GRAG.md` §5.0 integrity note. Production trajectory weight in this copy is G1e `w_t=-0.05`. The March 2026 benchmark table records the weights of that historical run and says so. Full architectural consolidation remains in repository `docs/GRAG.md`.
 
 # GRAG — Goal-Relative Adaptive Graph Retrieval
 **Thoth Cognitive Retrieval Architecture**
@@ -8,9 +8,9 @@
 ---
 
 ## 1. Status
-**Current Version:** 1.2
+**Current Version:** 1.4 (claim-surface sync 2026-12-15)
 **Implementation Level:** Phase 2 (Directional Core) + Hybrid Scoring + Multi-Index Routing.
-**Validation Status:** Empirical lift verified via Phase 13 benchmarks — see [`benchmark_results.md`](benchmark_results.md). **Canonical claim:** +0.041 mean nDCG@5 (311-chunk research corpus, 100-case hardened suite, 2026-03-14); **+0.202** nDCG@5 on goal-disambiguation bucket. Early 100-chunk sandbox (2026-03-09) showed +0.200 mean — not representative of hardened suites.
+**Validation Status:** **Archived historical measurements** (2026-03-14 hardened 100-case / 311-chunk suite): mean nDCG@5 0.516 → 0.557 (**+0.041**); goal-disambiguation bucket **+0.202**. Early 100-chunk sandbox (2026-03-09) showed +0.200 mean — not representative. **Interpretation:** harness-conditioned directional-rerank comparison — see repository `docs/GRAG.md` §5.0. Not a verified claim vs classical dense-only top-k RAG.
 
 ### [SYSTEM AUDIT NOTE]
 - **Core Scoring:** Fully functional.
@@ -89,7 +89,7 @@ Full run archive: [`benchmark_results.md`](benchmark_results.md). **Always cite 
 
 ### 5.1 Canonical — Hardened 100-case suite (2026-03-14)
 
-*311-chunk research paper corpus; weights used in that run were $w_q=0.4, w_d=0.4, w_k=0.3, w_t=0.2, w_g=0.3$. Those run weights are historical. Current production `w_t` is −0.05.*
+*Archived measurements (preserved). 311-chunk research paper corpus; weights used in that run were $w_q=0.4, w_d=0.4, w_k=0.3, w_t=0.2, w_g=0.3$. Those run weights are historical. Current production `w_t` is −0.05. Cite with repository `docs/GRAG.md` §5.0 integrity note.*
 
 | Metric | RAG (Baseline) | GRAG (Optimized) | Delta |
 | :--- | :---: | :---: | :---: |
@@ -97,8 +97,8 @@ Full run archive: [`benchmark_results.md`](benchmark_results.md). **Always cite 
 | Mean MRR | 0.608 | 0.679 | +0.071 |
 | Mean nDCG@5 | 0.516 | 0.557 | **+0.041** |
 
-- **Goal-disambiguation bucket:** +0.202 nDCG@5 (primary thesis signal — directional steering on ambiguous queries)
-- **Distractor noise resistance:** +0.050 nDCG@5
+- **Goal-disambiguation bucket (archived transcription):** +0.202 nDCG@5
+- **Distractor noise resistance (archived transcription):** +0.050 nDCG@5
 
 ### 5.2 Historical — Early 100-chunk sandbox (2026-03-09)
 
@@ -121,6 +121,7 @@ Full run archive: [`benchmark_results.md`](benchmark_results.md). **Always cite 
 ---
 
 ## 7. Changelog
+- **2026-12-15:** Claim-surface sync with repository historical-benchmark integrity qualification. Numerical tables unchanged.
 - **2026-09-25:** Status reconciliation. Embed path is `InferenceClient` (`llama_cpp` when unset). Production `w_t=-0.05` unchanged. Hierarchical subgoals marked deferred.
 - **2026-06-17:** Benchmark §5 split canonical vs. sandbox runs; trajectory audit updated to PARTIAL; corpus-qualified validation status.
 - **2026-03-10:** Integrated `ConstraintChecker` into retrieval pipeline. Added `ScoreBreakdown` for explainable retrieval.

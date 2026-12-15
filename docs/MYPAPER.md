@@ -12,7 +12,7 @@ Adaptive Retrieval Blending – dynamic weighting between semantic similarity an
 
 Experience-Weighted Graph Memory – a graph structure representing successful retrieval trajectories that can adapt over time.
 
-Experimental benchmarks comparing GRAG with conventional RAG show improvements in retrieval quality on a hardened goal-disambiguation evaluation suite (see §4; canonical 2026-03-14 run). These results are retrieval-metric evidence under the stated corpus and case mix—not a claim of agent-level task-completion or episodic-learning lift.
+Historical benchmarks on a hardened goal-disambiguation evaluation suite reported retrieval-metric improvements under a harness-conditioned RAG vs GRAG comparison (see §4; archived 2026-03-14 run). These results are retrieval-metric evidence under the stated corpus, case mix, and harness conditions—not a claim of superiority over classical dense-only top-k RAG, agent-level task-completion, or episodic-learning lift.
 
 1 Introduction
 
@@ -134,7 +134,7 @@ The retrieval graph therefore evolves toward paths that correlate with successfu
 
 4 Experimental Evaluation
 
-Benchmarks compared standard RAG and GRAG on progressively harder corpora (full run archive: `benchmark_results.md`). The canonical evaluation uses a **311-chunk research-paper corpus** with a **100-case hardened test suite** (2026-03-14), designed to stress goal-disambiguation and distractor noise.
+Benchmarks compared a harness-labeled RAG arm and GRAG on progressively harder corpora (full run archive: `benchmark_results.md`). The archived primary evaluation uses a **311-chunk research-paper corpus** with a **100-case hardened test suite** (2026-03-14), designed to stress goal-disambiguation and distractor noise.
 
 The evaluation measured:
 
@@ -144,35 +144,35 @@ Mean Reciprocal Rank
 
 nDCG@5
 
-Results indicate consistent improvements in retrieval performance for tasks where goal context disambiguates the query. Mean nDCG@5 deltas shrink as corpus size and case difficulty increase; the strongest signal is on **goal-disambiguation** cases, not the corpus-wide mean alone.
+**Integrity (2026-12-15):** The numerical table below is the **preserved historical archive**. Per-case / `by_type` runtime artifacts for that run were not recovered. Source reconstruction of the historical harness shows both arms injected goals with zero current-state embedding (α≈1), so the labeled RAG arm did not retain dense query weight at rescoring. These figures are therefore a **harness-conditioned directional-rerank comparison**, not a verified demonstration against classical dense-only top-k RAG. Progress-aware adaptive blending was not exercised by that harness. Full evidence-class distinction: `docs/GRAG.md` §5.0.
 
-Benchmark Summary (canonical — 311 chunks, 100 hardened cases, 2026-03-14)
+Mean nDCG@5 deltas shrink as corpus size and case difficulty increase; the strongest **archived** bucket signal on that suite is **goal-disambiguation**, not the corpus-wide mean alone.
+
+Benchmark Summary (archived — 311 chunks, 100 hardened cases, 2026-03-14)
 Metric	RAG	GRAG	Delta
 Precision@5	0.510	0.546	+0.036
 MRR	0.608	0.679	+0.071
 nDCG@5	0.516	0.557	+0.041
 
-Performance gains were particularly strong in goal-disambiguation tasks, where GRAG achieved a **+0.202 nDCG@5** improvement over baseline RAG on that case bucket (same run). An early 100-chunk sandbox (2026-03-09) showed +0.200 mean nDCG@5 — useful for prototype validation but not representative of hardened suites.
+On that same archived run, the goal-disambiguation bucket was reported as **+0.202 nDCG@5** over the harness RAG arm (transcribed bucket figure; per-case jsonl missing). An early 100-chunk sandbox (2026-03-09) showed +0.200 mean nDCG@5 — useful for prototype validation but not representative of hardened suites.
 
-These results support the narrower claim that goal-aware retrieval improved ranked-retrieval metrics (nDCG@5, MRR, Precision@5) on the stated evaluation suite, especially on the goal-disambiguation bucket.
+These results support the narrower claim that, on the stated evaluation suite and harness, the GRAG arm improved ranked-retrieval metrics (nDCG@5, MRR, Precision@5) relative to that harness baseline, with the largest archived bucket signal on goal-disambiguation cases.
 
 5 Discussion
 
-The experimental results suggest that retrieval architectures designed for goal-directed agents benefit from incorporating additional context beyond the immediate query.
+The archived §4 suite suggests that directional goal context can change ranked retrieval when queries are ambiguous across documents—under the harness conditions documented above.
 
-On the stated §4 evaluation suite, integrating:
+On that suite, integrating:
 
 goal-relative directional vectors
 
-adaptive retrieval weighting
+adaptive retrieval weighting (formula present; progress-driven mid-band α **not** verified on the historical run)
 
-graph-structured knowledge relationships
+graph-structured knowledge relationships (prototype; contribution on that run **unverified**)
 
-improved ranked-retrieval metrics relative to baseline RAG, especially where goal context disambiguates the query.
+was associated with improved ranked-retrieval metrics relative to the harness RAG arm, especially where goal context disambiguates the query.
 
-Importantly, the improvements were most significant in tasks where the goal context disambiguates otherwise ambiguous queries.
-
-Whether these retrieval-metric gains translate to agent task-completion efficiency remains future work (§6 Agent-Level Evaluation).
+Whether these retrieval-metric gains hold against a genuine dense-only baseline, or translate to agent task-completion efficiency, remains future work (§6 Agent-Level Evaluation; `docs/GRAG.md` §8.9).
 
 6 Future Work
 
@@ -195,4 +195,4 @@ This work introduces Goal-Relative Adaptive Graph Retrieval (GRAG), a retrieval 
 
 By integrating goal-relative directional retrieval, adaptive blending of retrieval signals, and graph-structured knowledge memory, GRAG extends traditional retrieval-augmented systems with mechanisms intended to support multi-step, goal-directed retrieval. Agent-level task-completion benefits remain future work (§6).
 
-Preliminary benchmarks demonstrate improved retrieval performance in goal-disambiguation scenarios under the stated evaluation suite (§4). Broader claims about the role of goal-aware retrieval in future agent architectures remain outside the present evidence.
+Preliminary archived benchmarks reported improved retrieval metrics in goal-disambiguation scenarios under the stated evaluation suite and harness (§4). Broader claims about classical dense-only RAG superiority, progress-aware α adaptation, or the role of goal-aware retrieval in future agent architectures remain outside the present evidence.

@@ -1,8 +1,16 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-15 (GRAG documentation consolidation P1 — local)
+Last updated: 2026-12-15 (GRAG historical-benchmark integrity documentation — local)
 
 
+
+## 2026-12-15 — GRAG historical-benchmark integrity documentation
+
+**Status:** Documentation only. **No commits / push / deployment.** No benchmark execution, inference, production code, or tuning. Dirty work and seals preserved.
+
+**Change:** Qualified interpretation of the archived 2026-03-14 hardened GRAG suite across claim surfaces (`docs/GRAG.md` §5.0/§8.7/§8.9, `docs/benchmark_results.md`, `docs/MYPAPER.md`, `AGENTS.md`, `docker/seed_rag/{AGENTS,GRAG}.md`). Phase E claims audit dispositions preserved with dated Qualification note (+ JSON `qualification_notes`). Historical measurement tables unchanged. Conditional rest-bucket arithmetic confined to technical audit notes.
+
+**Verification:** Consistency checks that archived 0.516/0.557/+0.041 and +0.202 strings remain; external-facing paths omit −0.028/−0.041; α=0 dense-only caveat present in `GRAG.md` §2.4/§8.9.
 
 ## 2026-12-15 — GRAG documentation consolidation (P1)
 

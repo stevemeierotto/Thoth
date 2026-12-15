@@ -3,22 +3,34 @@
 
 ## How to Read These Runs
 
-Mean nDCG@5 deltas **shrink as the corpus and test suite harden**. Always cite **run date + corpus size + case mix** when quoting a number.
+Mean nDCG@5 deltas **shrink as the corpus and test suite harden**. Always cite **run date + corpus size + case mix** when quoting a number. Numerical tables below are **archived measurements** — preserved unchanged.
 
 | Run date | Corpus | Cases | Mean nDCG@5 Δ | Goal-disambiguation Δ | When to cite |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | 2026-03-09 | 100 chunks (early sandbox) | small | **+0.200** | — | Directional prototype smoke test only |
 | 2026-03-12 | 563 chunks (docs corpus) | — | +0.023 | — | Larger-corpus sanity check |
 | 2026-03-14 | 311 chunks (research papers) | mixed | +0.060 | +0.214 | Research corpus, pre-hardened suite |
-| 2026-03-14 | 311 chunks (research papers) | **100 hardened** | **+0.041** | **+0.202** | **Canonical overall + disambiguation claims** |
-| 2026-03-23 | 311 chunks | — | +0.019 | — | Regression / stability check |
+| 2026-03-14 | 311 chunks (research papers) | **100 hardened** | **+0.041** | **+0.202** | **Historical archive (cite with integrity note)** |
+| 2026-03-23 | 311 chunks | — | +0.019 | — | Not an independent confirmation of +0.041 (see note below) |
 | **2026-07-04** | E2 mock corpus (TfIdf:2) | **3 (E2-01–03)** | — | — | **Phase B authoritative baseline** — see [`phase_b_baseline_v1.md`](benchmark_results/phase_b_baseline_v1.md) |
 
 **Rules of thumb**
 
-- **Overall retrieval lift:** cite the **2026-03-14 hardened 100-case** run (+0.041 mean nDCG@5).
-- **Goal-disambiguation lift:** cite the **goal-disambiguation bucket** from the same run (+0.202 nDCG@5), not the mean alone.
+- **Historical overall / goal-disambiguation figures:** cite the **2026-03-14 hardened 100-case** archive (+0.041 / +0.202) **together with** [`GRAG.md`](GRAG.md) §5.0 integrity note.
 - **Do not** use the Mar 9 +0.200 figure as a general GRAG claim — it reflects a 100-chunk sandbox only.
+- **Do not** treat repeated 0.600→0.619 (+0.019) rows as independent confirmation of the Mar 14 hardened claim (absolute levels differ; identical repeats have low evidential independence).
+
+### Integrity note (2026-12-15) — technical audit context
+
+| Class | Finding |
+|-------|---------|
+| **Archived numerical results** | Overall tables and transcribed bucket bullets in this file (unchanged). |
+| **Source-based reconstruction** | Historical `runComparison` injected goals + zero **C** on both arms (α≈1). Labeled “RAG” arm zeroed \(w_d/w_t\) but dense query weight was suppressed at rescoring; ranking ≈ keyword (± graph) inside dense recall-40. α=0 alone would still leave keyword/graph active unless disabled. |
+| **Missing runtime provenance** | Mar 14 engine SHA and sealed per-case / `by_type` jsonl **not recovered** (bounded project-related search). |
+| **Conditional arithmetic (audit only — not an experimental finding)** | If archived overall Δ +0.041 (n=100) and goal-disambiguation Δ +0.202 (n=30) are exact, the remaining 70 cases imply mean Δ ≈ **−0.028**. If distractor Δ +0.050 (n=10) is also exact, the other 60 imply ≈ **−0.041**. These are **inferences**, not verified bucket means. |
+| **Demonstrated vs unverified** | Demonstrated: directional hybrid math; archived harness A/B on this suite. Unverified: classical dense-only baseline; progress-aware α; graph contribution on that run; recomputed +0.202. |
+
+Future dense-query baselines: see [`GRAG.md`](GRAG.md) §8.9.
 
 Authoritative implementation spec: [`GRAG.md`](GRAG.md). Zenodo paper draft: [`MYPAPER.md`](MYPAPER.md) (update Zenodo deposit when that file changes).
 
@@ -80,9 +92,9 @@ Authoritative implementation spec: [`GRAG.md`](GRAG.md). Zenodo paper draft: [`M
 | Mean MRR | 0.608 | 0.679 | +0.071 |
 | Mean nDCG@5 | 0.516 | 0.557 | +0.041 |
 
-- **Goal Disambiguation Lift:** +0.202 nDCG@5
-- **Distractor Noise Resistance:** +0.050 nDCG@5
-- **Notes:** Adaptive Graph Learning (Phase 5.6) was active. Results demonstrate a +0.202 nDCG@5 lift in goal-disambiguation tasks, quantifying GRAG's directional steering advantage in complex documentation retrieval.
+- **Goal Disambiguation Lift:** +0.202 nDCG@5 *(archived transcription; per-case jsonl missing)*
+- **Distractor Noise Resistance:** +0.050 nDCG@5 *(archived transcription)*
+- **Notes (historical):** Adaptive Graph Learning (Phase 5.6) code path was present. **Interpretation (2026-12-15):** harness-conditioned directional-rerank comparison — see How to Read → Integrity note. Not definitive proof vs classical dense-only RAG.
 
 ---
 
@@ -96,6 +108,8 @@ Authoritative implementation spec: [`GRAG.md`](GRAG.md). Zenodo paper draft: [`M
 | Mean Precision@5 | 0.600 | 0.620 | +0.020 |
 | Mean MRR | 0.683 | 0.700 | +0.017 |
 | Mean nDCG@5 | 0.600 | 0.619 | +0.019 |
+
+- **Comparability (2026-12-15):** Absolute levels differ from the Mar 14 hardened archive; later identical 0.600/0.619 repeats have low independent evidential weight. Do not use as confirmation of +0.041 / +0.202.
 
 ---
 

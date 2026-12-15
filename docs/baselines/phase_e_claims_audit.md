@@ -68,6 +68,21 @@ This document records the **initial evaluation**. **Audit dispositions are never
 
 ---
 
+## Qualification note (2026-12-15) — historical GRAG suite integrity
+
+**Immutable rule preserved:** The **Audit** column dispositions above are **not rewritten**. This section qualifies interpretation after a 2026-12-15 historical-benchmark integrity audit (`docs/GRAG.md` §5.0; `docs/benchmark_results.md` integrity note).
+
+| Claim IDs | Original Audit | Qualification |
+|-----------|----------------|---------------|
+| C-001, C-007, C-008, C-010, C-013 | PASS (as written / after prior NARROW) | Archived numerical citations remain accurate as **archive citations**. Interpretation narrowed: harness-conditioned directional-rerank comparison; not classical dense-only RAG; Mar 14 per-case jsonl **missing**. External narrative updated in `MYPAPER.md` / `GRAG.md` accordingly. |
+| C-003 | PASS | Directional \(D=G-C\) math **implemented**. |
+| C-004 | PASS | α blending **implemented** in scorer; **progress-driven** mid-band α over a live episode remains **unverified** (stub C) — align with `GRAG.md` §8. |
+| C-005, C-006 | PASS | Graph layer / GraphRefiner **exist**; non-zero contribution on the 2026-03-14 harness run remains **unverified**. |
+
+Conditional arithmetic inferences about non-goal buckets (e.g. implied rest-bucket means) belong in technical audit notes only — **not** in external-facing claim text and **not** as verified experimental findings.
+
+---
+
 ## Author actions (post-audit)
 
 | Claim | Audit (immutable) | Author action | Change |
@@ -75,6 +90,8 @@ This document records the **initial evaluation**. **Audit dispositions are never
 | C-011 | UNSUPPORTED | NARROW | §5 sentence scoped to stated §4 suite / goal-disambiguation evidence |
 | C-015 | UNSUPPORTED | NARROW | §7 sentence limited to architecture intent; agent-level benefit not claimed |
 | C-016 | UNSUPPORTED | REMOVE | No positive episodic-lift claim introduced; Negative Findings govern |
+| C-001, C-007, C-008, C-010, C-013 | PASS *(immutable)* | QUALIFY (2026-12-15) | Narrative scoped to harness-conditioned archive; Audit column unchanged — see Qualification note above |
+| C-004 | PASS *(immutable)* | QUALIFY (2026-12-15) | Progress-aware α marked unverified in `GRAG.md` §8; Audit column unchanged |
 
 ---
 

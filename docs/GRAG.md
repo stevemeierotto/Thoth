@@ -4,9 +4,9 @@
 ---
 
 ## 1. Status
-**Current Version:** 1.3 (consolidation 2026-12-15)
+**Current Version:** 1.4 (historical-benchmark integrity qualification 2026-12-15)
 **Implementation Level:** Directional core + hybrid rescoring operational; adaptive cognitive-state drive and full multi-index routing remain partial relative to original intent (see §8).
-**Validation Status:** Empirical lift verified via Phase 13 benchmarks — see [`benchmark_results.md`](benchmark_results.md). **Canonical claim:** +0.041 mean nDCG@5 (311-chunk research corpus, 100-case hardened suite, 2026-03-14); **+0.202** nDCG@5 on goal-disambiguation bucket. Early 100-chunk sandbox (2026-03-09) showed +0.200 mean — not representative of hardened suites.
+**Validation Status:** **Archived historical measurements** (2026-03-14 hardened 100-case / 311-chunk suite): mean nDCG@5 0.516 → 0.557 (**+0.041**); goal-disambiguation bucket **+0.202**. Early 100-chunk sandbox (2026-03-09) showed +0.200 mean — not representative of hardened suites. Full tables: [`benchmark_results.md`](benchmark_results.md). **Interpretation:** harness-conditioned directional-rerank comparison — see §5.0 integrity note. Not a verified claim of superiority over classical dense-only top-k RAG, nor of progress-aware α adaptation.
 
 ### [SYSTEM AUDIT NOTE]
 - **Core Scoring:** Fully functional (implemented directional mathematics).
@@ -51,7 +51,8 @@ On tiny research packs (corpus ≤ recallK), recall is effectively the full set 
 
 ### 2.4 Planner retrieval modes (implemented opt-in)
 - Default executive RETRIEVAL under an active goal is **goal_directed** (directional embeddings applied).
-- Opt-in `payload.retrieval_mode=requirement_directed` suppresses G/C/T for that call → empty D → α=0 → dense query semantic restored **without** changing GRAG weights.
+- Opt-in `payload.retrieval_mode=requirement_directed` suppresses G/C/T for that call → empty D → α=0 → dense **query vector** weight restored **without** changing GRAG weights.
+- **α=0 is not dense-only ranking:** keyword TF-IDF and optional graph terms may still contribute at rescoring unless explicitly disabled. A genuine dense-only baseline must also zero or bypass those channels (see §8.9).
 - Opt-in `query_from_depends_on` resolves the effective query from successful LLM `depends_on` responses.
 
 ---
@@ -116,9 +117,22 @@ Lifecycle of $w_t$: compiled default → optional workspace `retrieval_config.js
 
 Full run archive: [`benchmark_results.md`](benchmark_results.md). **Always cite corpus size and case mix** when quoting a delta.
 
+### 5.0 Historical benchmark integrity (2026-12-15)
+
+Evidence classes for the March 2026 GRAG retrieval suite:
+
+| Class | Content |
+|-------|---------|
+| **Archived numerical results** | Tables in [`benchmark_results.md`](benchmark_results.md) (overall Precision@5 / MRR / nDCG@5; transcribed goal-disambiguation and distractor bullets). Numbers below are **preserved unchanged**. |
+| **Source-based reconstruction** | `runComparison` injected goals and zero **C** on both arms → α≈1; labeled “RAG” arm set \(w_d=w_t=0\) but did **not** retain dense query weight at rescoring (≈ keyword ± graph inside dense recall-40). Engine tree best matching the research-paper harness: `f1f3ca7` (committed 2026-03-23 with the archive). |
+| **Missing runtime provenance** | Exact Mar 14 engine SHA / binary; sealed per-case and `by_type` jsonl — **not recovered** in a bounded 2026-12-15 search of project-related workspaces, archives, and seals. |
+| **Conditional arithmetic** | Technical audit only (`benchmark_results.md` § integrity); **not** an experimental finding for external claims. |
+| **Demonstrated** | Directional hybrid math in `GragScorer`; archived harness A/B deltas on the stated suite. |
+| **Unverified** | Progress-aware mid-band α; classical dense-only baseline superiority; non-zero graph contribution on that run; independent recomputation of +0.202. |
+
 ### 5.1 Canonical — Hardened 100-case suite (2026-03-14)
 
-*311-chunk research paper corpus; weights used in that run were $w_q=0.4, w_d=0.4, w_k=0.3, w_t=0.2, w_g=0.3$. Those run weights are historical. Current accepted production polarity `w_t` is −0.05 (G1e).*
+*Archived measurements (preserved). 311-chunk research paper corpus; weights used in that run were $w_q=0.4, w_d=0.4, w_k=0.3, w_t=0.2, w_g=0.3$. Those run weights are historical. Current accepted production polarity `w_t` is −0.05 (G1e). Cite with §5.0 integrity note.*
 
 | Metric | RAG (Baseline) | GRAG (Optimized) | Delta |
 | :--- | :---: | :---: | :---: |
@@ -126,8 +140,8 @@ Full run archive: [`benchmark_results.md`](benchmark_results.md). **Always cite 
 | Mean MRR | 0.608 | 0.679 | +0.071 |
 | Mean nDCG@5 | 0.516 | 0.557 | **+0.041** |
 
-- **Goal-disambiguation bucket:** +0.202 nDCG@5 (primary thesis signal — directional steering on ambiguous queries)
-- **Distractor noise resistance:** +0.050 nDCG@5
+- **Goal-disambiguation bucket (archived transcription):** +0.202 nDCG@5 — strongest reported bucket signal on that suite; per-case/`by_type` jsonl **missing**
+- **Distractor noise resistance (archived transcription):** +0.050 nDCG@5
 
 ### 5.2 Historical — Early 100-chunk sandbox (2026-03-09)
 
@@ -151,6 +165,7 @@ Full run archive: [`benchmark_results.md`](benchmark_results.md). **Always cite 
 ---
 
 ## 7. Changelog
+- **2026-12-15 (v1.4):** Historical benchmark integrity qualification (§5.0); claim language scoped to harness-conditioned archive; §8.7/§8.9 dense-baseline and α=0 caveats. Numerical tables unchanged.
 - **2026-12-15:** §8 architectural consolidation (intent vs implemented; recall vs rescore; α/C/TF-IDF/G1e workspace lifecycle). Version 1.3.
 - **2026-09-25:** Status reconciliation. Embed path is `InferenceClient` (`llama_cpp` when unset). Production `w_t=-0.05` unchanged. Hierarchical subgoals marked deferred.
 - **2026-06-17:** Benchmark §5 split canonical vs. sandbox runs; trajectory audit updated to PARTIAL; corpus-qualified validation status.
@@ -229,8 +244,9 @@ Resolved by `FileHandler::getAgentWorkspacePath`:
 | Capability | Status |
 |------------|--------|
 | $D=G-C$, α clamp, hybrid formula | **Implemented** |
-| Goal-disambiguation lift (canonical suite) | **Implemented + measured** |
+| 2026-03-14 hardened suite archived deltas | **Archived measurement** (harness-conditioned; §5.0) |
 | Progress-driven α mid-band over a live episode | **Unverified** (stub C) |
+| Classical dense-only top-k baseline vs GRAG | **Unverified** on the historical suite (§5.0 / §8.9) |
 | Full multi-index routing as originally described | **Unverified / partial** |
 | Keyword residual under production ingest | **Implemented + sealed** |
 | Keyword residual under raw research `addChunkToIndex` | Historically **inert** (harness); now guarded in IEGR helper |
@@ -242,3 +258,13 @@ Resolved by `FileHandler::getAgentWorkspacePath`:
 - Docker seed install (no host-equivalence assumption): [`../docker/README.md`](../docker/README.md)
 - C-direction closeout: [`c_direction_pilot_v1/RESEARCH_CLOSEOUT_2026-11-28.md`](c_direction_pilot_v1/RESEARCH_CLOSEOUT_2026-11-28.md)
 - G1e protocol: [`G1E_POLARITY_PROTOCOL.md`](G1E_POLARITY_PROTOCOL.md)
+
+### 8.9 Future reproducible dense-query baseline (requirements)
+
+A new protocol—not a silent re-run of historical `runComparison`—must:
+
+1. Pin product/engine SHAs, embed backend/model, index hash, corpus and case-registry hashes, and config dump.
+2. Seal summary + full per-case rows including `by_type` bucket means.
+3. Define a **genuine dense baseline**: empty G/C/T **or** forced non-directional path **and** explicitly disable or bypass keyword and graph at rescoring. **α=0 alone does not guarantee dense-only ranking** while \(w_k\) / \(w_g\) remain active.
+4. Document GRAG-arm G/C encoding, \(w_t\), and recallK; report all buckets (U/G/T/D/M).
+5. Keep the 2026-03-14 archive as historical; do not overwrite it.
