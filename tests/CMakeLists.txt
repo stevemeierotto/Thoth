@@ -280,6 +280,37 @@ set_tests_properties(thoth-information-requirement-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+# IEGR research acquisition harness (dependency-ordered mid-LLM before retrieval + coverage gate).
+# Tests/research only — not linked into production ExecutiveController.
+add_executable(thoth-iegr-acquisition-harness-tests iegr_acquisition_harness_tests.cpp)
+target_include_directories(thoth-iegr-acquisition-harness-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+    ${CMAKE_SOURCE_DIR}/tests
+)
+target_link_libraries(thoth-iegr-acquisition-harness-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-iegr-acquisition-harness-tests COMMAND thoth-iegr-acquisition-harness-tests)
+set_tests_properties(thoth-iegr-acquisition-harness-tests PROPERTIES
+    LABELS "pr;unit;iegr-research"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
+# IEGR research index helper — production-equivalent TF-IDF init + dense-only ablation.
+add_executable(thoth-iegr-research-index-tests iegr_research_index_tests.cpp)
+target_include_directories(thoth-iegr-research-index-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+    ${CMAKE_SOURCE_DIR}/tests
+)
+target_link_libraries(thoth-iegr-research-index-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-iegr-research-index-tests COMMAND thoth-iegr-research-index-tests)
+set_tests_properties(thoth-iegr-research-index-tests PROPERTIES
+    LABELS "pr;unit;iegr-research"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-mid-episode-assessment-tests mid_episode_assessment_tests.cpp)
 target_include_directories(thoth-mid-episode-assessment-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

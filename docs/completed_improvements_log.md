@@ -1,8 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-07 (`testExperienceProvenance` observability repair ACCEPTED / committed)
+Last updated: 2026-12-15 (IEGR research-harness safeguards — local, not committed)
 
 
+
+## 2026-12-15 — IEGR research-harness safeguards (protocol top_k, hybrid index gate, zero-overlap diagnosis)
+
+**Status:** Implemented locally for review. **No commits / push / deployment.** No production GRAG, planner, weights, alpha, or C changes. No live LLM inference. Seals preserved.
+
+**Change:** (1) `RunOptions::protocol_top_k` clamps RETRIEVAL payload `top_k` with `requested_top_k` / `effective_top_k` / `protocol_top_k_pin` on executed_steps and result data (requested 10 → effective 5; no pin unchanged). (2) `indexStandardIegrCorpus` is the standard hybrid path; `DenseOnlyAblation` requires nonempty `dense_only_ablation_reason` (`indexDenseOnlyAblationCorpus`). (3) `KeywordChannelStatus::ActiveZeroLexicalOverlap` distinct from `UnintentionallyInactive`; regressions for both. Research/test infrastructure only.
+
+**Verification:** `thoth-iegr-research-index-tests` OK; `thoth-iegr-acquisition-harness-tests` all passed (incl. pinned/no-pin top_k). Adjacent fixed-plan + fixed-evidence-scope CTest (18) passed.
+
+## 2026-12-15 — IEGR research-harness TF-IDF vocabulary init (tests only)
+
+**Status:** Implemented locally for review. **No commits / push / deployment.** No production GRAG, planner, weights, alpha, or C changes. No live LLM inference.
+
+**Change:** Added `tests/iegr_research_index.h` — default `KeywordMode::ProductionEquivalent` trains `IndexManager::getTfIdfEngine()` vocabulary and stored `keyword_score` magnitude (production file-ingest keyword side effects) while preserving one-file-one-chunk research boundaries; explicit `DenseOnlyAblation` retained. Diagnosis helper flags unintentionally inactive keyword scoring. Wired `iegr_acquisition_harness_tests` QFD corpus path through the helper. New `thoth-iegr-research-index-tests` (vocab, keyword semantics, dense sim preservation, top_k, inactive detection). Qualified prior IEGR seals as indexing-conditioned via `iegr_index_tfidf_ab_v0_20261215/docs/INDEXING_CONDITIONED_QUALIFICATION.md` (prior FINDINGS preserved).
+
+**Verification:** `thoth-iegr-research-index-tests` OK; `thoth-iegr-acquisition-harness-tests` all passed.
 
 ## 2026-12-07 — `testExperienceProvenance` observability repair (structured planner provenance)
 
