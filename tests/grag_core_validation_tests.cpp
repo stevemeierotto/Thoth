@@ -1198,6 +1198,18 @@ void testMockEmbedProgressIdentity() {
            "mock embed progress identity: " + err);
 }
 
+void testResearchEmbedEndpointIsolation() {
+    std::string err;
+    expect(runResearchEmbedEndpointIsolationFixture(&err),
+           "research embed endpoint isolation: " + err);
+}
+
+void testMockEmbedFromPlanRehydrate() {
+    std::string err;
+    expect(runMockEmbedFromPlanRehydrateFixture(&err),
+           "mock embed-from-plan rehydrate: " + err);
+}
+
 void testValidateEmbedVectorRejects() {
     std::string err;
     expect(!validateEmbedVector({}, 768, &err), "empty vector rejected");
@@ -1280,6 +1292,8 @@ int main() {
     testOutcomeClassificationViaRunner();
     testMockEmbedFreezeCompatibility();
     testMockEmbedProgressIdentity();
+    testResearchEmbedEndpointIsolation();
+    testMockEmbedFromPlanRehydrate();
     testValidateEmbedVectorRejects();
     testPrepareSealedEmbedPlanIfPresent();
 
