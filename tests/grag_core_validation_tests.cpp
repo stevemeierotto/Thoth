@@ -9,6 +9,7 @@
 
 #include "chunkers/code_chunk.h"
 #include "grag_core_validation.h"
+#include "grag_core_validation_embed.h"
 #include "grag_core_validation_runner.h"
 #include "grag_diagnostics.h"
 #include "grag_scorer.h"
@@ -19,6 +20,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -1184,6 +1186,67 @@ void testOutcomeClassificationViaRunner() {
            "near-zero CI classifies NULL or INCONCLUSIVE depending on width");
 }
 
+void testMockEmbedFreezeCompatibility() {
+    std::string err;
+    expect(runMockEmbedFreezeCompatibilityFixture(&err),
+           "mock embed freeze compatibility: " + err);
+}
+
+void testMockEmbedProgressIdentity() {
+    std::string err;
+    expect(runMockEmbedProgressIdentityFixture(&err),
+           "mock embed progress identity: " + err);
+}
+
+void testValidateEmbedVectorRejects() {
+    std::string err;
+    expect(!validateEmbedVector({}, 768, &err), "empty vector rejected");
+    expect(!validateEmbedVector(std::vector<float>(768, 0.f), 768, &err), "zero-norm rejected");
+    std::vector<float> bad(768, 1.f);
+    bad[0] = std::numeric_limits<float>::quiet_NaN();
+    expect(!validateEmbedVector(bad, 768, &err), "NaN rejected");
+    std::vector<float> wrong(64, 0.1f);
+    expect(!validateEmbedVector(wrong, 768, &err), "dim mismatch rejected");
+    auto ok = mockEmbedVector("probe", 32);
+    expect(validateEmbedVector(ok, 32, &err), "mock unit vector accepted");
+}
+
+void testPrepareSealedEmbedPlanIfPresent() {
+    const char* corpus_env = std::getenv("GCV_CORPUS_CHUNKS");
+    const char* packet_env = std::getenv("GCV_ADJUDICATION_PACKET");
+    const std::string corpus =
+        corpus_env ? corpus_env
+                   : "/home/steve/egar_research_sealed/grag_core_validation_v1_20261215/"
+                     "panel_f_corpus/chunks.jsonl";
+    const std::string packet =
+        packet_env ? packet_env
+                   : "/home/steve/egar_research_sealed/grag_core_validation_v1_20261216_panel_f_labels/"
+                     "cases/adjudication_packet.jsonl";
+    std::ifstream c(corpus);
+    std::ifstream p(packet);
+    if (!c || !p) {
+        std::cerr << "SKIP testPrepareSealedEmbedPlanIfPresent (sealed paths absent)\n";
+        return;
+    }
+    EmbedModelIdentity model;
+    model.model_file_sha256 = kObservedNomicGgufSha256;
+    model.apply_nomic_task_prefixes = false;
+    EmbedGenerationPlan plan;
+    std::string err;
+    expect(buildPanelFEmbedGenerationPlan(corpus, packet, model, &plan, &err),
+           "build sealed embed plan: " + err);
+    expect(plan.n_chunk_inputs == 882, "882 chunks");
+    expect(plan.n_query_inputs == 100 && plan.n_goal_inputs == 100, "100 Q/G");
+    expect(plan.inputs.size() == 1082u, "1082 materialized ids");
+    expect(plan.n_unique_generation_calls > 0 &&
+               plan.n_unique_generation_calls <= static_cast<int>(plan.inputs.size()),
+           "unique calls <= materialized");
+    expect(!plan.model.apply_nomic_task_prefixes, "prefixes off (production semantics)");
+    const auto est = estimateEmbedWorkload(plan);
+    expect(est.batches_at_10 == (est.unique_calls + 9) / 10, "batch estimate");
+    expect(est.vector_payload_mb > 0.0, "payload estimate positive");
+}
+
 }  // namespace
 
 int main() {
@@ -1215,6 +1278,10 @@ int main() {
     testSyntheticPanelFFixture();
     testSealedEligibilityBootstrapIfPresent();
     testOutcomeClassificationViaRunner();
+    testMockEmbedFreezeCompatibility();
+    testMockEmbedProgressIdentity();
+    testValidateEmbedVectorRejects();
+    testPrepareSealedEmbedPlanIfPresent();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " assertion(s) failed\n";
