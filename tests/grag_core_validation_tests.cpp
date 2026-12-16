@@ -9,6 +9,7 @@
 
 #include "chunkers/code_chunk.h"
 #include "grag_core_validation.h"
+#include "grag_core_validation_runner.h"
 #include "grag_diagnostics.h"
 #include "grag_scorer.h"
 #include "retrieval_config.h"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <string>
@@ -567,6 +569,418 @@ void testA1EquivalenceVsProductionRescore() {
     }
 }
 
+void writeTemp(const std::string& path, const std::string& body) {
+    std::ofstream out(path);
+    out << body;
+}
+
+void testEligibilityAndUnscoredControl() {
+    const std::string elig =
+        "/tmp/gcv_elig.jsonl";
+    const std::string key = "/tmp/gcv_key.jsonl";
+    const std::string pkt = "/tmp/gcv_pkt.jsonl";
+
+    writeTemp(elig,
+              "{\"blind_id\":\"BLIND-001\",\"case_id\":\"PF-T1\",\"category\":\"REQ\","
+              "\"match_group_id\":null,\"primary_eligible\":true,"
+              "\"answerability\":\"full\",\"relevance_metrics\":\"score_supported_essential_groups\","
+              "\"gce_member\":false,\"m_interf_safeguard_eligible\":false,\"n_essential_groups\":1}\n"
+              "{\"blind_id\":\"BLIND-018\",\"case_id\":\"PF-DIST-04\",\"category\":\"DIST\","
+              "\"match_group_id\":null,\"primary_eligible\":false,"
+              "\"answerability\":\"none\",\"relevance_metrics\":\"undefined_unscored_control\","
+              "\"gce_member\":false,\"m_interf_safeguard_eligible\":false,\"n_essential_groups\":0}\n");
+    writeTemp(key,
+              "{\"blind_id\":\"BLIND-001\",\"answerability\":\"full\","
+              "\"essential_groups\":[{\"group_id\":\"E1\",\"acceptable_chunk_ids\":[\"c0\"]}],"
+              "\"supporting_chunk_ids\":[\"c9\"],\"missing_requirements\":[]}\n"
+              "{\"blind_id\":\"BLIND-018\",\"answerability\":\"none\","
+              "\"essential_groups\":[],\"supporting_chunk_ids\":[],\"missing_requirements\":[\"n/a\"]}\n");
+    writeTemp(pkt,
+              "{\"blind_id\":\"BLIND-001\",\"query\":\"q1\",\"goal\":\"g1\"}\n"
+              "{\"blind_id\":\"BLIND-018\",\"query\":\"q18\",\"goal\":\"g18\"}\n");
+
+    std::vector<ChunkRef> corpus = {{"c0", "E:c0"}, {"c9", "E:c9"}};
+    std::vector<RunnableCase> cases;
+    std::string err;
+    expect(loadPanelFCases(elig, key, pkt, corpus, &cases, &err), "loadPanelFCases " + err);
+    expect(cases.size() == 2, "two cases loaded");
+    expect(cases[0].metrics_defined, "001 metrics defined");
+    expect(cases[0].spec.essential_chunk_ids.size() == 1, "001 essential from groups");
+    expect(cases[0].spec.essential_chunk_ids[0] == "c0", "001 essential id");
+    // Supporting must not enter CaseSpec essentials.
+    expect(std::find(cases[0].spec.essential_chunk_ids.begin(),
+                     cases[0].spec.essential_chunk_ids.end(),
+                     "c9") == cases[0].spec.essential_chunk_ids.end(),
+           "supporting excluded from essentials");
+    expect(!cases[1].metrics_defined, "018 metrics undefined");
+    expect(cases[1].spec.essential_chunk_ids.empty(), "018 no CaseSpec essentials");
+
+    auto rows = evaluateCase(FrozenEmbeddingCache{}, cases[1]);
+    expect(rows.size() == 6, "018 emits 6 unscored arm/regime rows");
+    for (const auto& r : rows) {
+        expect(!r.metrics_defined, "018 row undefined");
+        expectNear(r.coverage.essential_ndcg_at_k, 0.f, 0.f, "018 no silent zero path used");
+    }
+}
+
+void testBootstrapReproducibilityAndDenom() {
+    // Build units mimicking AMB pair + UNA safeguard + GCE + REQ + DIST unscored.
+    std::vector<RunnableCase> cases;
+    auto add = [&](const std::string& id, const std::string& cat, const std::string& mg,
+                   bool primary, bool metrics, bool gce, bool mi) {
+        RunnableCase rc;
+        rc.eligibility.blind_id = id;
+        rc.eligibility.category = cat;
+        rc.eligibility.match_group_id = mg;
+        rc.eligibility.primary_eligible = primary;
+        rc.eligibility.gce_member = gce;
+        rc.eligibility.m_interf_safeguard_eligible = mi;
+        rc.metrics_defined = metrics;
+        cases.push_back(rc);
+    };
+    add("A1", "AMB", "M-DISAMB-1", true, true, false, false);
+    add("A2", "AMB", "M-DISAMB-1", true, true, false, false);
+    add("U1", "UNA", "M-INTERF-1", true, true, false, true);
+    add("U2", "UNA", "M-INTERF-1", true, true, false, true);
+    add("G1", "UNA", "M-INTERF-G", true, true, true, false);
+    add("G2", "UNA", "M-INTERF-G", true, true, true, false);
+    add("R1", "REQ", "", true, true, false, false);
+    add("D018", "DIST", "", false, false, false, false);
+
+    std::vector<BootstrapUnit> primary, mi;
+    std::string err;
+    expect(buildBootstrapUnits(cases, &primary, &mi, &err), "build units " + err);
+    expect(primary.size() == 4, "4 primary units (2 UNA pairs + AMB + REQ)");
+    expect(mi.size() == 1, "1 M-INTERF safeguard unit (GCE excluded)");
+    expect(mi[0].unit_id == "M-INTERF-1", "safeguard unit id");
+
+    // Case-weighted: mean of 7 primary-eligible deltas (018 absent).
+    std::map<std::string, float> deltas = {
+        {"A1", 0.1f}, {"A2", 0.2f}, {"U1", -0.05f}, {"U2", -0.05f},
+        {"G1", 0.0f}, {"G2", 0.0f}, {"R1", 0.15f}, {"D018", 99.f},
+    };
+    float m1 = 0, lo1 = 0, hi1 = 0;
+    float m2 = 0, lo2 = 0, hi2 = 0;
+    bootstrapMeanDeltaCI(primary, deltas, 42, 500, &m1, &lo1, &hi1);
+    bootstrapMeanDeltaCI(primary, deltas, 42, 500, &m2, &lo2, &hi2);
+    expectNear(m1, m2, 1e-9f, "bootstrap mean reproducible");
+    expectNear(lo1, lo2, 1e-9f, "bootstrap lo reproducible");
+    expectNear(hi1, hi2, 1e-9f, "bootstrap hi reproducible");
+    // Point mean excludes D018 (not in units).
+    const float expect_mean = (0.1f + 0.2f - 0.05f - 0.05f + 0.f + 0.f + 0.15f) / 7.f;
+    expectNear(m1, expect_mean, 1e-5f, "case-weighted point mean");
+
+    float mi_m = 0, mi_lo = 0, mi_hi = 0;
+    bootstrapMInterfMeanDeltaCI(mi, deltas, 7, 300, &mi_m, &mi_lo, &mi_hi);
+    expectNear(mi_m, -0.05f, 1e-5f, "M-INTERF mean over 2 cases");
+}
+
+void testEmbeddingCacheIntegrityAndLabelIsolation() {
+    std::vector<std::pair<std::string, std::string>> texts = {
+        {"Q:1", "query text only"},
+        {"G:1", "goal text only"},
+        {"E:c0", "chunk zero"},
+        {"E:c1", "chunk one"},
+    };
+    EmbeddingCacheDocument doc;
+    std::string err;
+    expect(synthesizeEmbeddingCache(texts, 4, "synth_test", &doc, &err), "synth cache " + err);
+    expect(!doc.content_fingerprint.empty(), "fingerprint set");
+    expect(validateEmbeddingCacheIntegrity(doc, &err), "validate clean " + err);
+
+    // Round-trip
+    auto j = embeddingCacheToJson(doc);
+    EmbeddingCacheDocument doc2;
+    expect(embeddingCacheFromJson(j, &doc2, &err), "cache from json " + err);
+    expect(doc2.content_fingerprint == doc.content_fingerprint, "fingerprint roundtrip");
+
+    // Vector corruption must fail integrity (fingerprint seals vector payload).
+    EmbeddingCacheDocument corrupted = doc;
+    corrupted.cache.vectors["Q:1"][0] += 0.5f;
+    expect(!validateEmbeddingCacheIntegrity(corrupted, &err), "corrupt vector rejected");
+    auto j_bad = embeddingCacheToJson(corrupted);
+    // Claimed fingerprint still old while vectors changed → fromJson must reject.
+    j_bad["content_fingerprint"] = doc.content_fingerprint;
+    EmbeddingCacheDocument rejected;
+    expect(!embeddingCacheFromJson(j_bad, &rejected, &err), "fromJson rejects mismatch");
+
+    // Fingerprint claim tampering rejected.
+    EmbeddingCacheDocument claim = doc;
+    claim.content_fingerprint = "0";
+    expect(!validateEmbeddingCacheIntegrity(claim, &err), "bad claim rejected");
+
+    // Relevance labels never enter embed inputs: adding label-only text outside
+    // id_to_text cannot change ranking. Supporting chunk not in corpus ranking path.
+    CaseSpec spec;
+    spec.case_id = "t";
+    spec.query_embedding_id = "Q:1";
+    spec.goal_embedding_id = "G:1";
+    spec.corpus = {{"c0", "E:c0"}, {"c1", "E:c1"}};
+    spec.essential_chunk_ids = {"c0"};
+    spec.evidence_groups = {{"E1", {"c0"}}};
+    auto r0 = rankCase(doc.cache, spec, Arm::A0, Regime::R_FULL);
+    auto r1 = rankCase(doc.cache, spec, Arm::A1, Regime::R_FULL);
+    // Inject a "label" embedding id that is absent from corpus — must not appear in pool.
+    doc.cache.put("LABEL:essential_secret", (*doc.cache.get("E:c0")));
+    auto r0b = rankCase(doc.cache, spec, Arm::A0, Regime::R_FULL);
+    expect(r0.ranked.size() == r0b.ranked.size(), "label id not added to candidates");
+    for (size_t i = 0; i < r0.ranked.size(); ++i) {
+        expect(r0.ranked[i].chunk_id == r0b.ranked[i].chunk_id, "rank id stable vs label inject");
+        expectNear(r0.ranked[i].score, r0b.ranked[i].score, 1e-6f, "rank score stable");
+    }
+    expect(r1.isolation_ok, "A1 isolation");
+}
+
+void testIndependentBootstrapReference() {
+    // Independently computed (Python SplitMix64 + same expansion/percentile) reference.
+    std::vector<BootstrapUnit> units;
+    units.push_back(BootstrapUnit{"AMB-0", "AMB", {"A1", "A2"}, false, false});
+    units.push_back(BootstrapUnit{"AMB-1", "AMB", {"A3", "A4"}, false, false});
+    units.push_back(BootstrapUnit{"REQ-0", "REQ", {"R1"}, false, false});
+    units.push_back(BootstrapUnit{"REQ-1", "REQ", {"R2"}, false, false});
+
+    std::map<std::string, float> d1 = {
+        {"A1", 0.10f}, {"A2", 0.20f}, {"A3", -0.10f}, {"A4", 0.00f}, {"R1", 0.05f}, {"R2", -0.05f},
+    };
+    std::map<std::string, float> d2;
+    for (const auto& [k, v] : d1) d2[k] = 0.5f * v;
+
+    const uint64_t seed = kOfficialBootstrapSeed;
+    constexpr int B = 20;
+    auto plan = planStratifiedCaseWeightedDraws(units, seed, B);
+    expect(static_cast<int>(plan.replicate_case_ids.size()) == B, "plan B");
+
+    // Independent expansion references (Python):
+    expect(plan.replicate_case_ids[0] == std::vector<std::string>({"A1", "A2", "A3", "A4", "R1", "R2"}),
+           "exp0");
+    expect(plan.replicate_case_ids[1] == std::vector<std::string>({"A1", "A2", "A3", "A4", "R2", "R2"}),
+           "exp1");
+    expect(plan.replicate_case_ids[2] == std::vector<std::string>({"A1", "A2", "A3", "A4", "R1", "R1"}),
+           "exp2");
+
+    float mean = 0, lo = 0, hi = 0;
+    bootstrapMeanDeltaCI(units, d1, seed, B, &mean, &lo, &hi);
+    expectNear(mean, 0.0333333333f, 1e-6f, "independent point mean");
+    expectNear(lo, -0.05f, 1e-6f, "independent CI lo");
+    expectNear(hi, 0.1166666667f, 1e-6f, "independent CI hi");
+
+    float mean2 = 0, lo2 = 0, hi2 = 0;
+    meanDeltaCIFromPlan(plan, d2, &mean2, &lo2, &hi2);
+    // Shared draws: CI endpoints for half-deltas are half of independent boots' percentile.
+    expectNear(lo2, -0.025f, 1e-6f, "shared-draw P2 lo");
+    expectNear(hi2, 0.0583333333f, 1e-6f, "shared-draw P2 hi");
+
+    // M-INTERF independent reference
+    std::vector<BootstrapUnit> mi = {
+        BootstrapUnit{"MI-1", "UNA", {"U1", "U2"}, false, true},
+        BootstrapUnit{"MI-2", "UNA", {"U3", "U4"}, false, true},
+    };
+    std::map<std::string, float> mi_d = {
+        {"U1", -0.01f}, {"U2", -0.02f}, {"U3", 0.03f}, {"U4", 0.04f},
+    };
+    float mi_m = 0, mi_lo = 0, mi_hi = 0;
+    bootstrapMInterfMeanDeltaCI(mi, mi_d, seed ^ kMInterfBootstrapSeedSalt, 10, &mi_m, &mi_lo,
+                                &mi_hi);
+    expectNear(mi_m, 0.01f, 1e-6f, "mi point");
+    expectNear(mi_lo, -0.015f, 1e-6f, "mi lo");
+    expectNear(mi_hi, 0.035f, 1e-6f, "mi hi");
+}
+
+void testSharedPairedDrawsAcrossContrasts() {
+    std::vector<BootstrapUnit> units = {
+        BootstrapUnit{"AMB-0", "AMB", {"A1", "A2"}, false, false},
+        BootstrapUnit{"REQ-0", "REQ", {"R1"}, false, false},
+    };
+    std::map<std::string, float> p1 = {{"A1", 0.1f}, {"A2", 0.2f}, {"R1", 0.0f}};
+    std::map<std::string, float> p2 = {{"A1", -0.1f}, {"A2", 0.0f}, {"R1", 0.05f}};
+    std::vector<RunnableCase> cases(3);
+    cases[0].eligibility.blind_id = "A1";
+    cases[0].eligibility.category = "AMB";
+    cases[0].metrics_defined = true;
+    cases[1].eligibility.blind_id = "A2";
+    cases[1].eligibility.category = "AMB";
+    cases[1].metrics_defined = true;
+    cases[2].eligibility.blind_id = "R1";
+    cases[2].eligibility.category = "REQ";
+    cases[2].metrics_defined = true;
+
+    auto plan = planStratifiedCaseWeightedDraws(units, kOfficialBootstrapSeed, 50);
+    auto a = classifyContrastsSharedDraws(Regime::R_FULL, cases, p1, p2, units, {}, true, true,
+                                          kOfficialBootstrapSeed, 50);
+    expect(a.size() == 2, "P1 and P2");
+    // Same seed+B ⇒ same primary plan embedded: CI width may differ but draw identity
+    // is guaranteed by classifyContrastsSharedDraws using one plan — spot-check plan reuse
+    // by equality of replicate expansions under two meanDeltaCIFromPlan calls.
+    float l1 = 0, h1 = 0, l2 = 0, h2 = 0;
+    meanDeltaCIFromPlan(plan, p1, nullptr, &l1, &h1);
+    meanDeltaCIFromPlan(plan, p1, nullptr, &l2, &h2);
+    expectNear(l1, l2, 0.f, "identical CI from identical plan");
+    expectNear(a[0].ci_low, l1, 1e-6f, "shared classify uses same primary draws");
+}
+
+void testSection7ClassificationGates() {
+    OutcomeInputs support;
+    support.ci_low = 0.02f;
+    support.ci_high = 0.05f;
+    support.safeguards_pass = true;
+    support.isolation_pass = true;
+    support.freeze_ok = true;
+    expect(std::string(outcomeName(classifyOutcome(support))) == "SUPPORT", "SUPPORT rule");
+
+    OutcomeInputs null_eq;
+    null_eq.ci_low = -0.005f;
+    null_eq.ci_high = 0.005f;
+    null_eq.safeguards_pass = true;
+    null_eq.isolation_pass = true;
+    null_eq.freeze_ok = true;
+    expect(std::string(outcomeName(classifyOutcome(null_eq))) == "NULL", "NULL equivalence");
+
+    OutcomeInputs tiny_pos = null_eq;
+    tiny_pos.ci_low = 0.002f;
+    tiny_pos.ci_high = 0.008f;
+    expect(std::string(outcomeName(classifyOutcome(tiny_pos))) == "NULL",
+           "tiny positive CI is NULL not SUPPORT");
+
+    // §7.3 order 4: equivalence-region CAUTION (CI ⊆ ±ε_null, safeguards fail).
+    OutcomeInputs caution_equiv = null_eq;
+    caution_equiv.safeguards_pass = false;
+    expect(std::string(outcomeName(classifyOutcome(caution_equiv))) == "CAUTION",
+           "CAUTION equivalence-region + safeguard fail");
+
+    // §7.3 order 6: material-positive CAUTION (L>0, U>ε_null, safeguards fail).
+    OutcomeInputs caution_material = support;
+    caution_material.safeguards_pass = false;
+    expect(std::string(outcomeName(classifyOutcome(caution_material))) == "CAUTION",
+           "CAUTION material-positive + safeguard fail");
+
+    OutcomeInputs fail_iso = support;
+    fail_iso.isolation_pass = false;
+    expect(std::string(outcomeName(classifyOutcome(fail_iso))) == "FAIL", "isolation FAIL");
+
+    OutcomeInputs incon_freeze = support;
+    incon_freeze.freeze_ok = false;
+    expect(std::string(outcomeName(classifyOutcome(incon_freeze))) == "INCONCLUSIVE",
+           "freeze INCONCLUSIVE");
+}
+
+void testOfficialStatisticalConfigGuard() {
+    expect(isOfficialStatisticalConfig(kOfficialBootstrapSeed, kOfficialBootstrapReplicates),
+           "official config accepted");
+    expect(!isOfficialStatisticalConfig(kOfficialBootstrapSeed, kSyntheticSelfTestReplicates),
+           "synthetic B=200 is not official");
+    expect(!isOfficialStatisticalConfig(kOfficialBootstrapSeed, 19999), "B=19999 rejected");
+    expect(!isOfficialStatisticalConfig(0, kOfficialBootstrapReplicates), "wrong seed rejected");
+    std::string err;
+    expect(requireOfficialStatisticalConfig(kOfficialBootstrapSeed, kOfficialBootstrapReplicates,
+                                            &err),
+           "require official ok");
+    expect(!requireOfficialStatisticalConfig(kOfficialBootstrapSeed, kSyntheticSelfTestReplicates,
+                                             &err),
+           "require rejects synthetic B");
+    expect(err.find("self-test only") != std::string::npos, "error names self-test");
+}
+
+void testPanelHDocumentHit() {
+    PanelHCase hc;
+    hc.expected_source_doc = "paperA.pdf";
+    hc.chunk_to_doc = {{"c0", "paperB.pdf"}, {"c1", "paperA.pdf"}, {"c2", "paperA.pdf"}};
+    expectNear(panelHDocumentHitAtK({"c0", "c3", "c4", "c5", "c6"}, hc), 0.f, 0.f, "miss");
+    expectNear(panelHDocumentHitAtK({"c0", "c1", "c4", "c5", "c6"}, hc), 1.f, 0.f, "hit");
+}
+
+void testSyntheticPanelFFixture() {
+    const auto a =
+        runSyntheticPanelFFixture(kOfficialBootstrapSeed, kSyntheticSelfTestReplicates);
+    const auto b =
+        runSyntheticPanelFFixture(kOfficialBootstrapSeed, kSyntheticSelfTestReplicates);
+    expect(a.primary_units.size() == 4, "synth primary units");
+    expect(a.m_interf_safeguard_units.size() == 1, "synth m-interf units");
+    expect(a.aggregates.size() == 4, "P1/P2 x R-FULL/R-POOL");
+    expect(a.cache_fingerprint == b.cache_fingerprint, "fixture cache fingerprint stable");
+    expectNear(a.aggregates[0].mean_delta_ndcg, b.aggregates[0].mean_delta_ndcg, 1e-6f,
+               "fixture aggregate reproducible");
+    expectNear(a.aggregates[0].ci_low, b.aggregates[0].ci_low, 1e-6f, "fixture CI lo repro");
+    expectNear(a.aggregates[0].ci_high, b.aggregates[0].ci_high, 1e-6f, "fixture CI hi repro");
+
+    bool unscored_ok = false;
+    for (const auto& row : a.per_case) {
+        if (row.blind_id == "S-DIST-018") {
+            unscored_ok = !row.metrics_defined;
+        }
+    }
+    expect(unscored_ok, "fixture unscored control");
+
+    // Partial supported-only: REQ group with two acceptables still scores.
+    int scored = 0;
+    for (const auto& row : a.per_case) {
+        if (row.metrics_defined && row.arm == Arm::A0 && row.regime == Regime::R_FULL) ++scored;
+    }
+    expect(scored == 7, "seven primary-eligible scored A0/R-FULL rows");
+}
+
+void testSealedEligibilityBootstrapIfPresent() {
+    const char* seal = std::getenv("THOTH_PANEL_F_LABEL_SEAL");
+    const std::string seal_dir =
+        seal ? seal
+             : "/home/steve/egar_research_sealed/grag_core_validation_v1_20261216_panel_f_labels";
+    const std::string elig = seal_dir + "/eligibility/case_eligibility.jsonl";
+    const std::string key = seal_dir + "/frozen_key/panel_f_proposed_key_v2.jsonl";
+    const std::string pkt = seal_dir + "/cases/adjudication_packet.jsonl";
+    {
+        std::ifstream probe(elig);
+        if (!probe) {
+            std::cerr << "SKIP: sealed eligibility not present at " << elig << '\n';
+            return;
+        }
+    }
+    std::vector<ChunkRef> empty_corpus;  // corpus ids not required for eligibility/bootstrap
+    std::vector<RunnableCase> cases;
+    std::string err;
+    expect(loadPanelFCases(elig, key, pkt, empty_corpus, &cases, &err),
+           "sealed loadPanelFCases " + err);
+    expect(cases.size() == 100, "sealed n_cases=100");
+    int primary = 0;
+    int unscored = 0;
+    for (const auto& rc : cases) {
+        if (rc.eligibility.primary_eligible) ++primary;
+        if (!rc.metrics_defined) ++unscored;
+        // Supporting labels must never enter essentials.
+        for (const auto& sid : rc.key.supporting_chunk_ids) {
+            expect(std::find(rc.spec.essential_chunk_ids.begin(), rc.spec.essential_chunk_ids.end(),
+                             sid) == rc.spec.essential_chunk_ids.end(),
+                   "supporting not in essentials " + rc.eligibility.blind_id);
+        }
+    }
+    expect(primary == kPrimaryCaseCount, "primary n=99");
+    expect(unscored == 1, "one unscored control");
+
+    std::vector<BootstrapUnit> units, mi;
+    expect(buildBootstrapUnits(cases, &units, &mi, &err), "sealed buildBootstrapUnits " + err);
+    expect(static_cast<int>(units.size()) == kBootstrapUnitCount, "79 bootstrap units");
+    expect(static_cast<int>(mi.size()) == kMInterfSafeguardPairCount, "9 M-INTERF pairs");
+
+    SealPins pins;
+    expect(verifyLabelSealLayout(seal_dir, "", &pins, &err), "sealed verify " + err);
+    expect(pins.evidence_key_sha256 == kEvidenceKeySha256, "evidence key pin");
+}
+
+void testOutcomeClassificationViaRunner() {
+    std::vector<RunnableCase> cases(1);
+    cases[0].eligibility.blind_id = "X";
+    cases[0].eligibility.category = "REQ";
+    cases[0].eligibility.primary_eligible = true;
+    cases[0].metrics_defined = true;
+    BootstrapUnit u;
+    u.unit_id = "X";
+    u.stratum_category = "REQ";
+    u.case_ids = {"X"};
+    std::map<std::string, float> d = {{"X", 0.0f}};
+    auto agg = classifyContrast("P1", Regime::R_FULL, cases, d, {u}, {}, true, true, 1, 50);
+    expect(std::string(outcomeName(agg.outcome)) == "NULL" ||
+               std::string(outcomeName(agg.outcome)) == "INCONCLUSIVE",
+           "near-zero CI classifies NULL or INCONCLUSIVE depending on width");
+}
+
 }  // namespace
 
 int main() {
@@ -581,6 +995,17 @@ int main() {
     testOutcomeBoundaries();
     testArtifactIntegrity();
     testA1EquivalenceVsProductionRescore();
+    testEligibilityAndUnscoredControl();
+    testBootstrapReproducibilityAndDenom();
+    testEmbeddingCacheIntegrityAndLabelIsolation();
+    testIndependentBootstrapReference();
+    testSharedPairedDrawsAcrossContrasts();
+    testSection7ClassificationGates();
+    testOfficialStatisticalConfigGuard();
+    testPanelHDocumentHit();
+    testSyntheticPanelFFixture();
+    testSealedEligibilityBootstrapIfPresent();
+    testOutcomeClassificationViaRunner();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " assertion(s) failed\n";
