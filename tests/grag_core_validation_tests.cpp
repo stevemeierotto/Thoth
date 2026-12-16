@@ -863,6 +863,209 @@ void testSection7ClassificationGates() {
            "freeze INCONCLUSIVE");
 }
 
+void testScoreFromCacheSyntheticOfficialPipeline() {
+    ScoreFromCacheConfig cfg;
+    cfg.synthetic_panel_fixture = true;
+    cfg.require_official_stats = true;
+    cfg.bootstrap_seed = kOfficialBootstrapSeed;
+    cfg.bootstrap_replicates = kOfficialBootstrapReplicates;
+    cfg.output_dir = "/tmp/gcv_score_from_cache_test_a";
+    cfg.enforce_corpus_sha_pin = false;
+
+    ScoreFromCacheResult a;
+    std::string err;
+    expect(runScoreFromCache(cfg, &a, &err), "runScoreFromCache A " + err);
+    expect(a.official_statistical_config, "official stats");
+    expect(!a.official_benchmark_result, "not official benchmark");
+    expect(a.cases.size() == 100, "100 cases");
+    expect(static_cast<int>(a.primary_units.size()) == kBootstrapUnitCount, "79 units");
+    expect(static_cast<int>(a.m_interf_units.size()) == kMInterfSafeguardPairCount, "9 mi");
+    expect(a.primary_draw_plan.replicates == kOfficialBootstrapReplicates, "B=20000");
+    expect(a.m_interf_draw_plan.replicates == kOfficialBootstrapReplicates, "mi B");
+    expect(a.aggregates.size() == 4, "4 aggregates");
+
+    int unscored_rows = 0;
+    bool found_018 = false;
+    for (const auto& row : a.per_case) {
+        if (row.blind_id == "BLIND-018") {
+            found_018 = true;
+            if (!row.metrics_defined) ++unscored_rows;
+            expect(!row.metrics_defined, "018 undefined");
+        }
+    }
+    expect(found_018 && unscored_rows == 6, "018 six arm/regime unscored rows");
+
+    int gce_cases = 0;
+    for (const auto& rc : a.cases) {
+        if (rc.eligibility.gce_member) ++gce_cases;
+    }
+    expect(gce_cases == 2, "GCE pair size 2");
+
+    // Sensitivity: 12 partials planted in fixture (8 REQ + 4 CMP).
+    int partial_n = -1;
+    int full_n = -1;
+    for (const auto& s : a.sensitivity) {
+        if (s.slice_id == "partial_only") partial_n = s.n_cases;
+        if (s.slice_id == "full_only") full_n = s.n_cases;
+    }
+    expect(partial_n == 12, "12 partial sensitivity");
+    expect(full_n == 87, "87 full sensitivity");
+
+    // Planted REQ A1 lift: category REQ mean Δ for P1 R-FULL should be > 0.
+    auto it = a.category_mean_delta_p1_rfull.find("REQ");
+    expect(it != a.category_mean_delta_p1_rfull.end(), "REQ category present");
+    if (it != a.category_mean_delta_p1_rfull.end()) {
+        expect(it->second > 0.05f, "planted REQ A1 lift");
+    }
+
+    expect(writeScoreFromCachePackage(a, cfg.output_dir, &err), "write package A " + err);
+
+    ScoreFromCacheResult b;
+    expect(runScoreFromCache(cfg, &b, &err), "runScoreFromCache B " + err);
+    expect(a.package_content_fingerprint == b.package_content_fingerprint,
+           "reproducible package fingerprint");
+    expect(bootstrapDrawPlanContentSha(a.primary_draw_plan) ==
+               bootstrapDrawPlanContentSha(b.primary_draw_plan),
+           "identical primary draw plans");
+    expect(bootstrapDrawPlanContentSha(a.m_interf_draw_plan) ==
+               bootstrapDrawPlanContentSha(b.m_interf_draw_plan),
+           "identical m-interf draw plans");
+
+    // Fail-closed: non-official B rejected when required.
+    ScoreFromCacheConfig bad = cfg;
+    bad.bootstrap_replicates = kSyntheticSelfTestReplicates;
+    ScoreFromCacheResult rejected;
+    expect(!runScoreFromCache(bad, &rejected, &err), "reject synthetic B for official path");
+}
+
+void testCorpusLoadFailClosed() {
+    std::string err;
+    CorpusLoadResult corpus;
+    expect(!loadCorpusChunksJsonl("/tmp/gcv_does_not_exist_chunks.jsonl", &corpus, &err),
+           "missing corpus fails");
+}
+
+static std::string p1RfullOutcome(const ScoreFromCacheResult& r) {
+    for (const auto& a : r.aggregates) {
+        if (a.contrast_id == "P1" && a.regime == Regime::R_FULL) return outcomeName(a.outcome);
+    }
+    return "MISSING";
+}
+
+void testPlantedAggregateOutcomesViaScorePath() {
+    std::string err;
+    ScoreFromCacheResult support;
+    expect(runPlantedAggregateOutcomeFixture(PlantedAggregateKind::Support, &support, &err),
+           "plant SUPPORT " + err);
+    expect(p1RfullOutcome(support) == "SUPPORT", "aggregate SUPPORT via scoreLoadedCases");
+    expect(!support.official_benchmark_result, "planted never official benchmark");
+
+    ScoreFromCacheResult nullish;
+    expect(runPlantedAggregateOutcomeFixture(PlantedAggregateKind::NullEquivalent, &nullish, &err),
+           "plant NULL " + err);
+    expect(p1RfullOutcome(nullish) == "NULL", "aggregate NULL equivalence via score path");
+
+    ScoreFromCacheResult fail;
+    expect(runPlantedAggregateOutcomeFixture(PlantedAggregateKind::FailHarm, &fail, &err),
+           "plant FAIL " + err);
+    expect(p1RfullOutcome(fail) == "FAIL", "aggregate FAIL harm via score path");
+
+    ScoreFromCacheResult incon;
+    expect(runPlantedAggregateOutcomeFixture(PlantedAggregateKind::InconclusiveFreeze, &incon, &err),
+           "plant INCONCLUSIVE " + err);
+    expect(p1RfullOutcome(incon) == "INCONCLUSIVE", "aggregate INCONCLUSIVE freeze via score path");
+}
+
+void testCacheIdentityAndBindingRejection() {
+    std::string err;
+    std::vector<std::pair<std::string, std::string>> texts = {
+        {"Q:1", "query one"}, {"G:1", "goal one"}, {"E:c0", "chunk zero"}};
+    EmbeddingCacheDocument doc;
+    expect(synthesizeEmbeddingCache(texts, 4, "v_cache", &doc, &err, "backend_a"),
+           "synth " + err);
+
+    EmbeddingCacheExpectations ex;
+    ex.embedding_version = "v_cache";
+    ex.backend_id = "backend_a";
+    ex.dim = 4;
+    expect(requireCacheMatchesExpectations(doc, ex, &err), "expect ok");
+
+    ex.backend_id = "other_backend";
+    expect(!requireCacheMatchesExpectations(doc, ex, &err), "backend reject");
+    ex.backend_id = "backend_a";
+    ex.embedding_version = "wrong";
+    expect(!requireCacheMatchesExpectations(doc, ex, &err), "version reject");
+    ex.embedding_version = "v_cache";
+    ex.dim = 8;
+    expect(!requireCacheMatchesExpectations(doc, ex, &err), "dim reject");
+
+    CorpusLoadResult corpus;
+    corpus.chunk_texts["c0"] = "chunk zero";
+    corpus.refs = {{"c0", "E:c0"}};
+    RunnableCase rc;
+    rc.eligibility.blind_id = "1";
+    rc.metrics_defined = true;
+    rc.prompt = BlindPrompt{"1", "query one", "goal one"};
+    rc.spec.query_embedding_id = "Q:1";
+    rc.spec.goal_embedding_id = "G:1";
+    rc.spec.corpus = corpus.refs;
+    expect(requireCacheContentBinding(doc, corpus, {rc}, &err), "binding ok");
+
+    corpus.chunk_texts["c0"] = "CHUNK ZERO ALTERED";
+    expect(!requireCacheContentBinding(doc, corpus, {rc}, &err), "corpus text reject");
+    corpus.chunk_texts["c0"] = "chunk zero";
+    rc.prompt.query = "query ALTERED";
+    expect(!requireCacheContentBinding(doc, corpus, {rc}, &err), "query text reject");
+    rc.prompt.query = "query one";
+    rc.prompt.goal = "goal ALTERED";
+    expect(!requireCacheContentBinding(doc, corpus, {rc}, &err), "goal text reject");
+
+    // Missing vector
+    EmbeddingCacheDocument missing = doc;
+    missing.cache.vectors.erase("Q:1");
+    missing.content_fingerprint = recomputeEmbeddingCacheFingerprint(missing);
+    expect(!validateEmbeddingCacheIntegrity(missing, &err), "missing vector integrity");
+
+    // Corrupt vector with stale fingerprint claim
+    EmbeddingCacheDocument corrupt = doc;
+    corrupt.cache.vectors["Q:1"][0] += 0.25f;
+    expect(!validateEmbeddingCacheIntegrity(corrupt, &err), "corrupt reject");
+}
+
+void testOfficialDesignationGate() {
+    expect(!designateOfficialBenchmarkResult(true, true, true, true, true),
+           "synthetic cannot be official");
+    expect(!designateOfficialBenchmarkResult(false, true, true, false, true),
+           "unverified provenance cannot be official");
+    expect(!designateOfficialBenchmarkResult(false, false, true, true, true),
+           "pin mismatch cannot be official");
+    expect(designateOfficialBenchmarkResult(false, true, true, true, true),
+           "all gates allow designation");
+}
+
+void testPoolExclusionRfullVsRpool() {
+    RankResult full, pool;
+    std::string err;
+    expect(runPoolExclusionFixture(&full, &pool, &err), "pool fixture " + err);
+    expect(pool.candidate_pool_ids.size() == 40, "pool size 40");
+    bool pool_has = false;
+    for (const auto& id : pool.candidate_pool_ids) {
+        if (id == "x50") pool_has = true;
+    }
+    expect(!pool_has, "essential outside R_POOL");
+    bool full_top = false;
+    for (size_t i = 0; i < std::min<size_t>(5, full.ranked.size()); ++i) {
+        if (full.ranked[i].chunk_id == "x50") full_top = true;
+    }
+    expect(full_top, "R_FULL A1 ranks essential in top-k");
+    // R_POOL A1 top-k must not include essential
+    bool pool_top = false;
+    for (size_t i = 0; i < std::min<size_t>(5, pool.ranked.size()); ++i) {
+        if (pool.ranked[i].chunk_id == "x50") pool_top = true;
+    }
+    expect(!pool_top, "R_POOL A1 cannot surface out-of-pool essential");
+}
+
 void testOfficialStatisticalConfigGuard() {
     expect(isOfficialStatisticalConfig(kOfficialBootstrapSeed, kOfficialBootstrapReplicates),
            "official config accepted");
@@ -1002,6 +1205,12 @@ int main() {
     testSharedPairedDrawsAcrossContrasts();
     testSection7ClassificationGates();
     testOfficialStatisticalConfigGuard();
+    testScoreFromCacheSyntheticOfficialPipeline();
+    testCorpusLoadFailClosed();
+    testPlantedAggregateOutcomesViaScorePath();
+    testCacheIdentityAndBindingRejection();
+    testOfficialDesignationGate();
+    testPoolExclusionRfullVsRpool();
     testPanelHDocumentHit();
     testSyntheticPanelFFixture();
     testSealedEligibilityBootstrapIfPresent();
