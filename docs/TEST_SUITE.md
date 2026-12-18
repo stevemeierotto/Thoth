@@ -101,38 +101,55 @@ PLAN_COMPLETED
 
 ---
 
-## TC-03: GRAG Math Verification
+## TC-03: Goal Retrieval Ranking Mode
 
-**Purpose:** Confirm that the RETRIEVAL step uses directional scoring
-(not plain cosine similarity) when a goal is active.
+**Purpose:** Confirm that the executed plan's RETRIEVAL step ranks in the
+mode its payload selects. Since the dense retrieval default (engine
+`3dfb6eb`, 2026-12-18; `GRAG.md` §8.10), a RETRIEVAL step without
+`retrieval_mode` ranks by dense query cosine only. GRAG is an explicit
+opt-in (`retrieval_mode: "goal_directed"`).
 
 **Steps:**
-Same as TC-02. After PLAN_COMPLETED, check `grag_benchmark.jsonl`.
+Same as TC-02. After PLAN_COMPLETED, check `decision_trace.jsonl` and
+`grag_benchmark.jsonl`.
 
-**Pass Signals:**
+**Locating the row:**
 
-Find the benchmark entry that corresponds to the plan's RETRIEVAL step
-(match by timestamp or request_id). Confirm:
+1. Take `plan_id` from the PLAN_COMPLETED event that ended the goal run.
+2. Take the first RETRIEVAL `STEP_STARTED` for that `plan_id` (its `step_id`).
+3. Read that step's `payload.retrieval_mode` from the latest PLAN_CREATED or
+   PLAN_REVISED snapshot for the same `plan_id`.
+4. Use the latest `grag_benchmark.jsonl` row whose diagnostics `plan_id`
+   **and** `step_id` both match. Never match by `step_id` alone: every
+   mock-planner plan uses `retrieve-context`.
 
-```json
-{
-  "scoring_type": "grag",
-  "alpha": 1.0,
-  "direction_magnitude": "> 0.5"
-}
-```
+**Pass Signals by mode:**
 
-The `direction_magnitude` confirms goal embedding ≠ state embedding,
-meaning the direction vector is meaningful (not collapsed).
+The runtime pipeline mode is AUTO (the plugin does not load a config
+mode), so an omitted `retrieval_mode` resolves to dense. Explicit payload
+modes override config. Config-GRAG precedence for omitted modes is covered
+by `testDenseQueryBaseline` in `thoth-core-tests`.
 
-Acceptable range for `alpha`: 0.3 – 1.0 (depends on goal/state distance).
-A value of exactly 0.0 is a failure.
+| `retrieval_mode` | Required diagnostics |
+|------------------|----------------------|
+| omitted or `dense_query` | `scoring_type: "dense_query"`; `suppress_directional: true`; `directional_scoring_active: false`; `directional_status: "inactive"`; `alpha: 0`; `direction_magnitude: 0`; `effective_weights` query 1.0 and direction, keyword, graph, trajectory 0; `trajectory_scoring_active: false` |
+| `goal_directed` | `alpha >= 0.01`; `direction_magnitude > 0`; `scoring_type` equals the label for that alpha (`grag_hybrid` above 0.99, else `grag_blended_hybrid`); `suppress_directional: false`; `directional_scoring_active: true` |
+| `requirement_directed` | `scoring_type: "rag_hybrid"`; `suppress_directional: true`; `directional_scoring_active: false`; `trajectory_scoring_active: false`; `alpha: 0`; `direction_magnitude: 0` |
+| anything else | Failure (unknown mode) |
+
+All modes also require `goal_present: true`.
+
+**Reading `goal_present` and `goal_source`:** on plan RETRIEVAL rows,
+`goal_present` is true when the call has plan context (`plan_id`) or a goal
+embedding. It does not prove that a goal embedding reached ranking.
+`goal_source` is stamped only on the chat path (`executive` / `session` /
+`none`), so plan-step rows show `goal_source: "none"` by design.
 
 **Fail Conditions:**
-- `scoring_type: "cosine"` → goal embedding not reaching RAGPipeline
-- `alpha: 0.0` → direction vector collapsed or goal not set
-- `direction_magnitude: 0.0` → goal and state embeddings are identical
-- No entry in grag_benchmark.jsonl → RETRIEVAL step never called RAGPipeline
+- No PLAN_COMPLETED / RETRIEVAL `STEP_STARTED` → goal run did not execute a retrieval
+- No row for the executed `plan_id` + `step_id` → RETRIEVAL step never logged diagnostics
+- Default step shows a GRAG or hybrid `scoring_type` → dense default regressed
+- Explicit `goal_directed` with `alpha < 0.01` or `direction_magnitude: 0` → direction collapsed or goal not reaching RAGPipeline
 
 ---
 
@@ -253,7 +270,7 @@ Use this after running all tests. All must pass before merging changes.
 |------|-------------|-------|-------|
 | TC-01 | Plain chat, no goal, conversational mode | | |
 | TC-02 | Goal sets plan with RETRIEVAL step first | | |
-| TC-03 | GRAG math: alpha > 0, magnitude > 0.5 | | |
+| TC-03 | Goal RETRIEVAL ranks per payload mode (default: dense_query) | | |
 | TC-04 | Chat during active goal uses PLAN_AWARE | | |
 | TC-05 | UI scores panel updates from GRAG retrieval | | |
 | TC-06 | No tool hallucination on general questions | | |

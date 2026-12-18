@@ -15,9 +15,11 @@
 #include "executive_controller.h"
 #include "benchmark_context.h"
 #include "corpus_create.h"
+#include "retrieval_step_query.h"
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -102,27 +104,6 @@ static bool isGragScoringType(const std::string& scoringType) {
            scoringType == "rag_hybrid" || scoringType == "grag_blended_hybrid";
 }
 
-static json latestGragDiagnostics(const std::vector<json>& bench, bool requireGoalPresent) {
-    for (auto it = bench.rbegin(); it != bench.rend(); ++it) {
-        const json d = benchDiagnostics(*it);
-        if (!d.is_object()) {
-            continue;
-        }
-        std::string st;
-        if (d.contains("scoring_type") && d["scoring_type"].is_string()) {
-            st = d["scoring_type"].get<std::string>();
-        }
-        if (!isGragScoringType(st)) {
-            continue;
-        }
-        if (requireGoalPresent && !d.value("goal_present", false)) {
-            continue;
-        }
-        return d;
-    }
-    return json();
-}
-
 static bool chatRetrievalDiagnosticsPresent(const std::vector<json>& bench) {
     for (auto it = bench.rbegin(); it != bench.rend(); ++it) {
         const json d = benchDiagnostics(*it);
@@ -182,6 +163,82 @@ static std::vector<json> traceEvents(const std::vector<json>& trace) {
         }
     }
     return events;
+}
+
+/** The plan RETRIEVAL step whose diagnostics TC-03 checks. */
+struct ExecutedRetrievalStep {
+    std::string plan_id;
+    std::string step_id;
+    json payload = json::object();
+};
+
+/**
+ * Resolve the plan that the most recent PLAN_COMPLETED finished, its first
+ * RETRIEVAL step, and that step's payload as of its last STEP_STARTED
+ * (latest PLAN_CREATED / PLAN_REVISED snapshot for the same plan_id).
+ */
+static ExecutedRetrievalStep resolveExecutedRetrievalStep(const std::vector<json>& trace) {
+    ExecutedRetrievalStep out;
+    for (auto it = trace.rbegin(); it != trace.rend(); ++it) {
+        if (it->value("event_type", "") == "PLAN_COMPLETED") {
+            out.plan_id = it->value("plan_id", "");
+            break;
+        }
+    }
+    if (out.plan_id.empty()) {
+        return out;
+    }
+    for (const auto& e : trace) {
+        if (e.value("event_type", "") == "STEP_STARTED"
+            && e.value("plan_id", "") == out.plan_id
+            && metadataObject(e).value("step_type", -1) == 1) {
+            out.step_id = e.value("step_id", "");
+            break;
+        }
+    }
+    if (out.step_id.empty()) {
+        return out;
+    }
+    json snapshotPayload = json::object();
+    for (const auto& e : trace) {
+        const std::string type = e.value("event_type", "");
+        if (e.value("plan_id", "") != out.plan_id) {
+            continue;
+        }
+        if (type == "PLAN_CREATED" || type == "PLAN_REVISED") {
+            const json meta = metadataObject(e);
+            snapshotPayload = json::object();
+            if (meta.contains("plan") && meta["plan"].is_object()
+                && meta["plan"].contains("steps") && meta["plan"]["steps"].is_array()) {
+                for (const auto& s : meta["plan"]["steps"]) {
+                    if (s.is_object() && s.value("step_id", "") == out.step_id
+                        && s.contains("payload") && s["payload"].is_object()) {
+                        snapshotPayload = s["payload"];
+                    }
+                }
+            }
+        } else if (type == "STEP_STARTED" && e.value("step_id", "") == out.step_id) {
+            out.payload = snapshotPayload;
+        }
+    }
+    return out;
+}
+
+/** Latest grag_benchmark diagnostics row for exactly this plan_id + step_id. */
+static json retrievalDiagnosticsFor(const std::vector<json>& bench,
+                                    const ExecutedRetrievalStep& step) {
+    for (auto it = bench.rbegin(); it != bench.rend(); ++it) {
+        const json d = benchDiagnostics(*it);
+        if (d.is_object() && d.value("plan_id", "") == step.plan_id
+            && d.value("step_id", "") == step.step_id) {
+            return d;
+        }
+    }
+    return json();
+}
+
+static bool nearlyEqual(double a, double b) {
+    return std::fabs(a - b) <= 1e-6;
 }
 
 struct RunFlags {
@@ -451,22 +508,84 @@ int main(int argc, char** argv) {
     fail(report("TC-02", "RETRIEVAL STEP_STARTED before LLM", retStart >= 0 && llmStart >= 0 && retStart < llmStart,
                 "RETRIEVAL/LLM step order wrong in trace"));
 
+    // TC-03: the executed plan's RETRIEVAL step must rank in the mode its payload
+    // selects. A missing retrieval_mode resolves through the pipeline config; the
+    // plugin runtime never sets that config mode, so it stays AUTO and resolves to
+    // dense_query. Config-GRAG precedence is covered by testDenseQueryBaseline.
     const auto bench = loadJsonl(benchPath);
-    const json latestGrag = latestGragDiagnostics(bench, true);
-    const json latestGragAny = latestGrag.is_object() ? latestGrag : latestGragDiagnostics(bench, false);
-    const json& gragRow = latestGrag.is_object() ? latestGrag : latestGragAny;
-    const double alpha = jsonDouble(gragRow, "alpha");
-    const double magnitude = jsonDouble(gragRow, "direction_magnitude");
-    const bool goalGrag = gragRow.is_object() && gragRow.value("goal_present", false);
-    fail(report("TC-03", "grag scoring entry present", gragRow.is_object(),
-                "No grag/rag_hybrid entry in grag_benchmark.jsonl"));
-    if (devTier) {
-        fail(report("TC-03", "goal-scoped retrieval logged (goal_present)", goalGrag,
-                    "No goal-scoped GRAG row after executeGoal"));
-    } else {
-        fail(report("TC-03", "alpha > 0", alpha > 0.0, "Direction blend collapsed"));
-        fail(report("TC-03", "direction_magnitude > 0", magnitude > 0.0,
-                    "Goal and state embeddings may be identical"));
+    const ExecutedRetrievalStep executed = resolveExecutedRetrievalStep(trace);
+    const json row = retrievalDiagnosticsFor(bench, executed);
+    fail(report("TC-03", "executed plan RETRIEVAL step resolved",
+                !executed.plan_id.empty() && !executed.step_id.empty(),
+                "No PLAN_COMPLETED with a RETRIEVAL STEP_STARTED in trace"));
+    fail(report("TC-03", "diagnostics row for executed plan_id + step_id", row.is_object(),
+                "No grag_benchmark.jsonl row matches the executed plan's RETRIEVAL step"));
+
+    std::string requestedMode;
+    if (executed.payload.contains("retrieval_mode")
+        && executed.payload["retrieval_mode"].is_string()) {
+        requestedMode = Thoth::RetrievalStepQuery::trimCopy(
+            executed.payload["retrieval_mode"].get<std::string>());
+    }
+    std::cout << "  INFO  TC-03 | plan_id=" << executed.plan_id
+              << " step_id=" << executed.step_id << " retrieval_mode="
+              << (requestedMode.empty() ? "(unspecified)" : requestedMode) << "\n";
+
+    if (row.is_object()) {
+        const std::string scoringType = row.value("scoring_type", "");
+        const double alpha = jsonDouble(row, "alpha", -1.0);
+        const double magnitude = jsonDouble(row, "direction_magnitude", -1.0);
+        const json weights = row.value("effective_weights", json::object());
+        const bool suppressed = row.value("suppress_directional", false);
+        const bool directionalActive = row.value("directional_scoring_active", true);
+        const bool trajectoryActive = row.value("trajectory_scoring_active", true);
+
+        // goal_present marks plan or goal context (rag.cpp), not proof that a goal
+        // embedding reached ranking; goal_source is only stamped on the chat path.
+        fail(report("TC-03", "goal_present (plan/goal context)",
+                    row.value("goal_present", false),
+                    "Goal-run retrieval row lacks goal_present"));
+
+        if (requestedMode.empty() || requestedMode == "dense_query") {
+            fail(report("TC-03", "scoring_type == dense_query", scoringType == "dense_query",
+                        "Default goal retrieval did not use dense query-only ranking"));
+            fail(report("TC-03", "directional scoring inactive",
+                        suppressed && !directionalActive
+                            && row.value("directional_status", "") == "inactive"
+                            && nearlyEqual(alpha, 0.0) && nearlyEqual(magnitude, 0.0),
+                        "Dense row shows directional suppression off or nonzero alpha/magnitude"));
+            fail(report("TC-03", "effective weights query=1, others 0",
+                        nearlyEqual(jsonDouble(weights, "query", -1.0), 1.0)
+                            && nearlyEqual(jsonDouble(weights, "direction", -1.0), 0.0)
+                            && nearlyEqual(jsonDouble(weights, "keyword", -1.0), 0.0)
+                            && nearlyEqual(jsonDouble(weights, "graph", -1.0), 0.0)
+                            && nearlyEqual(jsonDouble(weights, "trajectory", -1.0), 0.0)
+                            && !trajectoryActive,
+                        "Dense row carries non-query contributions"));
+        } else if (requestedMode == "goal_directed") {
+            // GragScorer labels by alpha; >= 0.01 is required for a live blend.
+            const std::string expected = alpha > 0.99 ? "grag_hybrid" : "grag_blended_hybrid";
+            fail(report("TC-03", "goal_directed: alpha >= 0.01 and direction_magnitude > 0",
+                        alpha >= 0.01 && magnitude > 0.0,
+                        "Direction blend collapsed or goal and state embeddings identical"));
+            fail(report("TC-03", "goal_directed: scoring_type matches alpha",
+                        scoringType == expected,
+                        "scoring_type does not match the GRAG label for the reported alpha"));
+            fail(report("TC-03", "goal_directed: directional scoring active",
+                        !suppressed && directionalActive,
+                        "Explicit goal_directed row is suppressed or inactive"));
+        } else if (requestedMode == "requirement_directed") {
+            fail(report("TC-03", "requirement_directed: scoring_type == rag_hybrid",
+                        scoringType == "rag_hybrid",
+                        "Requirement-directed row is not query-focused hybrid"));
+            fail(report("TC-03", "requirement_directed: directional and trajectory suppressed",
+                        suppressed && !directionalActive && !trajectoryActive
+                            && nearlyEqual(alpha, 0.0) && nearlyEqual(magnitude, 0.0),
+                        "Requirement-directed row kept goal/state/trajectory signal"));
+        } else {
+            fail(report("TC-03", "known retrieval_mode", false,
+                        "Executed RETRIEVAL payload has an unknown retrieval_mode"));
+        }
     }
 
     // ── TC-04 / TC-05: chat during active goal ─────────────────────────────

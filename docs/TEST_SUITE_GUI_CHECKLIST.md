@@ -25,7 +25,7 @@
 |---|---------------|------------------------|------------------|
 | **TC-01** | New session → chat: `What is GRAG?` | Graph → CONVERSATIONAL | `logs/chat_rag.jsonl` — turn logged; no active goal |
 | **TC-02** | **Agent → Run Goal** or `goal: Analyze the ExecutiveController…` | Plan Execution: RETRIEVAL then LLM steps appear | `decision_trace.jsonl` — PLAN_CREATED → STEP_STARTED (RETRIEVAL before LLM) |
-| **TC-03** | Same goal run as TC-02 | GRAG Diagnostics: alpha > 0 | `grag_benchmark.jsonl` — `alpha > 0`, `direction_magnitude > 0`; or `cognitive_metrics.jsonl` — `grag_alpha` |
+| **TC-03** | Same goal run as TC-02 | GRAG Diagnostics: default plan retrieval shows dense query-only (alpha 0, direction inactive) | `grag_benchmark.jsonl` row matching the executed `plan_id` **and** RETRIEVAL `step_id` — `scoring_type: "dense_query"`, query weight 1.0, other weights 0, `goal_present: true`. Explicit `goal_directed` steps instead need `alpha >= 0.01`, `direction_magnitude > 0`. See `TEST_SUITE.md` TC-03 |
 | **TC-04** | While goal running (or banner visible), chat: `What indexes does GRAG use?` | GRAG panel updates on chat retrieval | Chat uses goal-scoped retrieval (PLAN_AWARE) — see `chat_rag.jsonl` grounding |
 | **TC-05** | Same as TC-04 | **GRAG Diagnostics** shows non-zero scores + chunk list | User visual confirm (no stale panel) |
 | **TC-06** | With goal active, ask: `How does GRAG calculate alpha?` | No tool steps in Plan Execution | Response is prose only — no `tool_call` JSON in chat |
@@ -46,6 +46,8 @@
 | TC-07 | Goal persists after completion | ✅ | `active_goal` retained; "What did you find?" in `chat_rag.jsonl` after goal |
 
 **Headless regression (same contract):** `run_test_suite --dev` 7/7 (2026-06-29); `ctest -L fast` 3/3.
+
+*Historical record. This pass predates the dense retrieval default (2026-12-18); its TC-03 evidence reflects the former GRAG default. The current TC-03 contract is in the checklist above.*
 
 ---
 
