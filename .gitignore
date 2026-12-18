@@ -43,3 +43,9 @@ __pycache__/
 
 # Local GGUF downloads (seed into Docker llama-models volume)
 models/
+
+# Sealed research runtime and adjudication / answer-key artifacts
+/.research_runtime/
+*Sealed_Adjudication_Key*.xlsx
+SEALED_ANSWER_VERIFY.md
+SEALED_EXPECTATIONS.operator.md
