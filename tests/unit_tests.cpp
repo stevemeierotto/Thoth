@@ -86,6 +86,7 @@
 #include "sqlite_memory_repository.h"
 #include "memory_pruning_config.h"
 #include "memory_consolidation_metrics.h"
+#include "memory_consolidation_config.h"
 #include "consolidation_policy.h"
 #include "consolidation_api.h"
 #include "clock.h"
@@ -683,15 +684,23 @@ static bool testP4bEffectiveRetrievalDiagnostics() {
         engine->updateVocabulary(c2);
         engine->updateVocabulary(goal_text);
         IndexManager idx(engine.get());
+        const std::string session = "p4b-retrieval-session";
+        idx.setSessionId(session);
+        const fs::path pathA =
+            fs::absolute(makeTempPath("p4b_a").replace_extension(".txt")).lexically_normal();
+        const fs::path pathB =
+            fs::absolute(makeTempPath("p4b_b").replace_extension(".txt")).lexically_normal();
+        idx.registerAttachmentOwner(pathA.string(), session);
+        idx.registerAttachmentOwner(pathB.string(), session);
         CodeChunk a;
-        a.fileName = "a.txt";
+        a.fileName = pathA.string();
         a.symbolName = "a";
         a.startLine = 1;
         a.endLine = 1;
         a.code = c1;
         a.embedding = engine->embed(c1);
         CodeChunk b;
-        b.fileName = "b.txt";
+        b.fileName = pathB.string();
         b.symbolName = "b";
         b.startLine = 1;
         b.endLine = 1;
@@ -705,9 +714,15 @@ static bool testP4bEffectiveRetrievalDiagnostics() {
 
         GragDiagnostics callDiag;
         const int topK = 1;
-        (void)rag.retrieveRelevant(
+        auto reqChunks = rag.retrieveRelevant(
             q, {}, topK, "p4b-req", "plan", "step", goalEmb, goalEmb, goalEmb, &callDiag,
-            nullptr, nullptr, /*suppress_directional_embeddings=*/true);
+            nullptr, nullptr, /*suppress_directional_embeddings=*/true,
+            RetrievalRankingKind::RequirementDirected);
+        if (reqChunks.empty()) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: authorized pool empty "
+                         "(requirement)\n";
+            return false;
+        }
         const int expectedRecall = std::max(topK * 12, 120); // empty active goal under suppress
         if (callDiag.top_k != topK || callDiag.recall_k != expectedRecall
             || !callDiag.suppress_directional
@@ -720,13 +735,36 @@ static bool testP4bEffectiveRetrievalDiagnostics() {
         }
 
         GragDiagnostics unsuppressed;
-        (void)rag.retrieveRelevant(
-            q, {}, topK, "p4b-unsup", "plan", "step", goalEmb, {}, goalEmb, &unsuppressed);
+        auto goalChunks = rag.retrieveRelevant(
+            q, {}, topK, "p4b-unsup", "plan", "step", goalEmb, {}, goalEmb, &unsuppressed,
+            nullptr, nullptr, false, RetrievalRankingKind::GoalDirected);
+        if (goalChunks.empty()) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: authorized pool empty (goal)\n";
+            return false;
+        }
         const int expectedRecallGoal = std::max(topK * 4, 40);
         if (unsuppressed.top_k != topK || unsuppressed.recall_k != expectedRecallGoal
             || unsuppressed.suppress_directional
             || unsuppressed.cognitive_state_class != "empty") {
             std::cerr << "testP4bEffectiveRetrievalDiagnostics: unsuppressed RAG diag mismatch\n";
+            return false;
+        }
+
+        GragDiagnostics denseDiag;
+        auto denseChunks = rag.retrieveRelevant(
+            q, {}, topK, "p4b-dense", "plan", "step", goalEmb, goalEmb, goalEmb, &denseDiag,
+            nullptr, nullptr, false, RetrievalRankingKind::DenseQuery);
+        if (denseChunks.empty()) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: authorized pool empty (dense)\n";
+            return false;
+        }
+        const int expectedDenseRecall = std::max(topK * 12, 120);
+        if (denseDiag.top_k != topK || denseDiag.recall_k != expectedDenseRecall
+            || !denseDiag.suppress_directional
+            || denseDiag.scoring_type != "dense_query"
+            || std::fabs(denseDiag.effective_keyword_weight) > 1e-6f
+            || std::fabs(denseDiag.effective_graph_weight) > 1e-6f) {
+            std::cerr << "testP4bEffectiveRetrievalDiagnostics: dense diag mismatch\n";
             return false;
         }
     }
@@ -2149,7 +2187,9 @@ static bool testRequirementDirectedRetrieval() {
         PlanStep goal_step;
         goal_step.step_id = "r-goal";
         goal_step.type = StepType::RETRIEVAL;
-        goal_step.payload = {{"query", "vibration spectrum K7"}, {"top_k", 2}};
+        goal_step.payload = {{"query", "vibration spectrum K7"},
+                             {"top_k", 2},
+                             {"retrieval_mode", "goal_directed"}};
 
         Thoth::StepExecutionContext ctx;
         ctx.goal_embedding = rag->goalEmbedding;
@@ -2162,7 +2202,7 @@ static bool testRequirementDirectedRetrieval() {
                    != Thoth::RetrievalStepQuery::kModeGoalDirected
             || goal_res.data.value("effective_query", "") != "vibration spectrum K7"
             || goal_res.data.value("retrieved_chunk_count", 0) < 1) {
-            return fail("legacy goal_directed metadata missing");
+            return fail("explicit goal_directed metadata missing");
         }
 
         PlanStep req_step = goal_step;
@@ -2311,6 +2351,952 @@ static bool testRequirementDirectedRetrieval() {
         }
         if (effective_blocked.allowed) {
             return fail("effective dependency query was not authorized/blocked");
+        }
+    }
+
+    return true;
+}
+
+static bool testDenseEmptyPoolDiagnostics() {
+    auto fail = [](const char* msg) {
+        std::cerr << "testDenseEmptyPoolDiagnostics: " << msg << "\n";
+        return false;
+    };
+
+    // No index manager → dense early return must still identify scoring profile.
+    {
+        Config cfg;
+        RAGPipeline rag(std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf),
+                        nullptr, &cfg, nullptr);
+        GragDiagnostics diag;
+        auto out = rag.retrieveRelevant(
+            "empty pool query", {}, 3, "empty-idx", "", "", {}, {}, {}, &diag, nullptr,
+            nullptr, false, RetrievalRankingKind::DenseQuery);
+        if (!out.empty()) {
+            return fail("expected empty delivery without index");
+        }
+        if (diag.scoring_type != "dense_query" || !diag.suppress_directional
+            || diag.recall_k != std::max(3 * 12, 120)
+            || std::fabs(diag.effective_keyword_weight) > 1e-6f
+            || std::fabs(diag.effective_graph_weight) > 1e-6f
+            || diag.chunks_retrieved != 0) {
+            return fail("dense empty-index diagnostics profile missing");
+        }
+    }
+
+    // Authorized-empty scoped corpus: profile stamped without weakening scope.
+    {
+        Config cfg;
+        cfg.database_path = makeTempPath("thoth_dense_empty_pool.db").string();
+        auto memory = std::make_shared<Memory>(cfg);
+        auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+        auto* idx = new IndexManager(engine.get());
+        const std::string session = memory->getActiveSessionId();
+        const std::string other = session + "-other";
+        idx->setSessionId(session);
+        engine->updateVocabulary("orphan document text for dense empty pool");
+        const fs::path orphan =
+            fs::absolute(makeTempPath("dense_orphan").replace_extension(".txt")).lexically_normal();
+        // Owned by a different session → filtered by scope (not admitted).
+        idx->registerAttachmentOwner(orphan.string(), other);
+        CodeChunk ch;
+        ch.fileName = orphan.string();
+        ch.symbolName = "orphan";
+        ch.code = "orphan document text for dense empty pool";
+        ch.embedding = engine->embed(ch.code);
+        idx->addChunkToIndex(std::move(ch));
+
+        RAGPipeline rag(std::move(engine), idx, &cfg, memory.get());
+        GragDiagnostics diag;
+        auto out = rag.retrieveRelevant(
+            "orphan document text", {}, 2, "scoped-empty", "", "", {}, {}, {}, &diag,
+            nullptr, nullptr, false, RetrievalRankingKind::DenseQuery);
+        if (!out.empty()) {
+            return fail("scope filter unexpectedly admitted foreign-owned chunk");
+        }
+        if (diag.scoring_type != "dense_query" || !diag.suppress_directional
+            || diag.recall_k != std::max(2 * 12, 120)
+            || diag.chunks_retrieved != 0
+            || std::fabs(diag.effective_keyword_weight) > 1e-6f) {
+            return fail("dense scoped-empty diagnostics profile missing");
+        }
+    }
+
+    return true;
+}
+
+/** Dense warm-memory ranking must use pure query cosine (not importance scaling). */
+static bool testDenseWarmMemoryCosineIsolation() {
+    auto fail = [](const char* msg) {
+        std::cerr << "testDenseWarmMemoryCosineIsolation: " << msg << "\n";
+        return false;
+    };
+
+    Config cfg;
+    cfg.database_path = makeTempPath("thoth_dense_warm_cosine.db").string();
+    auto memory = std::make_shared<Memory>(cfg);
+    auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+    auto* idx = new IndexManager(engine.get());
+
+    const std::string session = memory->getActiveSessionId();
+    idx->setSessionId(session);
+
+    const std::string query =
+        "unique_warm_alpha_token spectrum diagnostic signature analysis";
+    const std::string warm_text =
+        "unique_warm_alpha_token spectrum diagnostic signature analysis warm summary";
+    // Partial query overlap: cosine must sit between 0.5*warm_cos and warm_cos.
+    const std::string index_text = "unique_warm_alpha_token spectrum diagnostic batch7741 rack";
+    const std::string rejected_text =
+        "unique_warm_alpha_token spectrum diagnostic signature analysis rejected pin";
+
+    for (const auto& t : {query, warm_text, index_text, rejected_text}) {
+        engine->updateVocabulary(t);
+    }
+
+    const fs::path index_path =
+        fs::absolute(makeTempPath("dense_warm_idx").replace_extension(".txt")).lexically_normal();
+    idx->registerAttachmentOwner(index_path.string(), session);
+    CodeChunk index_chunk;
+    index_chunk.fileName = index_path.string();
+    index_chunk.symbolName = "index";
+    index_chunk.code = index_text;
+    index_chunk.embedding = engine->embed(index_text);
+    idx->addChunkToIndex(std::move(index_chunk));
+
+    const std::string live_pin = engine->makeCompatibilityId();
+    auto* repo = memory->getSQLiteRepo();
+    if (!repo) {
+        return fail("SQLite repo unavailable");
+    }
+
+    // High-cosine warm with importance 0 → legacy scaled score = 0.5*cos.
+    // Construct so pure cosine beats the index doc, but importance scaling would not.
+    {
+        Thoth::MessageRecord msg;
+        msg.role = "user";
+        msg.content = "seed turn for warm consolidate";
+        msg.timestamp_ms = 1'700'000'000'000LL;
+
+        Thoth::MemoryRepository::WarmMemoryRecord warm;
+        warm.id = session + "-warm-highcos-lowimp";
+        warm.session_id = session;
+        warm.scope = Thoth::MemoryScope::SESSION;
+        warm.episodic_payload = "{}";
+        warm.rendered_summary = warm_text;
+        warm.importance = 0.0f;
+        warm.novelty = 0.5f;
+        warm.confidence = 1.0f;
+        warm.covered_turn_start = 0;
+        warm.covered_turn_end = 0;
+        warm.covered_ts_start = msg.timestamp_ms;
+        warm.covered_ts_end = msg.timestamp_ms;
+        warm.derived_from_hash = "dense-warm-hash-1";
+        warm.summary_version = 1;
+        warm.created_at_ms = msg.timestamp_ms;
+        warm.embedding = engine->embed(warm_text);
+        warm.embedding_version = Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion;
+        warm.embedding_compat_id = live_pin;
+        if (warm.embedding.empty() || !engine->acceptsStoredEmbedding(warm.embedding)) {
+            return fail("warm embedding rejected unexpectedly");
+        }
+
+        Thoth::MemoryRepository::MemoryConsolidationRequest req;
+        req.session_id = session;
+        req.messages_to_archive = {msg};
+        req.warm = warm;
+        if (!repo->consolidateSessionBatch(req)) {
+            return fail("warm consolidate failed");
+        }
+    }
+
+    // Same lexical content, wrong compat pin → must not participate (auth/eligibility).
+    {
+        Thoth::MessageRecord msg;
+        msg.role = "user";
+        msg.content = "seed turn for rejected warm";
+        msg.timestamp_ms = 1'700'000'000'100LL;
+
+        Thoth::MemoryRepository::WarmMemoryRecord rejected;
+        rejected.id = session + "-warm-rejected-pin";
+        rejected.session_id = session;
+        rejected.scope = Thoth::MemoryScope::SESSION;
+        rejected.episodic_payload = "{}";
+        rejected.rendered_summary = rejected_text;
+        rejected.importance = 1.0f;
+        rejected.novelty = 0.5f;
+        rejected.confidence = 1.0f;
+        rejected.covered_turn_start = 0;
+        rejected.covered_turn_end = 0;
+        rejected.covered_ts_start = msg.timestamp_ms;
+        rejected.covered_ts_end = msg.timestamp_ms;
+        rejected.derived_from_hash = "dense-warm-hash-rejected";
+        rejected.summary_version = 1;
+        rejected.created_at_ms = msg.timestamp_ms;
+        rejected.embedding = engine->embed(rejected_text);
+        rejected.embedding_version = Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion;
+        rejected.embedding_compat_id = "incompatible-pin-not-live";
+        Thoth::MemoryRepository::MemoryConsolidationRequest req;
+        req.session_id = session;
+        req.messages_to_archive = {msg};
+        req.warm = rejected;
+        if (!repo->consolidateSessionBatch(req)) {
+            return fail("rejected-pin warm consolidate failed");
+        }
+    }
+
+    const std::vector<float> q_emb = engine->embed(query);
+    const std::vector<float> warm_emb = engine->embed(warm_text);
+    const auto stored_index = idx->copyChunkByCode(index_text);
+    if (!stored_index || stored_index->embedding.empty()) {
+        return fail("fixture: stored index chunk embedding unavailable");
+    }
+    const float warm_cos = GragScorer::cosine_similarity(q_emb, warm_emb);
+    const float index_cos = GragScorer::cosine_similarity(q_emb, stored_index->embedding);
+    const float scaled_warm = warm_cos * (0.5f + 0.5f * 0.0f);
+    if (!(warm_cos > index_cos + 1e-3f)) {
+        return fail("fixture oracle: warm pure cosine must beat index");
+    }
+    if (!(scaled_warm + 1e-3f < index_cos)) {
+        return fail("fixture oracle: importance scaling must invert vs index (legacy trap)");
+    }
+
+    RAGPipeline rag(std::move(engine), idx, &cfg, memory.get());
+    GragDiagnostics diag;
+    // Nonempty planId exercises all-sessions warm eligibility without goal-admission gates.
+    auto out = rag.retrieveRelevant(
+        query, {}, 3, "warm-iso", "dense-warm-plan", "s1", {}, {}, {}, &diag, nullptr,
+        nullptr, false, RetrievalRankingKind::DenseQuery);
+
+    if (diag.scoring_type != "dense_query" || out.empty()) {
+        return fail("dense retrieval failed or wrong scoring profile");
+    }
+
+    bool found_warm = false;
+    bool found_rejected = false;
+    float warm_final = -1.0f;
+    float index_final = -1.0f;
+    for (const auto& b : diag.breakdowns) {
+        if (b.file_name.rfind("warm_memory:", 0) == 0) {
+            if (b.code_text.find("rejected pin") != std::string::npos
+                || b.file_name.find("warm-rejected-pin") != std::string::npos) {
+                found_rejected = true;
+            }
+            if (b.code_text.find(warm_text) != std::string::npos
+                || b.file_name.find("warm-highcos-lowimp") != std::string::npos) {
+                found_warm = true;
+                warm_final = b.final_score;
+                if (std::fabs(b.final_score - b.query_sim) > 1e-5f) {
+                    return fail("warm final_score must equal query_sim under dense");
+                }
+            }
+        }
+        if (b.file_name.find("dense_warm_idx") != std::string::npos) {
+            index_final = b.final_score;
+        }
+    }
+    if (!found_warm) {
+        return fail("authorized high-cosine warm candidate did not participate");
+    }
+    if (found_rejected) {
+        return fail("incompatible embedding_compat_id warm must not participate");
+    }
+    if (std::fabs(warm_final - warm_cos) > 1e-3f) {
+        return fail("warm score must match genuine query cosine");
+    }
+    if (std::fabs(warm_final - scaled_warm) < 1e-3f) {
+        return fail("warm score looks importance-scaled (legacy behavior restored)");
+    }
+    if (std::fabs(index_final - index_cos) > 1e-3f) {
+        return fail("index candidate missing or not scored by genuine query cosine");
+    }
+    if (!(warm_final > index_final)) {
+        return fail("dense must rank pure-cosine warm above index (legacy scaling would invert)");
+    }
+    if (out.front().fileName.rfind("warm_memory:", 0) != 0) {
+        return fail("top-1 must be warm under pure cosine ranking");
+    }
+
+    return true;
+}
+
+/**
+ * Importance-scaled repository preselection must not drop a higher-cosine
+ * eligible warm memory before dense ranking.
+ */
+static bool testDenseWarmPreselectionNoExclusion() {
+    auto fail = [](const std::string& msg) {
+        std::cerr << "testDenseWarmPreselectionNoExclusion: " << msg << "\n";
+        return false;
+    };
+
+    Config cfg;
+    cfg.database_path = makeTempPath("thoth_dense_warm_presel.db").string();
+    auto memory = std::make_shared<Memory>(cfg);
+    auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+    auto* idx = new IndexManager(engine.get());
+    const std::string session = memory->getActiveSessionId();
+    idx->setSessionId(session);
+
+    const std::string query = "orbital telemetry checksum drift calibration report";
+    const std::string hi_text = "orbital telemetry checksum drift calibration report archived";
+    const std::string index_text = "kiln pottery glaze firing schedule";
+    constexpr int kDecoys = 5;
+    std::vector<std::string> decoy_texts;
+    for (int k = 0; k < kDecoys; ++k) {
+        decoy_texts.push_back("orbital telemetry checksum drift calibration decoy"
+                              + std::to_string(k));
+    }
+
+    engine->updateVocabulary(query);
+    engine->updateVocabulary(hi_text);
+    engine->updateVocabulary(index_text);
+    for (const auto& t : decoy_texts) {
+        engine->updateVocabulary(t);
+    }
+
+    const fs::path index_path =
+        fs::absolute(makeTempPath("dense_presel_idx").replace_extension(".txt")).lexically_normal();
+    idx->registerAttachmentOwner(index_path.string(), session);
+    {
+        CodeChunk ch;
+        ch.fileName = index_path.string();
+        ch.symbolName = "index";
+        ch.code = index_text;
+        ch.embedding = engine->embed(index_text);
+        idx->addChunkToIndex(std::move(ch));
+    }
+
+    auto* repo = memory->getSQLiteRepo();
+    if (!repo) {
+        return fail("SQLite repo unavailable");
+    }
+    const std::string live_pin = engine->makeCompatibilityId();
+    std::int64_t ts = 1'700'000'100'000LL;
+    auto insertWarm = [&](const std::string& id, const std::string& text, float importance) {
+        Thoth::MessageRecord msg;
+        msg.role = "user";
+        msg.content = "seed turn " + id;
+        msg.timestamp_ms = ++ts;
+
+        Thoth::MemoryRepository::WarmMemoryRecord warm;
+        warm.id = id;
+        warm.session_id = session;
+        warm.scope = Thoth::MemoryScope::SESSION;
+        warm.episodic_payload = "{}";
+        warm.rendered_summary = text;
+        warm.importance = importance;
+        warm.novelty = 0.5f;
+        warm.confidence = 1.0f;
+        warm.covered_turn_start = 0;
+        warm.covered_turn_end = 0;
+        warm.covered_ts_start = msg.timestamp_ms;
+        warm.covered_ts_end = msg.timestamp_ms;
+        warm.derived_from_hash = "dense-presel-" + id;
+        warm.summary_version = 1;
+        warm.created_at_ms = msg.timestamp_ms;
+        warm.embedding = engine->embed(text);
+        warm.embedding_version = Thoth::MemoryConsolidation::kWarmMemoryEmbeddingVersion;
+        warm.embedding_compat_id = live_pin;
+
+        Thoth::MemoryRepository::MemoryConsolidationRequest req;
+        req.session_id = session;
+        req.messages_to_archive = {msg};
+        req.warm = warm;
+        return repo->consolidateSessionBatch(req);
+    };
+
+    const std::string hi_id = session + "-warm-presel-hicos";
+    if (!insertWarm(hi_id, hi_text, 0.0f)) {
+        return fail("high-cosine warm consolidate failed");
+    }
+    std::vector<std::string> decoy_ids;
+    for (int k = 0; k < kDecoys; ++k) {
+        decoy_ids.push_back(session + "-warm-presel-decoy" + std::to_string(k));
+        if (!insertWarm(decoy_ids.back(), decoy_texts[static_cast<size_t>(k)], 1.0f)) {
+            return fail("decoy warm consolidate failed");
+        }
+    }
+
+    const std::vector<float> q_emb = engine->embed(query);
+    const float hi_cos = GragScorer::cosine_similarity(q_emb, engine->embed(hi_text));
+    std::vector<float> decoy_cos;
+    for (const auto& t : decoy_texts) {
+        decoy_cos.push_back(GragScorer::cosine_similarity(q_emb, engine->embed(t)));
+    }
+    for (const float c : decoy_cos) {
+        if (!(hi_cos > c + 1e-3f)) {
+            return fail("fixture oracle: high-cosine memory must beat every decoy on cosine");
+        }
+        if (!(hi_cos * 0.5f + 1e-3f < c)) {
+            return fail("fixture oracle: importance scaling must rank every decoy above it");
+        }
+    }
+
+    constexpr int kTopK = 3;
+    // Prior dense limit max(topK, 3): importance-scaled preselection drops the memory.
+    {
+        const auto legacy = memory->searchWarmMemoryAllSessions(q_emb, std::max(kTopK, 3), live_pin);
+        if (legacy.size() != static_cast<size_t>(std::max(kTopK, 3))) {
+            return fail("fixture oracle: legacy-limit search returned unexpected row count");
+        }
+        for (const auto& row : legacy) {
+            if (row.id == hi_id) {
+                return fail("fixture oracle: legacy-limit preselection must exclude the memory");
+            }
+        }
+    }
+
+    RAGPipeline rag(std::move(engine), idx, &cfg, memory.get());
+    GragDiagnostics diag;
+    // Nonempty planId selects all-sessions warm eligibility.
+    auto out = rag.retrieveRelevant(
+        query, {}, kTopK, "warm-presel", "dense-presel-plan", "s1", {}, {}, {}, &diag, nullptr,
+        nullptr, false, RetrievalRankingKind::DenseQuery);
+    if (diag.scoring_type != "dense_query" || out.empty()) {
+        return fail("dense retrieval failed or wrong scoring profile");
+    }
+    if (out.front().fileName != "warm_memory:" + hi_id) {
+        return fail("highest-cosine warm memory must be dense top-1, got " + out.front().fileName);
+    }
+    if (diag.breakdowns.empty()
+        || std::fabs(diag.breakdowns.front().final_score - hi_cos) > 1e-3f) {
+        return fail("top-1 score must equal the memory's genuine query cosine");
+    }
+    for (size_t i = 1; i < diag.breakdowns.size(); ++i) {
+        const auto& b = diag.breakdowns[i];
+        if (b.final_score > diag.breakdowns[i - 1].final_score + 1e-6f) {
+            return fail("dense breakdowns must be in non-increasing cosine order");
+        }
+        if (b.file_name.rfind("warm_memory:", 0) != 0) {
+            continue;
+        }
+        const auto it = std::find_if(decoy_ids.begin(), decoy_ids.end(), [&](const auto& id) {
+            return b.file_name == "warm_memory:" + id;
+        });
+        if (it == decoy_ids.end()) {
+            return fail("unexpected warm candidate " + b.file_name);
+        }
+        const float expect = decoy_cos[static_cast<size_t>(it - decoy_ids.begin())];
+        if (std::fabs(b.final_score - expect) > 1e-3f) {
+            return fail("decoy warm score must equal genuine query cosine");
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Filename-injected candidates must rank by genuine query cosine, not the
+ * artificial 0.55 inject score from ensureFilenameCoverage.
+ */
+static bool testDenseFilenameInjectCosineIsolation() {
+    auto fail = [](const char* msg) {
+        std::cerr << "testDenseFilenameInjectCosineIsolation: " << msg << "\n";
+        return false;
+    };
+
+    Config cfg;
+    cfg.database_path = makeTempPath("thoth_dense_filename_cosine.db").string();
+    auto memory = std::make_shared<Memory>(cfg);
+    auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+    auto* idx = new IndexManager(engine.get());
+    const std::string session = memory->getActiveSessionId();
+    idx->setSessionId(session);
+
+    // Filename tokens are UniqueStem plus non-stopword query terms (md,
+    // documentation, overview); other fixture stems avoid them so only
+    // UniqueStem*.md matches by name.
+    const std::string query = "Please explain UniqueStem.md documentation overview";
+    const std::string good_text = "Please explain documentation overview guide for readers";
+    const std::string comp_text = "explain documentation overview reference notes";
+    // One shared query term; >= kMinChunkChars so filename coverage admits it.
+    const std::string inject_text =
+        "documentation zeta eta theta iota kappa lambda omicron sigma upsilon phi chi psi "
+        "omega rho";
+    const std::string foreign_text =
+        "documentation foreign owned twin copy zeta eta theta iota kappa lambda omicron "
+        "sigma upsilon";
+    // Foreign-owned crowders outrank the inject and fill IndexManager's pre-scope
+    // rank window (max(recallK * 8, 80) = 960 at dense recallK 120). Scope then
+    // drops them, so the authorized inject misses dense recall and can enter the
+    // pool only through filename coverage.
+    constexpr int kCrowders = 960;
+    constexpr int kTopK = 3;
+    // Fixed score ensureFilenameCoverage assigns to injected chunks.
+    constexpr float kInjectScore = 0.55f;
+    std::vector<std::string> crowd_texts;
+    crowd_texts.reserve(kCrowders);
+    for (int i = 0; i < kCrowders; ++i) {
+        crowd_texts.push_back("documentation overview crowd entry c" + std::to_string(i));
+    }
+
+    // Freeze vocabulary before embedding so stored and recomputed vectors agree.
+    for (const auto& t : {query, good_text, comp_text, inject_text, foreign_text}) {
+        engine->updateVocabulary(t);
+    }
+    for (const auto& t : crowd_texts) {
+        engine->updateVocabulary(t);
+    }
+
+    auto absPath = [&](const std::string& stem, const std::string& ext) {
+        return fs::absolute(makeTempPath(stem).replace_extension(ext)).lexically_normal();
+    };
+    const std::string foreign_session = session + "-other";
+    auto addChunk = [&](const fs::path& path, const std::string& body, const std::string& sym,
+                        const std::string& owner) {
+        idx->registerAttachmentOwner(path.string(), owner);
+        CodeChunk ch;
+        ch.fileName = path.string();
+        ch.symbolName = sym;
+        ch.code = body;
+        ch.embedding = engine->embed(body);
+        idx->addChunkToIndex(std::move(ch));
+    };
+
+    const fs::path good_path = absPath("dense_fn_good", ".txt");
+    const fs::path comp_path = absPath("dense_fn_comp", ".txt");
+    const fs::path inject_path = absPath("UniqueStem", ".md");
+    const fs::path foreign_path = absPath("UniqueStem_foreign", ".md");
+    addChunk(good_path, good_text, "good", session);
+    addChunk(comp_path, comp_text, "comp", session);
+    addChunk(inject_path, inject_text, "inject", session);
+    addChunk(foreign_path, foreign_text, "foreign", foreign_session);
+    for (int i = 0; i < kCrowders; ++i) {
+        addChunk(absPath("dense_fn_crowd_" + std::to_string(i), ".txt"),
+                 crowd_texts[static_cast<size_t>(i)], "crowd" + std::to_string(i),
+                 foreign_session);
+    }
+
+    const std::vector<float> q_emb = engine->embed(query);
+    auto storedCos = [&](const std::string& code) -> float {
+        const auto chunk = idx->copyChunkByCode(code);
+        if (!chunk || chunk->embedding.empty()) {
+            return -1.0f;
+        }
+        return GragScorer::cosine_similarity(q_emb, chunk->embedding);
+    };
+    const float good_cos = storedCos(good_text);
+    const float comp_cos = storedCos(comp_text);
+    const float inject_true_cos = storedCos(inject_text);
+    if (inject_text.size() < Thoth::ChatRetrieval::kMinChunkChars) {
+        return fail("fixture oracle: inject body below filename-coverage minimum");
+    }
+    if (!(good_cos > comp_cos + 1e-3f && comp_cos > inject_true_cos + 1e-3f
+          && inject_true_cos > 0.0f)) {
+        return fail("fixture oracle: stored cosines must order good > comp > inject > 0");
+    }
+    // Restoring the 0.55 inject score would lift the inject to top-1.
+    if (!(good_cos + 1e-3f < kInjectScore)) {
+        return fail("fixture oracle: good doc cosine must be below the artificial 0.55");
+    }
+    for (const auto& t : crowd_texts) {
+        if (!(storedCos(t) > inject_true_cos + 1e-6f)) {
+            return fail("fixture oracle: every crowder must outrank the inject on cosine");
+        }
+    }
+
+    Thoth::RetrievalScope scope = Thoth::resolveAgentContextRetrievalScope(session, idx);
+
+    // Dense recall (recallK 120) holds exactly good + comp; the inject is crowded out.
+    std::vector<std::pair<CodeChunk, float>> recall_pool;
+    {
+        const auto raw = idx->retrieveChunks(query, std::max(kTopK * 12, 120), &scope);
+        for (const auto& [code, score] : raw) {
+            if (auto copy = idx->copyChunkByCode(code)) {
+                recall_pool.push_back({std::move(*copy), score});
+            }
+        }
+        if (recall_pool.size() != 2
+            || recall_pool[0].first.fileName != good_path.string()
+            || recall_pool[1].first.fileName != comp_path.string()) {
+            return fail("fixture oracle: dense recall pool must be exactly [good, comp]");
+        }
+    }
+
+    // Filename coverage on that recall pool injects the authorized inject at 0.55.
+    {
+        std::vector<std::pair<CodeChunk, float>> probe = recall_pool;
+        const auto tokens = Thoth::ChatRetrieval::extractFilenameTokens(query);
+        bool has_stem_token = false;
+        for (const auto& t : tokens) {
+            if (t == "UniqueStem" || t.find("UniqueStem") != std::string::npos) {
+                has_stem_token = true;
+                break;
+            }
+        }
+        if (!has_stem_token) {
+            return fail("fixture oracle: query must yield UniqueStem filename token");
+        }
+        Thoth::ChatRetrieval::ensureFilenameCoverage(idx, tokens, query, probe, 3, &scope);
+        if (probe.size() != 3 || probe[2].first.fileName != inject_path.string()) {
+            return fail("filename coverage must add exactly the authorized inject");
+        }
+        if (std::fabs(probe[2].second - kInjectScore) > 1e-6f) {
+            return fail("ensureFilenameCoverage must still tag injects at 0.55");
+        }
+    }
+
+    RAGPipeline rag(std::move(engine), idx, &cfg, memory.get());
+
+    // topK 3: the pool is [good, comp, inject]. Genuine cosine puts the inject
+    // last; the 0.55 inject score would put it first.
+    {
+        GragDiagnostics diag;
+        const auto out = rag.retrieveRelevant(
+            query, {}, kTopK, "fn-iso", "", "", {}, {}, {}, &diag, nullptr, nullptr, false,
+            RetrievalRankingKind::DenseQuery);
+        if (diag.scoring_type != "dense_query") {
+            return fail("dense retrieval used wrong scoring profile");
+        }
+        // Pool size proves neither the foreign twin nor any crowder participated.
+        if (diag.chunks_retrieved != 3) {
+            return fail("dense pool must be exactly good, comp and the authorized inject");
+        }
+        if (out.size() != 3 || diag.breakdowns.size() != 3) {
+            return fail("dense top-3 must return all three pool candidates");
+        }
+        const std::string expected_order[] = {
+            good_path.string(), comp_path.string(), inject_path.string()};
+        const float expected_cos[] = {good_cos, comp_cos, inject_true_cos};
+        for (size_t i = 0; i < 3; ++i) {
+            const auto& b = diag.breakdowns[i];
+            if (out[i].fileName != expected_order[i] || b.file_name != expected_order[i]) {
+                return fail("dense order must be good, comp, inject by genuine cosine");
+            }
+            if (std::fabs(b.final_score - expected_cos[i]) > 1e-5f
+                || std::fabs(b.final_score - b.query_sim) > 1e-5f) {
+                return fail("dense final_score must equal the stored-embedding query cosine");
+            }
+        }
+        if (std::fabs(diag.breakdowns[2].final_score
+                      - kInjectScore) < 1e-3f) {
+            return fail("filename inject still ranked at artificial 0.55");
+        }
+    }
+
+    // topK 2: genuine cosine truncates the inject; at 0.55 it would be top-1.
+    {
+        GragDiagnostics diag;
+        const auto out = rag.retrieveRelevant(
+            query, {}, 2, "fn-iso-k2", "", "", {}, {}, {}, &diag, nullptr, nullptr, false,
+            RetrievalRankingKind::DenseQuery);
+        if (diag.chunks_retrieved != 3 || out.size() != 2
+            || out[0].fileName != good_path.string()
+            || out[1].fileName != comp_path.string()) {
+            return fail("dense top-2 must be [good, comp] with the inject scored then truncated");
+        }
+    }
+
+    return true;
+}
+
+static bool testDenseQueryBaseline() {
+    auto fail = [](const char* msg) {
+        std::cerr << "testDenseQueryBaseline: " << msg << "\n";
+        return false;
+    };
+
+    // --- Payload missing vs explicit dense_query (no inference) ---
+    {
+        PlanStep missing;
+        missing.type = StepType::RETRIEVAL;
+        missing.payload = {{"query", "q"}};
+        const auto def =
+            Thoth::RetrievalStepQuery::resolveEffectiveQuery(missing, {});
+        if (def.mode != Thoth::RetrievalStepQuery::RetrievalMode::Unspecified
+            || def.ranking_kind != RetrievalRankingKind::Unspecified
+            || !def.mode_string.empty() || def.suppress_directional) {
+            return fail("missing retrieval_mode must be Unspecified (not explicit dense)");
+        }
+
+        PlanStep explicit_dense = missing;
+        explicit_dense.payload["retrieval_mode"] = "dense_query";
+        const auto dens =
+            Thoth::RetrievalStepQuery::resolveEffectiveQuery(explicit_dense, {});
+        if (dens.ranking_kind != RetrievalRankingKind::DenseQuery
+            || dens.mode_string != Thoth::RetrievalStepQuery::kModeDenseQuery
+            || !dens.suppress_directional) {
+            return fail("explicit dense_query ranking_kind mismatch");
+        }
+
+        PlanStep gd = missing;
+        gd.payload["retrieval_mode"] = "goal_directed";
+        const auto g =
+            Thoth::RetrievalStepQuery::resolveEffectiveQuery(gd, {});
+        if (g.ranking_kind != RetrievalRankingKind::GoalDirected
+            || g.suppress_directional) {
+            return fail("goal_directed must be explicit GRAG ranking");
+        }
+    }
+
+    Config cfg;
+    cfg.database_path = makeTempPath("thoth_dense_query_baseline.db").string();
+    cfg.keyword_weight = 0.3f;
+    cfg.graph_weight = 0.3f;
+    cfg.grag_directional = true;
+    auto memory = std::make_shared<Memory>(cfg);
+    auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+    auto* idx = new IndexManager(engine.get());
+
+    const std::string query_doc =
+        "vibration spectrum analysis K7 OEM diagnostic signature";
+    const std::string goal_doc =
+        "batch7741 rack12 running job card production schedule";
+    const std::string keyword_bait =
+        "vibration vibration vibration unrelated batch filler text";
+    engine->updateVocabulary(query_doc);
+    engine->updateVocabulary(goal_doc);
+    engine->updateVocabulary(keyword_bait);
+    engine->updateVocabulary("vibration spectrum K7");
+    engine->updateVocabulary("batch7741 production");
+
+    const std::string session = memory->getActiveSessionId();
+    idx->setSessionId(session);
+    auto absTxt = [](const std::string& stem) {
+        return fs::absolute(makeTempPath(stem).replace_extension(".txt")).lexically_normal();
+    };
+    const fs::path vib_path = absTxt("dense_vib");
+    const fs::path batch_path = absTxt("dense_batch");
+    const fs::path bait_path = absTxt("dense_bait");
+    idx->registerAttachmentOwner(vib_path.string(), session);
+    idx->registerAttachmentOwner(batch_path.string(), session);
+    idx->registerAttachmentOwner(bait_path.string(), session);
+
+    auto addDoc = [&](const fs::path& path, const std::string& name, const std::string& body) {
+        CodeChunk ch;
+        ch.fileName = path.string();
+        ch.symbolName = name;
+        ch.code = body;
+        ch.embedding = engine->embed(body);
+        // Strong stored keyword score to tempt hybrid rescoring if dense fails to bypass.
+        ch.keyword_score = (name == "bait") ? 0.99f : 0.01f;
+        idx->addChunkToIndex(std::move(ch));
+    };
+    addDoc(vib_path, "vib", query_doc);
+    addDoc(batch_path, "batch", goal_doc);
+    addDoc(bait_path, "bait", keyword_bait);
+
+    auto rag = std::make_shared<RAGPipeline>(std::move(engine), idx, &cfg, memory.get());
+    rag->setGoalEmbedding(rag->engine->embed("batch7741 production schedule rack"));
+    rag->setCurrentEmbedding(std::vector<float>(rag->goalEmbedding.size(), 0.0f));
+
+    auto registry = std::make_shared<ToolRegistry>();
+    Thoth::WorkflowEngine workflow(registry, rag, memory, nullptr, nullptr);
+
+    Thoth::StepExecutionContext ctx;
+    ctx.goal_embedding = rag->goalEmbedding;
+    ctx.current_embedding = rag->currentEmbedding;
+
+    const std::string q = "vibration spectrum K7";
+
+    // Confirm authorized nonempty pool before populated-behavior asserts.
+    {
+        GragDiagnostics poolDiag;
+        auto pool = rag->retrieveRelevant(
+            q, {}, 3, "pool-check", "dense-plan", "s0", rag->goalEmbedding, {}, {},
+            &poolDiag, nullptr, nullptr, false, RetrievalRankingKind::DenseQuery);
+        if (pool.empty() || poolDiag.scoring_type != "dense_query") {
+            return fail("authorized candidate pool empty before populated checks");
+        }
+    }
+
+    // --- Missing mode + config GRAG → honors GRAG (not forced dense) ---
+    {
+        rag->retrievalConfig.mode = RetrievalMode::GRAG;
+        PlanStep step;
+        step.step_id = "r-missing-grag";
+        step.type = StepType::RETRIEVAL;
+        step.payload = {{"query", q}, {"top_k", 3}};
+        const Thoth::StepResult res = workflow.executeStep(step, "dense-plan", ctx);
+        if (!res.success || res.data.value("retrieved_chunk_count", 0) < 1) {
+            return fail("missing-mode GRAG path returned no chunks");
+        }
+        if (!res.data.value("retrieval_mode", "x").empty()) {
+            return fail("missing retrieval_mode must not emit dense_query mode string");
+        }
+        if (!res.data.contains("diagnostics")
+            || res.data["diagnostics"].value("scoring_type", "") == "dense_query"
+            || res.data.value("grag_alpha", 0.0f) < 0.5f) {
+            return fail("missing mode must honor config GRAG");
+        }
+    }
+
+    // --- Explicit dense_query overrides config GRAG ---
+    {
+        rag->retrievalConfig.mode = RetrievalMode::GRAG;
+        PlanStep step;
+        step.step_id = "r-explicit-dense";
+        step.type = StepType::RETRIEVAL;
+        step.payload = {{"query", q}, {"top_k", 3}, {"retrieval_mode", "dense_query"}};
+        const Thoth::StepResult res = workflow.executeStep(step, "dense-plan", ctx);
+        if (!res.success
+            || res.data.value("retrieval_mode", "")
+                   != Thoth::RetrievalStepQuery::kModeDenseQuery
+            || res.data.value("retrieved_chunk_count", 0) < 1) {
+            return fail("explicit dense_query must override config GRAG");
+        }
+        if (!res.data.contains("diagnostics")
+            || res.data["diagnostics"].value("scoring_type", "") != "dense_query"
+            || res.data.value("grag_alpha", 1.0f) > 0.01f
+            || res.data["diagnostics"].value("recall_k", 0) != std::max(3 * 12, 120)) {
+            return fail("explicit dense diagnostics/recall_k mismatch");
+        }
+        if (std::fabs(res.data["diagnostics"].value("effective_weights", nlohmann::json::object())
+                          .value("keyword", 1.0f)) > 1e-6f
+            || std::fabs(res.data["diagnostics"]["effective_weights"].value("graph", 1.0f))
+                   > 1e-6f) {
+            return fail("dense must zero keyword/graph effective weights");
+        }
+    }
+
+    // --- Missing mode + AUTO → dense default ---
+    {
+        rag->retrievalConfig.mode = RetrievalMode::AUTO;
+        PlanStep step;
+        step.step_id = "r-missing-auto";
+        step.type = StepType::RETRIEVAL;
+        step.payload = {{"query", q}, {"top_k", 3}};
+        const Thoth::StepResult res = workflow.executeStep(step, "dense-plan", ctx);
+        if (!res.success || res.data.value("retrieved_chunk_count", 0) < 1
+            || !res.data.contains("diagnostics")
+            || res.data["diagnostics"].value("scoring_type", "") != "dense_query") {
+            return fail("missing mode + AUTO must dense-default");
+        }
+    }
+
+    // --- Explicit dense: goal-present recallK stays pinned ---
+    {
+        GragDiagnostics withGoal;
+        GragDiagnostics noGoalPass;
+        auto c1 = rag->retrieveRelevant(
+            q, {}, 2, "dk1", "dense-plan", "s1", rag->goalEmbedding, {}, {}, &withGoal,
+            nullptr, nullptr, false, RetrievalRankingKind::DenseQuery);
+        if (c1.empty()) {
+            return fail("dense recallK with-goal pool empty");
+        }
+        rag->setGoalEmbedding({});
+        auto c2 = rag->retrieveRelevant(
+            q, {}, 2, "dk2", "", "s2", {}, {}, {}, &noGoalPass,
+            nullptr, nullptr, false, RetrievalRankingKind::DenseQuery);
+        rag->setGoalEmbedding(ctx.goal_embedding);
+        if (c2.empty()) {
+            return fail("dense recallK no-goal pool empty");
+        }
+        if (withGoal.recall_k != noGoalPass.recall_k
+            || withGoal.recall_k != std::max(2 * 12, 120)
+            || withGoal.scoring_type != "dense_query"
+            || noGoalPass.scoring_type != "dense_query") {
+            return fail("dense recallK must be goal-independent");
+        }
+    }
+
+    // --- Rank isolation: query-aligned beats keyword bait and goal distractor ---
+    {
+        PlanStep step;
+        step.step_id = "r-iso";
+        step.type = StepType::RETRIEVAL;
+        step.payload = {{"query", q}, {"top_k", 3}, {"retrieval_mode", "dense_query"}};
+        const Thoth::StepResult res = workflow.executeStep(step, "dense-plan", ctx);
+        auto scoreFor = [](const Thoth::StepResult& r, const char* needle) -> float {
+            if (!r.data.contains("diagnostics")
+                || !r.data["diagnostics"].contains("breakdowns")) {
+                return -1.0f;
+            }
+            float best = -1.0f;
+            for (const auto& b : r.data["diagnostics"]["breakdowns"]) {
+                const std::string file = b.value("file_name", "");
+                if (file.find(needle) == std::string::npos) continue;
+                best = std::max(best, b.value("final_score", -1.0f));
+                if (std::fabs(b.value("keyword_score", 1.0f)) > 1e-6f
+                    || std::fabs(b.value("graph_score", 1.0f)) > 1e-6f
+                    || std::fabs(b.value("goal_sim", 1.0f)) > 1e-6f) {
+                    return -2.0f;  // channel leak
+                }
+                if (std::fabs(b.value("final_score", -1.0f) - b.value("query_sim", -2.0f))
+                    > 1e-5f) {
+                    return -3.0f;
+                }
+            }
+            return best;
+        };
+        const float vib = scoreFor(res, "dense_vib");
+        const float batch = scoreFor(res, "dense_batch");
+        const float bait = scoreFor(res, "dense_bait");
+        if (vib < 0.0f || batch < 0.0f || bait == -2.0f || bait == -3.0f) {
+            return fail("dense isolation channel leak or missing docs");
+        }
+        if (!(vib > batch) || !(vib >= bait)) {
+            return fail("dense did not rank query cosine above distractors");
+        }
+    }
+
+    // --- Explicit goal_directed still activates GRAG under config RAG ---
+    {
+        rag->retrievalConfig.mode = RetrievalMode::RAG;
+        PlanStep step;
+        step.step_id = "r-grag";
+        step.type = StepType::RETRIEVAL;
+        step.payload = {{"query", q}, {"top_k", 2}, {"retrieval_mode", "goal_directed"}};
+        const Thoth::StepResult res = workflow.executeStep(step, "dense-plan", ctx);
+        if (!res.success
+            || res.data.value("retrieval_mode", "")
+                   != Thoth::RetrievalStepQuery::kModeGoalDirected
+            || res.data.value("grag_alpha", 0.0f) < 0.5f) {
+            return fail("payload goal_directed must override config RAG");
+        }
+    }
+
+    // --- Config GRAG only when kind Unspecified (chat/admin path) ---
+    {
+        rag->retrievalConfig.mode = RetrievalMode::GRAG;
+        GragDiagnostics diag;
+        (void)rag->retrieveRelevant(
+            q, {}, 2, "cfg-grag", "p", "s", rag->goalEmbedding, {}, {}, &diag,
+            nullptr, nullptr, false, RetrievalRankingKind::Unspecified);
+        if (diag.scoring_type == "dense_query" || diag.suppress_directional
+            || diag.alpha < 0.5f) {
+            return fail("Unspecified + config GRAG must use directional GRAG");
+        }
+        rag->retrievalConfig.mode = RetrievalMode::AUTO;
+        GragDiagnostics autoDiag;
+        (void)rag->retrieveRelevant(
+            q, {}, 2, "cfg-auto", "p", "s", rag->goalEmbedding, {}, {}, &autoDiag,
+            nullptr, nullptr, false, RetrievalRankingKind::Unspecified);
+        if (autoDiag.scoring_type != "dense_query" || autoDiag.recall_k != std::max(2 * 12, 120)) {
+            return fail("Unspecified + AUTO must dense-default (no accidental GRAG)");
+        }
+    }
+
+    // --- Dense fallback: rescoring path unused; empty-index style still returns ---
+    {
+        rag->retrievalConfig.mode = RetrievalMode::RAG;
+        GragDiagnostics diag;
+        auto chunks = rag->retrieveRelevant(
+            q, {}, 2, "fallback", "", "", {}, {}, {}, &diag, nullptr, nullptr, false,
+            RetrievalRankingKind::DenseQuery);
+        if (diag.scoring_type != "dense_query" || chunks.empty()) {
+            return fail("dense fallback ranking failed");
+        }
+    }
+
+    // --- requirement_directed remains hybrid (α≈0) and distinct from dense ---
+    {
+        PlanStep req;
+        req.step_id = "r-req";
+        req.type = StepType::RETRIEVAL;
+        req.payload = {{"query", q}, {"top_k", 3}, {"retrieval_mode", "requirement_directed"}};
+        const Thoth::StepResult res = workflow.executeStep(req, "dense-plan", ctx);
+        if (!res.success
+            || res.data.value("retrieval_mode", "")
+                   != Thoth::RetrievalStepQuery::kModeRequirementDirected
+            || res.data.value("grag_alpha", 1.0f) > 0.01f) {
+            return fail("requirement_directed semantics broken");
+        }
+        // Keyword channel may remain configured (not forced to zero like dense).
+        if (!res.data.contains("diagnostics")
+            || res.data["diagnostics"].value("scoring_type", "") == "dense_query") {
+            return fail("requirement_directed must not use dense_query scoring_type");
         }
     }
 
@@ -27392,6 +28378,11 @@ int main() {
                             && testFlexibleMultiStepPlanValidation()
                             && testRequirementDirectedRetrieval()
                             && testRequirementDirectedStrictAndControllerGuards()
+                            && testDenseQueryBaseline()
+                            && testDenseEmptyPoolDiagnostics()
+                            && testDenseWarmMemoryCosineIsolation()
+                            && testDenseWarmPreselectionNoExclusion()
+                            && testDenseFilenameInjectCosineIsolation()
                             && testExperienceProvenance();
             std::cout << (ok ? "Plan schema tests passed.\n" : "Plan schema tests failed.\n");
             return ok ? 0 : 1;
@@ -27838,6 +28829,11 @@ int main() {
     if (!testFlexibleMultiStepPlanValidation()) failures++;
     if (!testRequirementDirectedRetrieval()) failures++;
     if (!testRequirementDirectedStrictAndControllerGuards()) failures++;
+    if (!testDenseQueryBaseline()) failures++;
+    if (!testDenseEmptyPoolDiagnostics()) failures++;
+    if (!testDenseWarmMemoryCosineIsolation()) failures++;
+    if (!testDenseWarmPreselectionNoExclusion()) failures++;
+    if (!testDenseFilenameInjectCosineIsolation()) failures++;
     if (!testExperienceProvenance()) failures++;
     if (!testResumeFromTrace()) failures++;
     if (!testProjectAnalyzeTool()) failures++;

@@ -115,7 +115,9 @@ static void testVocabularyAndKeywordSemantics() {
     const std::string query = "alpha widget unique_alpha_token";
     GragDiagnostics diag;
     std::vector<float> empty;
-    auto out = h.rag->retrieveRelevant(query, {}, 5, "t1", "p", "s", empty, empty, empty, &diag);
+    auto out = h.rag->retrieveRelevant(
+        query, {}, 5, "t1", "p", "s", empty, empty, empty, &diag, nullptr, nullptr, false,
+        RetrievalRankingKind::GoalDirected);
     expect(!out.empty(), "retrieval nonempty");
     expect(static_cast<int>(out.size()) <= 5, "top_k cap");
 
@@ -197,7 +199,8 @@ static void testZeroLexicalOverlapVsUninitialized() {
     const std::string query = "zzzz_unrelated_query_token";
     GragDiagnostics diag;
     std::vector<float> empty;
-    h.rag->retrieveRelevant(query, {}, 5, "zo", "p", "s", empty, empty, empty, &diag);
+    h.rag->retrieveRelevant(query, {}, 5, "zo", "p", "s", empty, empty, empty, &diag, nullptr,
+                            nullptr, false, RetrievalRankingKind::GoalDirected);
 
     const auto zero = RI::diagnoseKeywordChannel(
         h.idx, RI::KeywordMode::ProductionEquivalent, query, &diag);
@@ -231,7 +234,8 @@ static void testZeroLexicalOverlapVsUninitialized() {
     h2.rag->setGoalEmbedding(g2);
     h2.rag->setCurrentEmbedding(std::vector<float>(g2.size(), 0.f));
     h2.rag->getRetrievalConfig().wt = 0.f;
-    h2.rag->retrieveRelevant("shared token", {}, 5, "ui", "p", "s", empty, empty, empty, &diag2);
+    h2.rag->retrieveRelevant("shared token", {}, 5, "ui", "p", "s", empty, empty, empty, &diag2,
+                             nullptr, nullptr, false, RetrievalRankingKind::GoalDirected);
     const auto uninit = RI::diagnoseKeywordChannel(
         h2.idx, RI::KeywordMode::ProductionEquivalent, "shared token", &diag2);
     expect(uninit.status == RI::KeywordChannelStatus::UnintentionallyInactive,
@@ -294,7 +298,8 @@ static void testDenseRecallSimilarityPreservedAcrossModes() {
         rag->getRetrievalConfig().wt = 0.f;
         GragDiagnostics diag;
         std::vector<float> empty;
-        rag->retrieveRelevant(query, {}, 5, tag, "p", "s", empty, empty, empty, &diag);
+        rag->retrieveRelevant(query, {}, 5, tag, "p", "s", empty, empty, empty, &diag, nullptr,
+                              nullptr, false, RetrievalRankingKind::GoalDirected);
         std::map<std::string, std::pair<float, float>> sims;
         for (const auto& b : diag.breakdowns) {
             sims[RI::basenameOf(b.file_name)] = {b.query_sim, b.goal_sim};
@@ -336,8 +341,9 @@ static void testTopKEnforcement() {
     constexpr int kPinnedTopK = 3;
     GragDiagnostics diag;
     std::vector<float> empty;
-    auto out = h.rag->retrieveRelevant("shared_token evidence", {}, kPinnedTopK, "tk", "p", "s",
-                                       empty, empty, empty, &diag);
+    auto out = h.rag->retrieveRelevant(
+        "shared_token evidence", {}, kPinnedTopK, "tk", "p", "s", empty, empty, empty, &diag,
+        nullptr, nullptr, false, RetrievalRankingKind::GoalDirected);
     expect(static_cast<int>(out.size()) == kPinnedTopK, "returned size == pinned top_k");
     expect(static_cast<int>(diag.final_scores.size()) == kPinnedTopK ||
                static_cast<int>(out.size()) == kPinnedTopK,
