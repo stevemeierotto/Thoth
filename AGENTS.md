@@ -4,7 +4,8 @@
 
 This document describes the architecture, conventions, and critical rules for this project. Following these guidelines ensures changes integrate cleanly and preserve the system's design integrity.
 
-**Last Updated**: 2026-09-27  
+**Last Updated**: 2026-12-18 (dense retrieval default status; rest of the status line below is from 2026-09-27)
+
 **Status**: Current — product baseline `e5d5e24`. E2 Phases A–E, M1–M4, G1e production weight, C6 Phase 3 machinery, **C6.4 v1.0 locked 2026-09-27 (Phase 1 done; Phase 3 identity done; Phase 4 successor episodic on `c6/phase-4`; Phase 5 window attribution on `c6/phase-5`; Phase 6 analysis on `c6/phase-6`; Phase 7 plan event order on `c6/phase-7`; none merged; no official window)**, ALP-A–F, **ALP1 CERTIFIED — 2026-09-27**, G2b superseded/closed, R6 closed, CSG-B, and the shipped Decision Tape are in the status section below. Lock-time protocol text stays historical.
 
 ---
@@ -301,6 +302,8 @@ The right Observability notebook includes the Cognitive State **Decision Tape**.
 
 **Status**: ✅ Fully operational — Core scoring, multi-index routing, graph memory prototype  
 **Empirical Validation (archived)**: Historical 2026-03-14 hardened 100-case / 311-chunk suite reported +0.041 mean nDCG@5 and +0.202 on the goal-disambiguation bucket (harness-conditioned; see `docs/GRAG.md` §5.0). Early 100-chunk sandbox showed +0.200 mean (2026-03-09) — not representative. Tables: `docs/benchmark_results.md`
+
+**Operational default (2026-12-18, source only — not yet deployed)**: dense query-only ranking. GRAG is an explicit opt-in (`retrieval_mode=goal_directed`). Sealed Panel F validation recorded P1 and P2 **FAIL (harm)** against pure dense A0; GRAG research is paused. See `docs/GRAG.md` §8.10.
 
 **Core Files**:
 
@@ -659,6 +662,7 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 - Container plans A–N as recorded in `docs/docker_roadmap.md` (Plan L3 bind profile stays deferred)
 - Decision Tape on committed engine events, including idle and live chat ownership (`de6811b`, 2026-09-25)
 - Shared text-generation budget of 900 seconds, deployed to the Docker Engine image 2026-09-16 (`THOTH_LLM_TIMEOUT_SECONDS`)
+- **Dense query-only retrieval default (source, 2026-12-18).** Retrieval without an explicit `retrieval_mode` ranks by query cosine only. `goal_directed` (GRAG) and `requirement_directed` are explicit opt-ins. Committed locally as engine `3dfb6eb` and parent `19500d8` and regression-verified. **Not deployed:** the Docker Engine image and its persistent planner templates still carry the prior default. Rank-stage scoring is A0-equivalent; whole retrieval is not (`docs/GRAG.md` §8.10). GRAG research is paused; sealed Panel F results (P1 and P2 FAIL) are preserved.
 - Goal banner **Run**: explicit start or restart of an executive plan for the displayed session goal. **Send** stays chat-only
 - GUI restoration **R6 CLOSED** 2026-09-27. R6-04 Plan Execution goal restore was the remaining live check (`docs/GUI_RESTORATION_PROTOCOL.md` § Phase R6 Closeout). Optional R3 and R4 GUI sign-off remain open. The R6 closeout did not itself certify ALP1. ALP1 was certified later on 2026-09-27.
 
@@ -674,6 +678,7 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 - **Missing verification:** Optional R3 and R4 GUI sign-off remain open (`docs/GUI_RESTORATION_PROTOCOL.md`). GUI restoration R6 is **CLOSED** (2026-09-27). ALP1 is **CERTIFIED** (2026-09-27). G3 remains **VERIFIED**. G2b remains **SUPERSEDED/CLOSED**.
 - **Research awaiting an owner decision:** B1 publication suite is a candidate awaiting freeze (`docs/B1_PROTOCOL.md`). E3 SCR harness is specified and not built. M5 vector-store benchmark scaffold is not built. G1e further magnitude probes stay paused. C6.4 Phase 1 is implemented. Phase 3 prospective identity is on branch `c6/phase-3` and is not merged. Phase 4 is on `c6/phase-4`. Phase 5 window attribution is on `c6/phase-5`. Phase 6 analysis is on `c6/phase-6`. Phase 7 plan event order is on `c6/phase-7`. Phase 8 is not approved and no official window is open.
 - **Small product gap:** File → Export Session shows an unimplemented menu message.
+- **Dense retrieval follow-up (2026-12-18):** Docker Engine rebuild and persistent template synchronization; production embed capacity (`-c 512`, `n_ubatch 512`); live integration and evidence-delivery verification. The scope-filter oversampling limitation in `IndexManager::retrieveChunks` is deferred (`docs/GRAG.md` §8.10).
 
 ### 🔮 Deferred / out of scope (do not treat as active work)
 

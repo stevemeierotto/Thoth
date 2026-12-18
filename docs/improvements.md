@@ -61,6 +61,20 @@ Before making any changes:
 
 ---
 
+## Retrieval — dense query-only default (2026-12-18)
+
+**Status:** 🔶 Source ✅ committed and regression-verified 2026-12-18 (engine `3dfb6eb`, parent `19500d8`) — see `completed_improvements_log.md` 2026-12-18 and [`GRAG.md`](GRAG.md) §8.10. **Deployment pending.** GRAG research stays paused; sealed Panel F results preserved.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Dense `dense_query` default; GRAG / `requirement_directed` explicit opt-in | ✅ Source | Not pushed; not deployed |
+| Docker Engine rebuild + persistent `/workspace/prompt_templates` sync | 📋 | Operator sudo steps; replace both planner templates (backups first) |
+| Embedding context and physical batch capacity | 📋 | Production embed `-c 512` / `n_ubatch 512`; see [`EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md`](EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md) |
+| Live integration and evidence-delivery verification | 📋 | Chat + executive retrieval, explicit modes, diagnostics / Decision Tape |
+| Scope-filter oversampling (`IndexManager::retrieveChunks`) | 🔮 Deferred | Authorized candidates can be crowded out before scope filtering |
+
+---
+
 ## Eval & benchmark track (E-series)
 
 | ID | Task | Status | Notes |

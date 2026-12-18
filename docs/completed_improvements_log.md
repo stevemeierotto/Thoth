@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-15 (GRAG historical-benchmark integrity documentation — local)
+Last updated: 2026-12-18 (dense query-only retrieval default — committed locally, not deployed)
 
 
+
+## 2026-12-18 — Dense query-only retrieval default (GRAG explicit opt-in)
+
+**Status:** Committed locally after verification: engine `basic_agent` `3dfb6eb` (branch `fix/g1e-trajectory-default`), parent `19500d8` (`main`, tests + gitlink). **Not pushed. Not deployed** — the running Docker Engine image predates this change. GRAG research remains **paused**. Sealed Panel F results (P1 and P2 **FAIL (harm)**) and the 2026-03-14 archive are preserved unchanged.
+
+**Change:** Retrieval without an explicit mode now ranks by dense query cosine only (`dense_query`): no G/C/T, keyword, graph, trajectory, or conversational boosts. `goal_directed` (GRAG) and `requirement_directed` remain explicit opt-ins with unchanged behavior. Precedence: explicit step payload `retrieval_mode` → pipeline `RetrievalConfig.mode=GRAG` (research/benchmark callers only) → `dense_query`; `AUTO` no longer implies GRAG under a goal or plan. Dense recall is `max(12·top_k, 120)`; filename-coverage injections are re-scored by genuine cosine. Warm memory keeps its eligibility rules but dense mode requests the full 100-row `kWarmMemorySearchWindow` and ranks by pure cosine, so importance-scaled preselection cannot exclude a higher-cosine row. Tracked and embedded planner templates advertise the new default. Host `agent_workspace/prompt_templates/` synchronized (backups `agent_workspace/template_backups/prompt_templates_20261218T074500/`). Rank-stage scoring is A0-equivalent; complete retrieval is **not** A0-equivalent (pool, scope, warm rows, filename injection, embed capacity). Details: `docs/GRAG.md` §8.10.
+
+**Verification:** `THOTH_PLAN_SCHEMA_TESTS=1 thoth-core-tests` PASS; full `thoth-core-tests` PASS; `thoth-iegr-research-index-tests` OK; fixed-evidence scope CTest 10/10 PASS under the dense default (`copied_index` belongs to a separate uncommitted harness change). New regressions: `testDenseQueryBaseline`, `testDenseWarmMemoryCosineIsolation`, `testDenseWarmPreselectionNoExclusion`, `testDenseFilenameInjectCosineIsolation`, `testDenseEmptyPoolDiagnostics`. Full `ctest -L '^pr$'`, live inference, and Docker were not run.
+
+**Outstanding:** (1) Docker Engine rebuild and persistent `/workspace/prompt_templates` synchronization. (2) Production embed capacity (`-c 512`, `n_ubatch=512`) — oversized chunks lose dense vectors, which dense ranking cannot compensate for. (3) Live integration and evidence-delivery verification. (4) Deferred scope-filter oversampling limitation in `IndexManager::retrieveChunks`.
+
+**Not changed:** `GragScorer` weights and formula, `requirement_directed` semantics, retrieval scope and fixed-evidence authorization, sealed research, unrelated fixed-evidence harness / continuation-validation / research changes.
 
 ## 2026-12-15 — GRAG historical-benchmark integrity documentation
 

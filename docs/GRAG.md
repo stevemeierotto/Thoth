@@ -4,7 +4,8 @@
 ---
 
 ## 1. Status
-**Current Version:** 1.4 (historical-benchmark integrity qualification 2026-12-15)
+**Current Version:** 1.5 (dense query-only operational default 2026-12-18)
+**Operational default (2026-12-18):** Retrieval without an explicit mode ranks by dense query cosine only. GRAG (`goal_directed`) and `requirement_directed` remain explicit opt-ins. Source committed and regression-verified; **Docker Engine not yet rebuilt or deployed**. See §8.10.
 **Implementation Level:** Directional core + hybrid rescoring operational; adaptive cognitive-state drive and full multi-index routing remain partial relative to original intent (see §8).
 **Validation Status:** **Archived historical measurements** (2026-03-14 hardened 100-case / 311-chunk suite): mean nDCG@5 0.516 → 0.557 (**+0.041**); goal-disambiguation bucket **+0.202**. Early 100-chunk sandbox (2026-03-09) showed +0.200 mean — not representative of hardened suites. Full tables: [`benchmark_results.md`](benchmark_results.md). **Interpretation:** harness-conditioned directional-rerank comparison — see §5.0 integrity note. Not a verified claim of superiority over classical dense-only top-k RAG, nor of progress-aware α adaptation.
 
@@ -50,7 +51,7 @@ On tiny research packs (corpus ≤ recallK), recall is effectively the full set 
 **Implemented today:** Mode labels exist in diagnostics/`GragRoutingMode`. Runtime behavior is primarily goal-present vs goal-absent branching (recallK, chat filename coverage, warm-memory gates) — **not** a full separate multi-index scan suite as the original text described. Treat full multi-index routing as **partial / unverified** relative to this section's historical wording.
 
 ### 2.4 Planner retrieval modes (implemented opt-in)
-- Default executive RETRIEVAL under an active goal is **goal_directed** (directional embeddings applied).
+- *(Superseded 2026-12-18 — the default is now `dense_query`; see §8.10.)* Default executive RETRIEVAL under an active goal is **goal_directed** (directional embeddings applied).
 - Opt-in `payload.retrieval_mode=requirement_directed` suppresses G/C/T for that call → empty D → α=0 → dense **query vector** weight restored **without** changing GRAG weights.
 - **α=0 is not dense-only ranking:** keyword TF-IDF and optional graph terms may still contribute at rescoring unless explicitly disabled. A genuine dense-only baseline must also zero or bypass those channels (see §8.9).
 - Opt-in `query_from_depends_on` resolves the effective query from successful LLM `depends_on` responses.
@@ -165,6 +166,7 @@ Evidence classes for the March 2026 GRAG retrieval suite:
 ---
 
 ## 7. Changelog
+- **2026-12-18 (v1.5):** Dense query-only ranking is the operational default; GRAG and `requirement_directed` are explicit opt-ins (§8.10). Engine `3dfb6eb`, parent `19500d8`. Docker deployment pending. Historical §5 tables and sealed Panel F results unchanged.
 - **2026-12-15 (v1.4):** Historical benchmark integrity qualification (§5.0); claim language scoped to harness-conditioned archive; §8.7/§8.9 dense-baseline and α=0 caveats. Numerical tables unchanged.
 - **2026-12-15:** §8 architectural consolidation (intent vs implemented; recall vs rescore; α/C/TF-IDF/G1e workspace lifecycle). Version 1.3.
 - **2026-09-25:** Status reconciliation. Embed path is `InferenceClient` (`llama_cpp` when unset). Production `w_t=-0.05` unchanged. Hierarchical subgoals marked deferred.
@@ -268,3 +270,74 @@ A new protocol—not a silent re-run of historical `runComparison`—must:
 3. Define a **genuine dense baseline**: empty G/C/T **or** forced non-directional path **and** explicitly disable or bypass keyword and graph at rescoring. **α=0 alone does not guarantee dense-only ranking** while \(w_k\) / \(w_g\) remain active.
 4. Document GRAG-arm G/C encoding, \(w_t\), and recallK; report all buckets (U/G/T/D/M).
 5. Keep the 2026-03-14 archive as historical; do not overwrite it.
+
+### 8.10 Dense query-only operational default (2026-12-18)
+
+**Status:** Source implementation **committed and regression-verified** (local, not pushed). **Not deployed:** the running Docker Engine image predates this change and its persistent workspace templates still advertise the old default (see Outstanding below).
+
+| Repository | Commit | Content |
+|------------|--------|---------|
+| `external/basic_agent` (branch `fix/g1e-trajectory-default`) | `3dfb6eb` | Dense default, mode precedence, warm-memory window, planner templates (tracked + embedded) |
+| Parent (`main`) | `19500d8` | Dense regression tests, explicit-mode pins for existing hybrid tests, gitlink → `3dfb6eb` |
+
+**Context (preserved, not reinterpreted):** The GRAG core validation run on Panel F (protocol [`GRAG_CORE_VALIDATION_PROTOCOL.md`](GRAG_CORE_VALIDATION_PROTOCOL.md); seal `/home/steve/egar_research_sealed/grag_core_validation_v1_20261216_panel_f_scores`) recorded official outcomes **P1 FAIL (harm)** and **P2 FAIL (harm)**. On R-FULL, essential nDCG@5 was A0 (pure dense) 0.633, A1 (directional GRAG core) 0.327, A2 (balanced goal-relative) 0.567; paired mean Δ A1−A0 −0.306 and A2−A0 −0.066. The failure-mechanism investigation seal (`…_panel_f_failure_investigation`) is preserved unchanged. **GRAG research is paused.** The 2026-03-14 archive (§5) and its integrity qualification (§5.0) remain historical records; this change does not retract or re-score them.
+
+#### Retrieval modes
+
+| Mode | Rank-stage score | Notes |
+|------|------------------|-------|
+| `dense_query` (**default**) | \(\cos(Q,\mathrm{chunk})\) | G/C/T suppressed; effective \(w_k=w_g=w_t=0\); no GragScorer rescoring; no conversational boosts or chat injection selection. Diagnostics: `scoring_type="dense_query"`, `effective_wq=1`. |
+| `goal_directed` (explicit GRAG) | §3 hybrid formula | Unchanged behavior. |
+| `requirement_directed` (explicit) | Hybrid with empty G/C/T | Unchanged behavior; keyword and graph retained (§2.4). |
+
+#### Precedence
+
+1. A non-empty step payload `retrieval_mode` selects that mode. Unknown strings fail plan validation.
+2. Omitted or empty `retrieval_mode` falls to the pipeline `RetrievalConfig.mode`: `GRAG` resolves to `goal_directed`. Only research/benchmark callers (`benchmark_runner`, `c_direction_pilot`) and tests set `GRAG`.
+3. Otherwise (`AUTO` default, or `RAG`) → `dense_query`. **`AUTO` no longer implies GRAG when a goal or plan is present.**
+
+Chat retrieval (`command_processor`), slash-command retrieval, and RETRIEVAL steps without a mode therefore all rank dense by default.
+
+#### Candidate pool
+
+- Dense recall depth is `recallK = max(12·top_k, 120)` regardless of goal presence.
+- Filename coverage (`ensureFilenameCoverage`) is always eligible in dense mode; injected chunks are re-scored by their genuine query cosine, never the 0.55 inject constant.
+- Retrieval scope is enforced after the pool is assembled; fixed-evidence and agent-context authorization are unchanged.
+- If the query embedding is unavailable or incompatible, dense ranking drops warm-memory and embedding-less candidates and reuses finite dense recall scores.
+
+#### Warm memory
+
+- Eligibility is unchanged: all sessions when a plan or goal is present, otherwise the active session; rows must match the live embedding compatibility id and dimension.
+- The repository scans the 100 most recent eligible rows (`kWarmMemorySearchWindow`, `memory_consolidation_config.h`) and preselects by importance-scaled cosine. Dense mode requests the **whole window**, so preselection cannot exclude a higher-cosine row; admission and ranking then use **pure cosine** (no shared-token gate, importance scaling, or beat-best-index rule).
+- Non-dense modes keep the prior limit `max(top_k, 3)`, importance scaling, and goal-admission heuristics.
+- Rows older than the 100-row window remain unsearchable in every mode.
+
+#### A0-equivalent ranking ≠ complete A0 retrieval equivalence
+
+The production dense **rank-stage score** matches the Panel F A0 arm definition (\(\cos(Q,\mathrm{chunk})\), no G/C/T, \(w_k=w_g=w_t=0\)). Production **retrieval as a whole** is not A0-equivalent, so Panel F A0 metrics must not be cited as production retrieval quality:
+
+- Pool: production `recallK` from `IndexManager`, versus all-corpus R-FULL or the 40-candidate R-POOL.
+- Scope: `IndexManager` ranks `max(8·recallK, 80)` raw candidates before scope filtering (deferred limitation below).
+- Additional candidates: warm-memory rows and filename-coverage injections.
+- Embeddings: production embed server capacity (`-c 512`) versus the Panel F research sidecar; oversized chunks may have no dense vector in production.
+- Corpus, chunking, and fallback behavior differ from the sealed Panel F freeze.
+
+#### Planner templates
+
+Tracked and embedded `plan_generation` / `plan_revision` templates advertise `dense_query` as the default and GRAG / `requirement_directed` as opt-ins. The host `agent_workspace/prompt_templates/` copies were synchronized 2026-12-18 (backups in `agent_workspace/template_backups/prompt_templates_20261218T074500/`). `ensureDefaultTemplatesExist()` only writes missing files, so existing workspace copies are never refreshed automatically.
+
+#### Regression verification (2026-12-18, debug build)
+
+- `THOTH_PLAN_SCHEMA_TESTS=1 thoth-core-tests`: PASS.
+- Full `thoth-core-tests`: PASS ("All unit tests passed.").
+- `thoth-iegr-research-index-tests`: OK (GRAG calls pinned to `goal_directed`).
+- Fixed-evidence scope CTest: 10/10 PASS under the dense default (9 committed cases plus `copied_index`, which comes from a separate uncommitted harness change). These cases run without an embedding engine, so they exercise the dense recall-score fallback, not the cosine recompute.
+- New dense regressions: `testDenseQueryBaseline`, `testDenseWarmMemoryCosineIsolation`, `testDenseWarmPreselectionNoExclusion`, `testDenseFilenameInjectCosineIsolation`, `testDenseEmptyPoolDiagnostics`; existing hybrid tests pin `goal_directed` explicitly.
+- **Not run:** full `ctest -L '^pr$'` gate, live inference, Docker build or deployment.
+
+#### Outstanding
+
+1. **Docker deployment:** rebuild the Engine image and synchronize both planner templates in the persistent `/workspace/prompt_templates` volume (replace, not merge; the container copies match pre-dense historical revisions with no local customizations). Until then the deployed Engine still runs the prior default.
+2. **Embedding capacity:** production `llama-embed-server` runs `-c 512` with default `n_ubatch=512`; oversized chunks are rejected and can fail their whole embed micro-batch ([`EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md`](EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md)). Dense ranking has no keyword channel to compensate, so chunks without a dense vector are effectively invisible.
+3. **Live integration and evidence delivery:** verify chat and executive retrieval against live inference, including evidence delivery now that dense mode bypasses conversational boosts and injection selection, explicit-mode plans, and diagnostics / Decision Tape output.
+4. **Deferred — scope-filter oversampling:** scoped `IndexManager::retrieveChunks` filters after ranking a fixed oversample, so authorized candidates can be crowded out by higher-scoring out-of-scope chunks. Not investigated or repaired.
