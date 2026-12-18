@@ -5,7 +5,7 @@
 
 ## 1. Status
 **Current Version:** 1.5 (dense query-only operational default 2026-12-18)
-**Operational default (2026-12-18):** Retrieval without an explicit mode ranks by dense query cosine only. GRAG (`goal_directed`) and `requirement_directed` remain explicit opt-ins. Source committed and regression-verified; **Docker Engine not yet rebuilt or deployed**. See §8.10.
+**Operational default (2026-12-18):** Retrieval without an explicit mode ranks by dense query cosine only. GRAG (`goal_directed`) and `requirement_directed` remain explicit opt-ins. Deployed to the Docker Engine image with verified 2048-token embedding capacity (`1c0c1ee`); UTF-8 evidence preservation (`75cc951`) is committed locally and pending Docker deployment. See §8.10.
 **Implementation Level:** Directional core + hybrid rescoring operational; adaptive cognitive-state drive and full multi-index routing remain partial relative to original intent (see §8).
 **Validation Status:** **Archived historical measurements** (2026-03-14 hardened 100-case / 311-chunk suite): mean nDCG@5 0.516 → 0.557 (**+0.041**); goal-disambiguation bucket **+0.202**. Early 100-chunk sandbox (2026-03-09) showed +0.200 mean — not representative of hardened suites. Full tables: [`benchmark_results.md`](benchmark_results.md). **Interpretation:** harness-conditioned directional-rerank comparison — see §5.0 integrity note. Not a verified claim of superiority over classical dense-only top-k RAG, nor of progress-aware α adaptation.
 
@@ -273,7 +273,7 @@ A new protocol—not a silent re-run of historical `runComparison`—must:
 
 ### 8.10 Dense query-only operational default (2026-12-18)
 
-**Status:** Source implementation **committed and regression-verified** (local, not pushed). **Not deployed:** the running Docker Engine image predates this change and its persistent workspace templates still advertise the old default (see Outstanding below).
+**Status:** Dense default **deployed** to the Docker Engine image with verified 2048-token embedding capacity (`1c0c1ee`, `-c 2048 -b 2048 -ub 2048`); live Stage 0 / Stage E results are accepted as **sanitized-evidence baselines**. Subsequent 2026-12-18 repairs (PR-gate isolation `8e30ec5`, TC-03 `8117043`, fail-closed robustness mocks `7706b21`/`17fb07e`, UTF-8 preservation `75cc951`/`d5d48d2`) are committed locally (not pushed) and verified by a **127/127** offline PR gate (including the separately uncommitted `copied_index` test). **UTF-8 engine deployment and corpus reindexing remain pending.**
 
 | Repository | Commit | Content |
 |------------|--------|---------|
@@ -335,9 +335,8 @@ Tracked and embedded `plan_generation` / `plan_revision` templates advertise `de
 - New dense regressions: `testDenseQueryBaseline`, `testDenseWarmMemoryCosineIsolation`, `testDenseWarmPreselectionNoExclusion`, `testDenseFilenameInjectCosineIsolation`, `testDenseEmptyPoolDiagnostics`; existing hybrid tests pin `goal_directed` explicitly.
 - **Not run:** full `ctest -L '^pr$'` gate, live inference, Docker build or deployment.
 
-#### Outstanding
+#### Outstanding (updated 2026-12-18)
 
-1. **Docker deployment:** rebuild the Engine image and synchronize both planner templates in the persistent `/workspace/prompt_templates` volume (replace, not merge; the container copies match pre-dense historical revisions with no local customizations). Until then the deployed Engine still runs the prior default.
-2. **Embedding capacity:** production `llama-embed-server` runs `-c 512` with default `n_ubatch=512`; oversized chunks are rejected and can fail their whole embed micro-batch ([`EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md`](EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md)). Dense ranking has no keyword channel to compensate, so chunks without a dense vector are effectively invisible.
-3. **Live integration and evidence delivery:** verify chat and executive retrieval against live inference, including evidence delivery now that dense mode bypasses conversational boosts and injection selection, explicit-mode plans, and diagnostics / Decision Tape output.
-4. **Deferred — scope-filter oversampling:** scoped `IndexManager::retrieveChunks` filters after ranking a fixed oversample, so authorized candidates can be crowded out by higher-scoring out-of-scope chunks. Not investigated or repaired.
+1. **Completed for dense baseline:** Docker Engine dense deployment, persistent planner template synchronization, production embedding capacity increase to 2048 tokens (`1c0c1ee`, `-c 2048 -b 2048 -ub 2048`), and live Stage 0 / Stage E verification (accepted as sanitized-evidence baselines).
+2. **UTF-8 engine deployment and reindexing (pending):** engine `75cc951` / parent `d5d48d2` preserves valid multibyte UTF-8 while replacing only malformed bytes; Docker Engine rebuild is still pending, and existing indexed corpora require reindexing after deployment to recover multibyte text stripped by the prior ASCII-only sanitizer.
+3. **Deferred — scope-filter oversampling:** scoped `IndexManager::retrieveChunks` filters after ranking a fixed oversample, so authorized candidates can be crowded out by higher-scoring out-of-scope chunks. Not investigated or repaired. (Other deferred test/observability items are tracked in `docs/completed_improvements_log.md`.)

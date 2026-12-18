@@ -63,15 +63,16 @@ Before making any changes:
 
 ## Retrieval — dense query-only default (2026-12-18)
 
-**Status:** 🔶 Source ✅ committed and regression-verified 2026-12-18 (engine `3dfb6eb`, parent `19500d8`) — see `completed_improvements_log.md` 2026-12-18 and [`GRAG.md`](GRAG.md) §8.10. **Deployment pending.** GRAG research stays paused; sealed Panel F results preserved.
+**Status:** 🔶 Dense default ✅ deployed to Docker Engine with verified 2048-token embedding capacity (`1c0c1ee`); Stage 0/E results accepted as sanitized-evidence baselines. PR-gate isolation (`8e30ec5`), TC-03 (`8117043`), fail-closed robustness mocks (`7706b21` / `17fb07e`), and UTF-8 evidence preservation (`75cc951` / `d5d48d2`) committed locally and verified (**127/127** offline PR gate, including separately uncommitted `copied_index`) — see `completed_improvements_log.md` 2026-12-18 and [`GRAG.md`](GRAG.md) §8.10. **UTF-8 Docker Engine deployment + reindexing pending.** GRAG research stays paused; sealed Panel F results preserved.
 
 | Item | Status | Notes |
 |------|--------|-------|
-| Dense `dense_query` default; GRAG / `requirement_directed` explicit opt-in | ✅ Source | Not pushed; not deployed |
-| Docker Engine rebuild + persistent `/workspace/prompt_templates` sync | 📋 | Operator sudo steps; replace both planner templates (backups first) |
-| Embedding context and physical batch capacity | 📋 | Production embed `-c 512` / `n_ubatch 512`; see [`EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md`](EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md) |
-| Live integration and evidence-delivery verification | 📋 | Chat + executive retrieval, explicit modes, diagnostics / Decision Tape |
-| Scope-filter oversampling (`IndexManager::retrieveChunks`) | 🔮 Deferred | Authorized candidates can be crowded out before scope filtering |
+| Dense `dense_query` default; GRAG / `requirement_directed` explicit opt-in | ✅ Deployed | Engine `3dfb6eb`, parent `19500d8` (not pushed) |
+| Docker Engine rebuild + persistent `/workspace/prompt_templates` sync | ✅ Done (dense) / 📋 Pending (UTF-8) | Dense deployed; rebuild needed for UTF-8 engine `75cc951` + corpus reindexing |
+| Embedding context and physical batch capacity | ✅ Verified (2048 tokens) | `1c0c1ee` (`-c 2048 -b 2048 -ub 2048`); see [`EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md`](EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md) |
+| Live integration and evidence-delivery verification | ✅ Baseline accepted | Stage 0/E results accepted as sanitized-evidence baselines prior to UTF-8 deployment |
+| PR-gate isolation, TC-03, fail-closed robustness mocks, UTF-8 preservation | ✅ Committed (local) | `8e30ec5`, `8117043`, `7706b21`/`17fb07e`, `75cc951`/`d5d48d2`; 127/127 offline PR gate |
+| Scope-filter oversampling (`IndexManager::retrieveChunks`) | 🔮 Deferred | Authorized candidates can be crowded out before scope filtering; see `completed_improvements_log.md` for other deferred items |
 
 ---
 
