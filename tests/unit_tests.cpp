@@ -28243,6 +28243,7 @@ static bool testGraphRecovery() {
 int main() {
     if (const char* chunkLabels = std::getenv("THOTH_LOCAL_NOTE_CHUNK_TESTS")) {
         if (std::string(chunkLabels) == "1") {
+            installCoreTestIsolation();
             int chunkFailures = 0;
             if (!testLocalNoteSlotHidesCorpusUntilSent()) chunkFailures++;
             if (!testLocalNoteLegacyChunkCountAttachedStatus()) chunkFailures++;
@@ -28255,6 +28256,7 @@ int main() {
 
     if (const char* ingestReuse = std::getenv("THOTH_LOCAL_NOTE_INGEST_TESTS")) {
         if (std::string(ingestReuse) == "1") {
+            installCoreTestIsolation();
             int ingestFailures = 0;
             if (!testLegacySendReusesImportedSandboxCopy()) ingestFailures++;
             if (!testSessionScopedReplaceOnResend()) ingestFailures++;
@@ -28271,6 +28273,7 @@ int main() {
 
     if (const char* p0Status = std::getenv("THOTH_P0_STATUS")) {
         if (std::string(p0Status) == "1") {
+            installCoreTestIsolation();
             int p0Failures = 0;
             if (!testP0TerminalStatus()) p0Failures++;
             if (!testP0GraphPolarity()) p0Failures++;
@@ -28284,6 +28287,7 @@ int main() {
 
     if (const char* postP0 = std::getenv("THOTH_POST_P0_REPAIRS")) {
         if (std::string(postP0) == "1") {
+            installCoreTestIsolation();
             int repairFailures = 0;
             if (!testR1RetrievalDiagnosticsReachGraph()) repairFailures++;
             if (!testR2AbsoluteEdgeCounters()) repairFailures++;
@@ -28342,6 +28346,7 @@ int main() {
 
     if (const char* g1eDefault = std::getenv("THOTH_G1E_WT_DEFAULT_TEST")) {
         if (std::string(g1eDefault) == "1") {
+            installCoreTestIsolation();
             const bool ok = testG1eTrajectoryDefault();
             std::cout << (ok ? "G1e trajectory default test passed.\n"
                              : "G1e trajectory default test failed.\n");
@@ -28351,6 +28356,7 @@ int main() {
 
     if (const char* runtimeId = std::getenv("THOTH_RUNTIME_CONFIG_IDENTITY_TEST")) {
         if (std::string(runtimeId) == "1") {
+            installCoreTestIsolation();
             const bool ok = testRuntimeConfigIdentityProvenance()
                             && testG1eTrajectoryDefault()
                             && testRuntimeBootstrapDiagnosticsDisabledByDefault();
@@ -28362,6 +28368,7 @@ int main() {
 
     if (const char* p4b = std::getenv("THOTH_P4B_EFFECTIVE_DIAG_TEST")) {
         if (std::string(p4b) == "1") {
+            installCoreTestIsolation();
             const bool ok = testP4bEffectiveRetrievalDiagnostics()
                             && testG1eTrajectoryDefault();
             std::cout << (ok ? "P4b effective retrieval diagnostics tests passed.\n"
@@ -28372,6 +28379,7 @@ int main() {
 
     if (const char* planSchema = std::getenv("THOTH_PLAN_SCHEMA_TESTS")) {
         if (std::string(planSchema) == "1") {
+            installCoreTestIsolation();
             const bool ok = testPlanParser() && testPlanLlmFacingRevisionBoundary()
                             && testPlanParserReasonsReachRetry() && testPlannerExtractionRepair()
                             && testPlannerReliabilityEvidence()
@@ -28391,6 +28399,7 @@ int main() {
 
     if (const char* strategyTests = std::getenv("THOTH_STRATEGY_TESTS")) {
         if (std::string(strategyTests) == "1") {
+            installCoreTestIsolation();
             const bool ok = testStrategyPromotion()
                             && testRecordedStepTypeRoundTripAndPromotion()
                             && testStrategyInjection()
@@ -28404,6 +28413,7 @@ int main() {
 
     if (const char* focused = std::getenv("THOTH_LLM_TIMEOUT_TESTS")) {
         if (std::string(focused) == "1") {
+            installCoreTestIsolation();
             const bool ok = testLlmTimeoutPolicy() && testLlmSynthesisRetriesDisabled()
                             && testDecisionTapeTimeoutDisplay()
                             && testDecisionTapeLifecycle()
@@ -28415,6 +28425,7 @@ int main() {
 
     if (const char* egarOnly = std::getenv("THOTH_ALP_EGAR_LIFECYCLE_ONLY")) {
         if (egarOnly[0] != '0' && std::string(egarOnly) != "false") {
+            installCoreTestIsolation();
             if (!testAlpEEgarOperatorLifecycle()) {
                 return 1;
             }
@@ -28425,6 +28436,7 @@ int main() {
 
     if (const char* parallelOnly = std::getenv("THOTH_PARALLEL_RETRIEVAL_ONLY")) {
         if (parallelOnly[0] == '1') {
+            installCoreTestIsolation();
             return testParallelRetrieval() ? 0 : 1;
         }
     }
@@ -28441,6 +28453,7 @@ int main() {
 
     if (const char* engineRuntimeOnly = std::getenv("THOTH_ENGINE_RUNTIME_TESTS")) {
         if (engineRuntimeOnly[0] != '0' && std::string(engineRuntimeOnly) != "false") {
+            installCoreTestIsolation();
             int failures = 0;
             if (!testEngineErrorSchema()) failures++;
             if (!testEngineSessionNormalization()) failures++;

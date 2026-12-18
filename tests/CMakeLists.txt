@@ -1,3 +1,41 @@
+# Runners below write workspace and log files through FileHandler. Each gets a
+# fresh root under the build tree so the checkout's agent_workspace/ and logs/
+# are never touched. ISOLATED_PROJECT_ROOT also moves the project root and
+# working directory there, for runners that resolve corpus paths as
+# agent_workspace/... relative to the project root; SEED_DOCS copies the
+# read-only research corpus in for them.
+set(THOTH_TEST_ISOLATION_DIR ${CMAKE_BINARY_DIR}/test_isolation)
+function(thoth_isolate_test test_name)
+    cmake_parse_arguments(ISO "ISOLATED_PROJECT_ROOT;SEED_DOCS" "" "" ${ARGN})
+    set(root ${THOTH_TEST_ISOLATION_DIR}/${test_name})
+    set(reset_args
+        -DBUILD_DIR=${CMAKE_BINARY_DIR}
+        -DISOLATION_PARENT=${THOTH_TEST_ISOLATION_DIR}
+        -DISOLATION_ROOT=${root}
+    )
+    if(ISO_SEED_DOCS)
+        list(APPEND reset_args -DSEED_DOCS_FROM=${CMAKE_SOURCE_DIR}/agent_workspace/docs)
+    endif()
+    add_test(NAME ${test_name}-isolation-reset
+        COMMAND ${CMAKE_COMMAND} ${reset_args}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/test_isolation_reset.cmake)
+    set_tests_properties(${test_name}-isolation-reset PROPERTIES
+        FIXTURES_SETUP ${test_name}-isolation
+        LABELS "isolation"
+    )
+    set(project_root ${CMAKE_SOURCE_DIR})
+    if(ISO_ISOLATED_PROJECT_ROOT)
+        set(project_root ${root})
+        set_tests_properties(${test_name} PROPERTIES WORKING_DIRECTORY ${root})
+    endif()
+    set_property(TEST ${test_name} APPEND PROPERTY FIXTURES_REQUIRED ${test_name}-isolation)
+    set_property(TEST ${test_name} APPEND PROPERTY ENVIRONMENT
+        "THOTH_PROJECT_ROOT=${project_root}"
+        "THOTH_WORKSPACE_PATH=${root}/agent_workspace"
+        "THOTH_LOGS_PATH=${root}/logs"
+    )
+endfunction()
+
 add_executable(run_test_suite run_test_suite.cpp)
 target_include_directories(run_test_suite PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
@@ -10,6 +48,7 @@ set_tests_properties(test-suite-dev PROPERTIES
     TIMEOUT 180
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
+thoth_isolate_test(test-suite-dev)
 
 # Core unit tests — no wxWidgets; always built when tests/ is in the graph.
 find_package(Threads REQUIRED)
@@ -310,6 +349,7 @@ set_tests_properties(thoth-iegr-research-index-tests PROPERTIES
     TIMEOUT 120
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
+thoth_isolate_test(thoth-iegr-research-index-tests)
 
 add_executable(thoth-mid-episode-assessment-tests mid_episode_assessment_tests.cpp)
 target_include_directories(thoth-mid-episode-assessment-tests PRIVATE
@@ -490,6 +530,7 @@ set_tests_properties(thoth-cm1-tests PROPERTIES
     LABELS "pr;unit;cm1"
     TIMEOUT 180
 )
+thoth_isolate_test(thoth-cm1-tests)
 
 add_executable(thoth-cm1-twin-equivalence cm1_twin_equivalence.cpp)
 target_include_directories(thoth-cm1-twin-equivalence PRIVATE
@@ -877,6 +918,7 @@ if(TARGET run_reflection_ab_benchmark)
         TIMEOUT 120
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
+    thoth_isolate_test(reflection-ab-benchmark)
 endif()
 
 if(TARGET run_robustness_suite)
@@ -886,6 +928,7 @@ if(TARGET run_robustness_suite)
         TIMEOUT 180
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
+    thoth_isolate_test(robustness-suite)
 endif()
 
 if(TARGET run_trajectory_ablation_benchmark)
@@ -896,6 +939,7 @@ if(TARGET run_trajectory_ablation_benchmark)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "THOTH_TRAJECTORY_ABLATION_TFIDF=1"
     )
+    thoth_isolate_test(trajectory-ablation-benchmark ISOLATED_PROJECT_ROOT SEED_DOCS)
 endif()
 
 if(TARGET run_episodic_learning_benchmark)
@@ -905,6 +949,7 @@ if(TARGET run_episodic_learning_benchmark)
         TIMEOUT 180
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
+    thoth_isolate_test(episodic-learning-benchmark)
 endif()
 
 add_test(NAME c64-longitudinal-analyzer COMMAND python3 scripts/test_c64_longitudinal_analyzer.py)
