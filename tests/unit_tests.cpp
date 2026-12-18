@@ -62,6 +62,8 @@
 #include "controller_event.h"
 #include "env_loader.h"
 #include "index_manager.h"
+#include "chunkers/chunker.h"
+#include "utf8_text.h"
 #include "alp_feature_flags.h"
 #include "alp_storage_paths.h"
 #include "document_registry.h"
@@ -9959,6 +9961,393 @@ static bool testParallelRetrieval() {
     fs::remove(cfg.database_path);
     unsetenv("THOTH_MOCK_LLM");
     return terminal_ok && concurrency_ok;
+}
+
+static bool testUtf8EvidenceHelpers() {
+    using namespace Thoth::Utf8;
+    bool ok = true;
+    auto check = [&](bool cond, const std::string& label) {
+        if (!cond) {
+            std::cerr << "testUtf8EvidenceHelpers: " << label << "\n";
+            ok = false;
+        }
+    };
+
+    const std::string valid =
+        "x \xC3\x97 y \xE2\x89\xA5 10 \xE2\x80\x94 \xE6\x97\xA5 \xF0\x9F\x99\x82 \xF4\x8F\xBF\xBF end";
+    check(isWellFormed(valid), "valid text rejected");
+    check(replaceMalformedBytesPreservingLength(valid) == valid, "valid text changed");
+    const std::string ascii = "plain ASCII\ttext\n with punctuation. 0123 ~";
+    check(replaceMalformedBytesPreservingLength(ascii) == ascii, "ASCII changed");
+    check(replaceMalformedBytesPreservingLength("").empty(), "empty input changed");
+
+    struct Case {
+        std::string in;
+        std::string out;
+        std::string label;
+    };
+    const std::vector<Case> malformed = {
+        {"a\x80" "b", "a b", "stray continuation"},
+        {"a\xC0\xAF" "b", "a  b", "overlong C0"},
+        {"a\xC1\xBF" "b", "a  b", "overlong C1"},
+        {"a\xE0\x80\xAF" "b", "a   b", "overlong E0"},
+        {"a\xED\xA0\x80" "b", "a   b", "UTF-16 surrogate"},
+        {"a\xF0\x80\x80\xAF" "b", "a    b", "overlong F0"},
+        {"a\xF4\x90\x80\x80" "b", "a    b", "above U+10FFFF"},
+        {"a\xF5\x80\x80\x80" "b", "a    b", "F5 lead"},
+        {"a\xFF" "b", "a b", "FF byte"},
+        {"a\xE2\x82", "a  ", "truncated at end"},
+        {"a\xE2\x82" "b", "a  b", "truncated before ASCII"},
+        {"a\xC3\x28" "b", "a (b", "bad continuation"},
+        {"\xC3\x97\xFF\xC3\x97", "\xC3\x97 \xC3\x97", "malformed between valid"},
+    };
+    for (const auto& c : malformed) {
+        const std::string out = replaceMalformedBytesPreservingLength(c.in);
+        check(out == c.out, "malformed " + c.label + ": unexpected output");
+        check(out.size() == c.in.size(), "malformed " + c.label + ": length changed");
+        check(isWellFormed(out), "malformed " + c.label + ": output not well-formed");
+        check(!isWellFormed(c.in), "malformed " + c.label + ": input accepted");
+        bool dumped = false;
+        try {
+            dumped = !nlohmann::json{{"t", out}}.dump().empty();
+        } catch (const std::exception&) {
+        }
+        check(dumped, "malformed " + c.label + ": sanitized output failed json dump");
+    }
+
+    bool rawThrew = false;
+    try {
+        (void)nlohmann::json{{"t", std::string("a\xFF")}}.dump();
+    } catch (const nlohmann::json::type_error&) {
+        rawThrew = true;
+    }
+    check(rawThrew, "raw malformed byte did not throw in json dump");
+
+    try {
+        const std::string dumped = nlohmann::json{{"t", valid}}.dump();
+        check(nlohmann::json::parse(dumped)["t"].get<std::string>() == valid,
+              "valid text json round trip changed");
+    } catch (const std::exception& e) {
+        check(false, std::string("valid text json dump threw: ") + e.what());
+    }
+
+    const std::string euro = "ab\xE2\x82\xAC" "cd";
+    check(floorBoundary(euro, 0) == 0, "floor at 0");
+    check(floorBoundary(euro, 2) == 2, "floor at lead byte");
+    check(floorBoundary(euro, 3) == 2, "floor inside sequence (1)");
+    check(floorBoundary(euro, 4) == 2, "floor inside sequence (2)");
+    check(floorBoundary(euro, 5) == 5, "floor after sequence");
+    check(floorBoundary(euro, 100) == euro.size(), "floor past end");
+    check(floorBoundary(std::string("\x80\x80\x80\x80\x80"), 4) == 4, "floor in malformed run");
+    check(truncatePrefix(euro, 4) == "ab", "truncate inside sequence");
+    check(truncatePrefix(euro, 5) == "ab\xE2\x82\xAC", "truncate after sequence");
+    check(truncatePrefix(euro, 100) == euro, "truncate longer than text");
+    check(truncatePrefix("\xF0\x9F\x99\x82", 3).empty(), "truncate inside 4-byte sequence");
+    check(truncatePrefix(ascii, 5) == ascii.substr(0, 5), "ASCII truncate changed");
+    for (std::size_t n = 0; n <= valid.size(); ++n) {
+        const std::string prefix = truncatePrefix(valid, n);
+        if (prefix.size() > n || !isWellFormed(prefix) || valid.compare(0, prefix.size(), prefix) != 0) {
+            check(false, "truncatePrefix invariant failed at " + std::to_string(n));
+            break;
+        }
+    }
+    return ok;
+}
+
+static bool testUtf8ChunkBySizeBoundaries() {
+    using namespace Thoth::Utf8;
+    bool ok = true;
+    auto check = [&](bool cond, const std::string& label) {
+        if (!cond) {
+            std::cerr << "testUtf8ChunkBySizeBoundaries: " << label << "\n";
+            ok = false;
+        }
+    };
+    auto chunkTexts = [](const std::string& content) {
+        std::vector<std::string> texts;
+        for (const auto& c : Chunker::chunkBySize("utf8_chunk_test.txt", content)) {
+            texts.push_back(c.code);
+        }
+        return texts;
+    };
+    auto expectRanges = [&](const std::string& content,
+                            const std::vector<std::pair<std::size_t, std::size_t>>& ranges,
+                            const std::string& label) {
+        const auto texts = chunkTexts(content);
+        bool same = texts.size() == ranges.size();
+        for (std::size_t i = 0; same && i < ranges.size(); ++i) {
+            same = texts[i] == content.substr(ranges[i].first, ranges[i].second - ranges[i].first);
+        }
+        check(same, label + ": chunk ranges changed (count=" + std::to_string(texts.size()) + ")");
+    };
+
+    std::string ascii;
+    for (int i = 0; i < 9000; ++i) {
+        ascii.push_back(static_cast<char>('a' + (i % 26)));
+    }
+    expectRanges(ascii,
+                 {{0, 2048}, {1536, 3584}, {3072, 5120}, {4608, 6656}, {6144, 8192}, {7680, 9000}},
+                 "ASCII raw cuts");
+
+    const std::string sentences = std::string(2100, 'a') + "." + std::string(3000, 'b');
+    expectRanges(sentences, {{0, 2101}, {1589, 3637}, {3125, 5101}}, "ASCII sentence extension");
+
+    const std::string euro = "\xE2\x82\xAC";
+
+    const std::string endSplit = std::string(2047, 'a') + euro + std::string(3000, 'b');
+    const auto endTexts = chunkTexts(endSplit);
+    check(!endTexts.empty() && endTexts[0] == std::string(2047, 'a'), "end cut not floored to boundary");
+    check(endTexts.size() >= 2 && endTexts[1].find(euro) != std::string::npos,
+          "character at end cut not carried whole into next chunk");
+
+    const std::string overlapSplit = std::string(1535, 'a') + euro + std::string(3000, 'b');
+    const auto overlapTexts = chunkTexts(overlapSplit);
+    check(!overlapTexts.empty() && overlapTexts[0] == overlapSplit.substr(0, 2048),
+          "overlap case first chunk changed");
+    check(overlapTexts.size() >= 2 && overlapTexts[1].compare(0, euro.size(), euro) == 0,
+          "overlap start not floored to character boundary");
+
+    std::string mixed;
+    for (int i = 0; i < 1800; ++i) {
+        mixed += "a" + euro + " ";
+    }
+    const auto mixedTexts = chunkTexts(mixed);
+    check(mixedTexts.size() > 1, "mixed text produced a single chunk");
+    for (std::size_t i = 0; i < mixedTexts.size(); ++i) {
+        if (!isWellFormed(mixedTexts[i]) || mixed.find(mixedTexts[i]) == std::string::npos
+            || mixedTexts[i].size() > 8000) {
+            check(false, "mixed chunk " + std::to_string(i) + " split a character or exceeded cap");
+            break;
+        }
+    }
+    check(!mixedTexts.empty()
+              && mixed.compare(mixed.size() - mixedTexts.back().size(), std::string::npos,
+                               mixedTexts.back()) == 0,
+          "mixed text tail not covered");
+    return ok;
+}
+
+class Utf8EvidencePlanner : public IPlanner {
+public:
+    Plan create_plan(const std::string& goal) override {
+        Plan plan;
+        plan.plan_id = "utf8-evidence-plan";
+        plan.goal = goal;
+        plan.status = PlanStatus::ACTIVE;
+
+        PlanStep retrieve;
+        retrieve.step_id = "retrieve-evidence";
+        retrieve.description = "Retrieve threshold calibration evidence";
+        retrieve.type = StepType::RETRIEVAL;
+        retrieve.payload = {{"query", "threshold calibration evidence detector load"}, {"top_k", 5}};
+
+        PlanStep synth;
+        synth.step_id = "synthesize";
+        synth.description = "Summarize retrieved evidence";
+        synth.type = StepType::LLM;
+        synth.payload = {{"prompt", "Summarize the calibration evidence"}};
+        synth.depends_on = {"retrieve-evidence"};
+
+        plan.steps.push_back(retrieve);
+        plan.steps.push_back(synth);
+        return plan;
+    }
+    Plan revise_plan(const Plan& p, const nlohmann::json&) override { return p; }
+};
+
+static bool testUtf8IndexedEvidenceReachesSynthesis() {
+    const fs::path root = makeTempPath("thoth_utf8_evidence");
+    fs::remove_all(root);
+    const fs::path workspace = root / "agent_workspace";
+    fs::create_directories(workspace / "rag");
+    fs::create_directories(root / "logs");
+
+    bool ok = true;
+    auto check = [&](bool cond, const std::string& label) {
+        if (!cond) {
+            std::cerr << "testUtf8IndexedEvidenceReachesSynthesis: " << label << "\n";
+            ok = false;
+        }
+    };
+
+    {
+        ScopedEnvVar ws("THOTH_WORKSPACE_PATH", workspace.string().c_str());
+        ScopedEnvVar logs("THOTH_LOGS_PATH", (root / "logs").string().c_str());
+        ScopedEnvVar mock("THOTH_MOCK_LLM", "true");
+        // ALP mode switches the default scope to registry-linked documents.
+        ScopedEnvVar alp("THOTH_ALP_ENABLED", nullptr);
+
+        const std::string original =
+            "Threshold calibration evidence: the detector fires when load \xC3\x97 2 \xE2\x89\xA5 10 units "
+            "\xE2\x80\x94 measured at 25 \xC2\xB0" "C in the \xE6\x97\xA5\xE6\x9C\xAC lab. "
+            "Malformed bytes here \xFF and \xC3\x28 must not break calibration evidence delivery.\n";
+        const std::string expected = Thoth::Utf8::replaceMalformedBytesPreservingLength(original);
+        const std::vector<std::string> preserved = {
+            "load \xC3\x97 2 \xE2\x89\xA5 10 units \xE2\x80\x94 measured at 25 \xC2\xB0" "C",
+            "\xE6\x97\xA5\xE6\x9C\xAC lab",
+        };
+
+        check(!Thoth::Utf8::isWellFormed(original), "fixture source lost its malformed bytes");
+
+        const fs::path doc =
+            fs::absolute(workspace / "rag" / "utf8_evidence.md").lexically_normal();
+        {
+            std::ofstream out(doc, std::ios::binary);
+            out << original;
+        }
+        {
+            std::ifstream in(doc, std::ios::binary);
+            const std::string onDisk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            check(onDisk == original, "fixture file bytes differ from the original input");
+        }
+
+        const std::string session = "utf8-evidence-session";
+        const std::string goalText = "Summarize the threshold calibration evidence";
+        Config cfg;
+        cfg.database_path = (root / "memory.db").string();
+        cfg.max_reflections = 0;
+        auto memory = std::make_shared<Memory>(cfg);
+        memory->setActiveSessionId(session);
+        check(memory->getActiveSessionId() == session, "active session not set");
+        auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf);
+        const std::string retrievalQuery = "threshold calibration evidence detector load";
+        engine->updateVocabulary(expected);
+        engine->updateVocabulary(retrievalQuery);
+        engine->updateVocabulary(goalText);
+
+        auto hasNonZeroVector = [](const std::vector<float>& v) {
+            if (v.empty()) return false;
+            double normSq = 0.0;
+            for (float x : v) normSq += static_cast<double>(x) * static_cast<double>(x);
+            return normSq > 1e-9;
+        };
+        check(hasNonZeroVector(engine->embed(expected)), "fixture document vector is zero");
+        check(hasNonZeroVector(engine->embed(retrievalQuery)), "fixture query vector is zero");
+
+        auto idx = std::make_unique<IndexManager>(engine.get());
+        idx->registerAttachmentOwner(doc.string(), session);
+        idx->indexFile(doc.string());
+
+        std::vector<std::string> indexed;
+        for (const auto& c : idx->getChunks()) {
+            if (c.fileName.find("utf8_evidence.md") != std::string::npos) {
+                check(hasNonZeroVector(c.embedding), "indexed chunk embedding is zero");
+                check(c.corpus_tier == "session_attachment", "indexed chunk is not a session attachment");
+                check(c.owner_context_id == session, "indexed chunk owner does not match the active session");
+                indexed.push_back(c.code);
+            }
+        }
+        check(!indexed.empty(), "document produced no indexed chunks");
+        std::string indexedJoined;
+        for (const auto& code : indexed) {
+            check(Thoth::Utf8::isWellFormed(code), "indexed chunk is not well-formed UTF-8");
+            check(expected.find(code) != std::string::npos, "indexed chunk is not a span of the sanitized source");
+            indexedJoined += code;
+        }
+        for (const auto& snippet : preserved) {
+            check(indexedJoined.find(snippet) != std::string::npos, "indexed chunks lost valid UTF-8 text");
+        }
+
+        const Thoth::RetrievalScope scope =
+            Thoth::resolveAgentContextRetrievalScope(memory->getActiveSessionId(), idx.get());
+        const auto directHits = idx->retrieveChunks(retrievalQuery, 5, &scope);
+        bool directHitMatched = false;
+        for (const auto& hit : directHits) {
+            if (std::find(indexed.begin(), indexed.end(), hit.first) != indexed.end()
+                && std::isfinite(hit.second) && hit.second > 0.0f) {
+                directHitMatched = true;
+                break;
+            }
+        }
+        check(directHitMatched, "direct retrieval did not return the expected indexed chunk");
+
+        auto rag = std::make_shared<RAGPipeline>(std::move(engine), idx.get(), &cfg, memory.get());
+        auto planner = std::make_shared<Utf8EvidencePlanner>();
+        auto registry = std::make_shared<ToolRegistry>();
+        nlohmann::json retrievalMeta;
+        nlohmann::json synthesisMeta;
+        std::mutex metaMutex;
+        {
+            Thoth::ExecutiveController controller(planner, registry, rag, memory);
+            controller.set_config(&cfg);
+            controller.set_session_id(session);
+            controller.set_max_reflections(0);
+            controller.set_event_callback([&](const ControllerEvent& ev) {
+                if (ev.type == EventType::STEP_COMPLETED && ev.step_id == "retrieve-evidence") {
+                    std::lock_guard<std::mutex> lock(metaMutex);
+                    retrievalMeta = ev.metadata;
+                } else if (ev.type == EventType::STEP_COMPLETED && ev.step_id == "synthesize") {
+                    std::lock_guard<std::mutex> lock(metaMutex);
+                    synthesisMeta = ev.metadata;
+                }
+            });
+            controller.execute_goal(goalText);
+
+            bool terminal = false;
+            for (int waited = 0; waited < 60000; waited += 50) {
+                if (isPlanTerminalState(controller.get_state())) {
+                    terminal = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            check(terminal && controller.get_state() == Thoth::ControllerState::COMPLETED,
+                  std::string("plan did not complete: ") + controllerStateName(controller.get_state()));
+        }
+        check(memory->getActiveSessionId() == session, "active session changed during the run");
+
+        std::lock_guard<std::mutex> lock(metaMutex);
+        bool stepRetrievedExpected = false;
+        const nlohmann::json retrievalResult = retrievalMeta.value("result", nlohmann::json::object());
+        if (retrievalResult.contains("data") && retrievalResult["data"].is_object()
+            && retrievalResult["data"].contains("chunks") && retrievalResult["data"]["chunks"].is_array()) {
+            for (const auto& chunk : retrievalResult["data"]["chunks"]) {
+                if (!chunk.is_object()) continue;
+                const std::string content = chunk.value("content", "");
+                if (std::find(indexed.begin(), indexed.end(), content) != indexed.end()) {
+                    stepRetrievedExpected = true;
+                    break;
+                }
+            }
+        }
+        check(stepRetrievedExpected, "retrieval step did not return the expected indexed chunk");
+
+        const nlohmann::json result = synthesisMeta.value("result", nlohmann::json::object());
+        std::string prompt;
+        if (result.contains("data") && result["data"].is_object()) {
+            prompt = result["data"].value("synthesis_prompt", "");
+        }
+        check(!prompt.empty(), "mock synthesis prompt not observed");
+        check(Thoth::Utf8::isWellFormed(prompt), "synthesis prompt is not well-formed UTF-8");
+        for (const auto& snippet : preserved) {
+            check(prompt.find(snippet) != std::string::npos, "synthesis prompt lost valid UTF-8 text");
+        }
+
+        std::vector<std::string> deliveredSha;
+        if (result.contains("cm1_included_content_sha256") && result["cm1_included_content_sha256"].is_array()) {
+            deliveredSha = result["cm1_included_content_sha256"].get<std::vector<std::string>>();
+        }
+        bool anyDelivered = false;
+        for (const auto& code : indexed) {
+            const bool delivered =
+                std::find(deliveredSha.begin(), deliveredSha.end(), Thoth::sha256Hex(code)) != deliveredSha.end();
+            if (delivered) {
+                anyDelivered = true;
+                check(prompt.find(code) != std::string::npos, "delivered chunk hash without its text in prompt");
+            }
+        }
+        check(anyDelivered, "no indexed chunk hash recorded as included evidence");
+
+        bool serialized = false;
+        try {
+            serialized = !synthesisMeta.dump().empty();
+        } catch (const std::exception&) {
+        }
+        check(serialized, "synthesis event metadata failed json dump");
+    }
+
+    fs::remove_all(root);
+    return ok;
 }
 
 static bool testReflectionLoop() {
@@ -28441,6 +28830,18 @@ int main() {
         }
     }
 
+    if (const char* utf8Only = std::getenv("THOTH_UTF8_EVIDENCE_ONLY")) {
+        if (utf8Only[0] == '1') {
+            int utf8Failures = 0;
+            if (!testUtf8EvidenceHelpers()) utf8Failures++;
+            if (!testUtf8ChunkBySizeBoundaries()) utf8Failures++;
+            if (!testUtf8IndexedEvidenceReachesSynthesis()) utf8Failures++;
+            std::cout << (utf8Failures == 0 ? "UTF-8 evidence tests passed.\n"
+                                            : "UTF-8 evidence tests failed.\n");
+            return utf8Failures == 0 ? 0 : 1;
+        }
+    }
+
     if (const char* inferenceIntegration = std::getenv("THOTH_INFERENCE_INTEGRATION_TESTS")) {
         if (inferenceIntegration[0] != '0' && std::string(inferenceIntegration) != "false") {
             if (!runInferenceIntegrationTests()) {
@@ -28900,6 +29301,9 @@ int main() {
     if (!testWebScrapeTool()) failures++;
     if (!testToolBatching()) failures++;
     if (!testParallelRetrieval()) failures++;
+    if (!testUtf8EvidenceHelpers()) failures++;
+    if (!testUtf8ChunkBySizeBoundaries()) failures++;
+    if (!testUtf8IndexedEvidenceReachesSynthesis()) failures++;
     if (!testLlmTokenUsage()) failures++;
     if (!testSelfCorrectTool()) failures++;
     if (!testConstraintChecker()) failures++;
