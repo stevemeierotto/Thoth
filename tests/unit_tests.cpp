@@ -18806,17 +18806,45 @@ static bool testE2B31PlanStepOutcomeSerde() {
     return true;
 }
 
+#ifndef THOTH_SOURCE_DIR
+#error "THOTH_SOURCE_DIR must be defined by tests/CMakeLists.txt for structural source audits"
+#endif
+
+/**
+ * Structural audits read the source tree this binary was configured from.
+ * The root is fixed at configure time so neither the working directory nor
+ * inherited THOTH_PROJECT_ROOT can redirect audits to a different checkout.
+ * Every unreadable file is counted and fails the suite in main(), including
+ * call sites whose assertions only test for the absence of a pattern.
+ */
+static int g_repoSourceReadFailures = 0;
+
+static std::string readRepoSourceFile(const std::string& relativePath) {
+    const fs::path root(THOTH_SOURCE_DIR);
+    const fs::path relative(relativePath);
+    if (!root.is_absolute() || relative.empty() || relative.is_absolute()) {
+        ++g_repoSourceReadFailures;
+        std::cerr << "readRepoSourceFile: invalid source lookup root=" << root
+                  << " relative=" << relative << '\n';
+        return {};
+    }
+    const fs::path path = root / relative;
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        ++g_repoSourceReadFailures;
+        std::cerr << "readRepoSourceFile: cannot read required source " << path << '\n';
+        return {};
+    }
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
 /** B3.1 — sole write site audit for PlanStep.outcome.run_block_reason in executive_controller.cpp. */
 static bool testE2B31OutcomeWriteSiteAudit() {
-    std::ifstream in("external/basic_agent/src/executive_controller.cpp");
-    if (!in.is_open()) {
-        in.open("/home/steve/Thoth/external/basic_agent/src/executive_controller.cpp");
-    }
-    if (!in.is_open()) {
+    const std::string source = readRepoSourceFile("external/basic_agent/src/executive_controller.cpp");
+    if (source.empty()) {
         std::cerr << "testE2B31OutcomeWriteSiteAudit: cannot read executive_controller.cpp\n";
         return false;
     }
-    const std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 
     if (source.find("step.run_block_reason") != std::string::npos) {
         std::cerr << "testE2B31OutcomeWriteSiteAudit: legacy step.run_block_reason must be removed\n";
@@ -19179,15 +19207,12 @@ static bool testE2B5OfficialFingerprintDeterminism() {
 
 /** B5 — scored loop structural audit: no wiring_stage references inside runScoredEvaluationLoop. */
 static bool testE2B5ScoredLoopStructuralAudit() {
-    std::ifstream in("external/basic_agent/src/run_episodic_learning_benchmark.cpp");
-    if (!in.is_open()) {
-        in.open("/home/steve/Thoth/external/basic_agent/src/run_episodic_learning_benchmark.cpp");
-    }
-    if (!in.is_open()) {
+    const std::string source =
+        readRepoSourceFile("external/basic_agent/src/run_episodic_learning_benchmark.cpp");
+    if (source.empty()) {
         std::cerr << "testE2B5ScoredLoopStructuralAudit: cannot read harness source\n";
         return false;
     }
-    const std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const auto fnPos = source.find("ScoredLoopOutcome runScoredEvaluationLoop");
     const auto fnEnd = source.find("int runScoredEvaluationHarness", fnPos);
     if (fnPos == std::string::npos || fnEnd == std::string::npos) {
@@ -19201,17 +19226,6 @@ static bool testE2B5ScoredLoopStructuralAudit() {
         return false;
     }
     return true;
-}
-
-static std::string readRepoSourceFile(const std::string& relativePath) {
-    std::ifstream in(relativePath);
-    if (!in.is_open()) {
-        in.open("/home/steve/Thoth/" + relativePath);
-    }
-    if (!in.is_open()) {
-        return {};
-    }
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
 /** E2-C1-01 — service façade matches Phase B free-function evaluation output. */
@@ -29556,6 +29570,12 @@ int main() {
     if (!testE2CaseById("E2-02")) failures++;
     if (!testE2CaseById("E2-03")) failures++;
     if (!testE2EpisodicLearningBenchmarkSmoke()) failures++;
+
+    if (g_repoSourceReadFailures > 0) {
+        std::cerr << "Structural source audits: " << g_repoSourceReadFailures
+                  << " required source file read(s) failed under " << THOTH_SOURCE_DIR << '\n';
+        failures++;
+    }
 
     if (failures == 0) {
         std::cout << "All unit tests passed.\n";

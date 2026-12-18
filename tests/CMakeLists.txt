@@ -481,7 +481,10 @@ set_tests_properties(thoth-graph-reinforcement-log-tests PROPERTIES
 )
 
 add_executable(thoth-core-tests unit_tests.cpp)
-target_compile_definitions(thoth-core-tests PRIVATE THOTH_HAS_GUI=0)
+target_compile_definitions(thoth-core-tests PRIVATE
+    THOTH_HAS_GUI=0
+    THOTH_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
 target_include_directories(thoth-core-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/includes
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
@@ -880,6 +883,7 @@ if(THOTH_BUILD_GUI)
     target_compile_definitions(thoth-gui-tests PRIVATE
         THOTH_HAS_GUI=1
         THOTH_GUI_TESTS_ONLY=1
+        THOTH_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     )
     target_include_directories(thoth-gui-tests PRIVATE
         ${CMAKE_SOURCE_DIR}/includes
