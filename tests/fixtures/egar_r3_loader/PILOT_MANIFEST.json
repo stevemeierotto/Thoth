@@ -1,0 +1,49 @@
+{
+  "pilot_id": "synthetic-egar-r3-loader-fixture",
+  "status": "SYNTHETIC_PUBLIC_FIXTURE",
+  "notes": [
+    "Deterministic synthetic fixture for the EGAR R3 pilot loader contract.",
+    "Contains no research material. Assignment order intentionally differs from cases order.",
+    "Hashes are SHA-256 over raw file bytes; see tests/synthetic_ab_pilot_tests.cpp."
+  ],
+  "sealed_copied_into_workspace": false,
+  "retrieval_config": "config/retrieval_config.json",
+  "assignments": {
+    "acquisition": ["SYN-ACQ-2", "SYN-ACQ-1"],
+    "evaluation": ["SYN-EVAL-2", "SYN-EVAL-1"]
+  },
+  "cases": [
+    {
+      "case_id": "SYN-ACQ-1",
+      "partition": "acquisition",
+      "evidence_relpath": "staging/visible/acquisition/SYN-ACQ-1/evidence.md",
+      "evidence_sha256": "8c60e096db82ab45227b3acadc25eaef23d13b52879473ed5c7ddad1a4e2ab97",
+      "goal_relpath": "staging/goals/acquisition/SYN-ACQ-1.txt",
+      "goal_sha256": "aaf1b1f818de05ceb7347359b14eb83a6815a4c8cefd714aab8294af4bebd533"
+    },
+    {
+      "case_id": "SYN-EVAL-1",
+      "partition": "evaluation",
+      "evidence_relpath": "staging/visible/evaluation/SYN-EVAL-1/evidence.md",
+      "evidence_sha256": "d5e317fe9679b163ecf68c215c181110eab50d9f6ac05ea0cb9d7d4fe38c52e8",
+      "goal_relpath": "staging/goals/evaluation/SYN-EVAL-1.txt",
+      "goal_sha256": "ac06b7355750640c298698c35cb6e7c7c59eed705bb1b685c3e5e376fa8cee16"
+    },
+    {
+      "case_id": "SYN-ACQ-2",
+      "partition": "acquisition",
+      "evidence_relpath": "staging/visible/acquisition/SYN-ACQ-2/evidence.md",
+      "evidence_sha256": "01a12621362bf5c153d70587e42a15cf5a56f17f1bdac9f7910f07561d5df659",
+      "goal_relpath": "staging/goals/acquisition/SYN-ACQ-2.txt",
+      "goal_sha256": "a2ee9033976e92dae6765b4fc39dab66a3c3f08a76c60010a1fd52b6e0797773"
+    },
+    {
+      "case_id": "SYN-EVAL-2",
+      "partition": "evaluation",
+      "evidence_relpath": "staging/visible/evaluation/SYN-EVAL-2/evidence.md",
+      "evidence_sha256": "6c9a5902f348744ab56c25ebcd60f2e41f91b163c911afaec5aabdafeaeb6b59",
+      "goal_relpath": "staging/goals/evaluation/SYN-EVAL-2.txt",
+      "goal_sha256": "78648b53680bf6708f5aff00c3b61f6b91f643e0cd775808fca48245908a3f5b"
+    }
+  ]
+}

@@ -1406,67 +1406,257 @@ bool testArmOrderIncomplete(const std::string& binary) {
 
 } // namespace
 
+#ifndef THOTH_EGAR_R3_LOADER_FIXTURE_DIR
+#error "THOTH_EGAR_R3_LOADER_FIXTURE_DIR must be defined by tests/CMakeLists.txt"
+#endif
+
+namespace {
+
+struct ExpectedEgarR3FixtureCase {
+    const char* case_id;
+    const char* evidence_sha256;
+    const char* goal_sha256;
+};
+
+// Assignment order of tests/fixtures/egar_r3_loader/PILOT_MANIFEST.json. The manifest's
+// cases[] array lists the same IDs in a different order. Hashes are fixed expectations
+// over raw file bytes, independent of the values recorded in the manifest.
+const std::vector<ExpectedEgarR3FixtureCase> kEgarR3FixtureAcquisition = {
+    {"SYN-ACQ-2",
+     "01a12621362bf5c153d70587e42a15cf5a56f17f1bdac9f7910f07561d5df659",
+     "a2ee9033976e92dae6765b4fc39dab66a3c3f08a76c60010a1fd52b6e0797773"},
+    {"SYN-ACQ-1",
+     "8c60e096db82ab45227b3acadc25eaef23d13b52879473ed5c7ddad1a4e2ab97",
+     "aaf1b1f818de05ceb7347359b14eb83a6815a4c8cefd714aab8294af4bebd533"},
+};
+const std::vector<ExpectedEgarR3FixtureCase> kEgarR3FixtureEvaluation = {
+    {"SYN-EVAL-2",
+     "6c9a5902f348744ab56c25ebcd60f2e41f91b163c911afaec5aabdafeaeb6b59",
+     "78648b53680bf6708f5aff00c3b61f6b91f643e0cd775808fca48245908a3f5b"},
+    {"SYN-EVAL-1",
+     "d5e317fe9679b163ecf68c215c181110eab50d9f6ac05ea0cb9d7d4fe38c52e8",
+     "ac06b7355750640c298698c35cb6e7c7c59eed705bb1b685c3e5e376fa8cee16"},
+};
+
+// Goal bytes of SYN-ACQ-2: multibyte UTF-8 and no trailing newline.
+const std::string kEgarR3FixtureUtf8Goal =
+    "D\xC3\xA9terminer le stock net du caf\xC3\xA9 \xE2\x80\x94 r\xC3\xA9ponse en caisses "
+    "(\xC2\xB0" "C ignor\xC3\xA9).";
+
+fs::path egarR3LoaderFixtureRoot() {
+    return fs::path(THOTH_EGAR_R3_LOADER_FIXTURE_DIR);
+}
+
+struct ScopedTempDir {
+    fs::path path;
+    ~ScopedTempDir() {
+        if (!path.empty()) {
+            std::error_code ec;
+            fs::remove_all(path, ec);
+        }
+    }
+};
+
+fs::path makeUniqueEgarR3TempDir(const std::string& tag, std::string& error) {
+    static unsigned long sequence = 0;
+    const fs::path base = fs::temp_directory_path();
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const fs::path candidate = base
+            / ("thoth_egar_r3_" + tag + "_" + std::to_string(static_cast<long long>(::getpid()))
+               + "_" + std::to_string(static_cast<long long>(stamp)) + "_"
+               + std::to_string(++sequence));
+        std::error_code ec;
+        if (fs::create_directory(candidate, ec)) {
+            return candidate;
+        }
+        if (ec) {
+            error = "could not create temp dir " + candidate.string() + ": " + ec.message();
+            return {};
+        }
+    }
+    error = "could not allocate a unique temp dir for " + tag;
+    return {};
+}
+
+bool checkEgarR3FixturePartition(const std::vector<Thoth::SyntheticCase>& loaded,
+                                 const std::vector<std::string>& loaded_ids,
+                                 const std::vector<ExpectedEgarR3FixtureCase>& expected,
+                                 const std::string& partition) {
+    if (loaded.size() != expected.size() || loaded_ids.size() != expected.size()) {
+        fail(partition + ": unexpected case count after hash-verified load");
+        return false;
+    }
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        if (loaded_ids[i] != expected[i].case_id || loaded[i].name != expected[i].case_id) {
+            fail(partition + ": case order does not follow manifest assignments at index "
+                 + std::to_string(i));
+            return false;
+        }
+        if (Thoth::sha256Hex(loaded[i].evidence_text) != expected[i].evidence_sha256) {
+            fail(partition + ": evidence bytes differ from fixed SHA-256 for "
+                 + loaded_ids[i]);
+            return false;
+        }
+        if (Thoth::sha256Hex(loaded[i].goal_text) != expected[i].goal_sha256) {
+            fail(partition + ": goal bytes differ from fixed SHA-256 for " + loaded_ids[i]);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool expectEgarR3FixtureTamperRejected(const std::string& case_id,
+                                       const std::string& field,
+                                       const std::string& expected_error) {
+    std::string error;
+    ScopedTempDir tmp{makeUniqueEgarR3TempDir("loader_tamper", error)};
+    if (tmp.path.empty()) {
+        fail("tamper control setup failed: " + error);
+        return false;
+    }
+    std::error_code ec;
+    fs::copy(egarR3LoaderFixtureRoot(), tmp.path, fs::copy_options::recursive, ec);
+    if (ec) {
+        fail("could not copy loader fixture for tamper control: " + ec.message());
+        return false;
+    }
+    const fs::path manifest = tmp.path / "PILOT_MANIFEST.json";
+    nlohmann::json body;
+    {
+        std::ifstream in(manifest);
+        in >> body;
+    }
+    bool mutated = false;
+    for (auto& row : body["cases"]) {
+        if (row.value("case_id", "") == case_id) {
+            row[field] = std::string(64, '0');
+            mutated = true;
+        }
+    }
+    if (!mutated) {
+        fail("tamper control could not find case " + case_id);
+        return false;
+    }
+    {
+        std::ofstream out(manifest);
+        out << body.dump(2) << "\n";
+    }
+    EgarR3PilotBundle bad;
+    if (loadEgarR3PilotBundle(tmp.path, bad, error)
+        || error.find(expected_error + " for " + case_id) == std::string::npos) {
+        fail("tampered " + field + " for " + case_id + " should fail closed: " + error);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
 bool testEgarR3LoaderHashes() {
     EgarR3PilotBundle bundle;
     std::string error;
-    if (!loadEgarR3PilotBundle(resolveEgarR3PilotRoot(""), bundle, error)) {
+    if (!loadEgarR3PilotBundle(egarR3LoaderFixtureRoot(), bundle, error)) {
         fail("egar_r3_loader_hashes failed: " + error);
         return false;
     }
-    if (bundle.acquisition.size() != 4 || bundle.evaluation.size() != 4) {
-        fail("unexpected case counts after hash-verified load");
+    if (!checkEgarR3FixturePartition(bundle.acquisition, bundle.acquisition_ids,
+                                     kEgarR3FixtureAcquisition, "acquisition")
+        || !checkEgarR3FixturePartition(bundle.evaluation, bundle.evaluation_ids,
+                                        kEgarR3FixtureEvaluation, "evaluation")) {
         return false;
     }
-    // Fail-closed: a tampered expected hash must refuse.
-    const fs::path tmp = fs::temp_directory_path() / "thoth_egar_r3_loader_hash_mismatch";
-    fs::remove_all(tmp);
-    fs::create_directories(tmp);
-    fs::copy_file(bundle.pilot_root / "PILOT_MANIFEST.json", tmp / "PILOT_MANIFEST.json");
-    // Point evidence paths at the real pilot files via absolute... simpler: rewrite one sha in copy
-    // while still resolving relative to the real pilot by using a shim — use the real root and a
-    // temp manifest overlay is awkward. Instead mutate a copied tree pointer:
-    nlohmann::json body;
-    {
-        std::ifstream in(tmp / "PILOT_MANIFEST.json");
-        in >> body;
-    }
-    body["cases"][0]["evidence_sha256"] = std::string(64, '0');
-    {
-        std::ofstream out(tmp / "PILOT_MANIFEST.json");
-        out << body.dump(2) << "\n";
-    }
-    // Copy staging so relative paths resolve under tmp (or symlink). Use symlinks to real staging.
-    fs::create_directories(tmp / "config");
-    fs::create_directories(tmp / "staging");
-    std::error_code ec;
-    fs::create_directory_symlink(bundle.pilot_root / "staging" / "visible",
-                                 tmp / "staging" / "visible", ec);
-    if (ec) {
-        fail("could not link visible staging for mismatch test: " + ec.message());
+    // Fail-closed: tampered expected hashes must refuse, for evidence and for goals.
+    if (!expectEgarR3FixtureTamperRejected("SYN-ACQ-1", "evidence_sha256",
+                                           "evidence hash mismatch")
+        || !expectEgarR3FixtureTamperRejected("SYN-EVAL-1", "goal_sha256",
+                                              "goal hash mismatch")) {
         return false;
     }
-    fs::create_directory_symlink(bundle.pilot_root / "staging" / "goals",
-                                 tmp / "staging" / "goals", ec);
-    if (ec) {
-        fail("could not link goals staging for mismatch test: " + ec.message());
+    EgarR3PilotBundle again;
+    if (!loadEgarR3PilotBundle(egarR3LoaderFixtureRoot(), again, error)) {
+        fail("committed loader fixture changed during tamper controls: " + error);
         return false;
     }
-    fs::copy_file(bundle.retrieval_config, tmp / "config" / "retrieval_config.json");
-    EgarR3PilotBundle bad;
-    if (loadEgarR3PilotBundle(tmp, bad, error)
-        || error.find("evidence hash mismatch") == std::string::npos) {
-        fail("tampered manifest hash should fail closed: " + error);
-        return false;
-    }
-    fs::remove_all(tmp);
     return true;
 }
 
 bool testEgarR3LoaderAssignments() {
+    const fs::path root = egarR3LoaderFixtureRoot();
     EgarR3PilotBundle bundle;
     std::string error;
-    if (!loadEgarR3PilotBundle(resolveEgarR3PilotRoot(""), bundle, error)) {
+    if (!loadEgarR3PilotBundle(root, bundle, error)) {
         fail("egar_r3_loader_assignments failed: " + error);
+        return false;
+    }
+    nlohmann::json body;
+    {
+        std::ifstream in(root / "PILOT_MANIFEST.json");
+        in >> body;
+    }
+    std::vector<std::string> case_order;
+    for (const auto& row : body["cases"]) {
+        case_order.push_back(row.value("case_id", ""));
+    }
+    if (case_order.empty() || case_order.front() == kEgarR3FixtureAcquisition.front().case_id) {
+        fail("fixture cases[] order must differ from assignment order");
+        return false;
+    }
+    const std::vector<std::string> expect_acq = {"SYN-ACQ-2", "SYN-ACQ-1"};
+    const std::vector<std::string> expect_eval = {"SYN-EVAL-2", "SYN-EVAL-1"};
+    if (bundle.acquisition_ids != expect_acq || bundle.evaluation_ids != expect_eval) {
+        fail("assignment order does not match fixture PILOT_MANIFEST.json");
+        return false;
+    }
+    auto checkCases = [&](const std::vector<Thoth::SyntheticCase>& cases,
+                          const std::vector<std::string>& ids,
+                          const std::string& partition) -> bool {
+        if (cases.size() != ids.size()) {
+            fail(partition + " SyntheticCase count mismatch");
+            return false;
+        }
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            if (cases[i].name != ids[i] || cases[i].evidence_name != "evidence.md") {
+                fail(partition + " SyntheticCase ordering/name mismatch");
+                return false;
+            }
+            const fs::path evidence = root / "staging" / "visible" / partition / ids[i]
+                / "evidence.md";
+            const fs::path goal = root / "staging" / "goals" / partition / (ids[i] + ".txt");
+            if (cases[i].evidence_text != fileBytes(evidence)
+                || cases[i].goal_text != fileBytes(goal)) {
+                fail(partition + " SyntheticCase text is not verbatim for " + ids[i]);
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!checkCases(bundle.acquisition, expect_acq, "acquisition")
+        || !checkCases(bundle.evaluation, expect_eval, "evaluation")) {
+        return false;
+    }
+    if (bundle.acquisition[0].goal_text != kEgarR3FixtureUtf8Goal) {
+        fail("UTF-8 goal text was not preserved verbatim for SYN-ACQ-2");
+        return false;
+    }
+    return true;
+}
+
+bool testEgarR3PilotIntegrity() {
+    const char* env = std::getenv("EGAR_PILOT_ROOT");
+    if (env == nullptr || env[0] == '\0') {
+        fail("egar_r3_pilot_integrity requires EGAR_PILOT_ROOT to name the private pilot root");
+        return false;
+    }
+    const fs::path pilot_root(env);
+    EgarR3PilotBundle bundle;
+    std::string error;
+    if (!loadEgarR3PilotBundle(pilot_root, bundle, error)) {
+        fail("egar_r3_pilot_integrity failed: " + error);
+        return false;
+    }
+    if (bundle.acquisition.size() != 4 || bundle.evaluation.size() != 4) {
+        fail("unexpected case counts after hash-verified load");
         return false;
     }
     const std::vector<std::string> expect_acq = {"LX-03", "LX-08", "LX-09", "LX-18"};
@@ -1487,6 +1677,45 @@ bool testEgarR3LoaderAssignments() {
             fail("evaluation SyntheticCase ordering/name mismatch");
             return false;
         }
+    }
+    // Fail-closed: a tampered expected hash must refuse. Staging is linked, not copied.
+    ScopedTempDir tmp{makeUniqueEgarR3TempDir("pilot_integrity", error)};
+    if (tmp.path.empty()) {
+        fail("pilot integrity tamper setup failed: " + error);
+        return false;
+    }
+    fs::copy_file(bundle.pilot_root / "PILOT_MANIFEST.json", tmp.path / "PILOT_MANIFEST.json");
+    nlohmann::json body;
+    {
+        std::ifstream in(tmp.path / "PILOT_MANIFEST.json");
+        in >> body;
+    }
+    body["cases"][0]["evidence_sha256"] = std::string(64, '0');
+    {
+        std::ofstream out(tmp.path / "PILOT_MANIFEST.json");
+        out << body.dump(2) << "\n";
+    }
+    fs::create_directories(tmp.path / "config");
+    fs::create_directories(tmp.path / "staging");
+    std::error_code ec;
+    fs::create_directory_symlink(bundle.pilot_root / "staging" / "visible",
+                                 tmp.path / "staging" / "visible", ec);
+    if (ec) {
+        fail("could not link visible staging for mismatch test: " + ec.message());
+        return false;
+    }
+    fs::create_directory_symlink(bundle.pilot_root / "staging" / "goals",
+                                 tmp.path / "staging" / "goals", ec);
+    if (ec) {
+        fail("could not link goals staging for mismatch test: " + ec.message());
+        return false;
+    }
+    fs::copy_file(bundle.retrieval_config, tmp.path / "config" / "retrieval_config.json");
+    EgarR3PilotBundle bad;
+    if (loadEgarR3PilotBundle(tmp.path, bad, error)
+        || error.find("evidence hash mismatch") == std::string::npos) {
+        fail("tampered manifest hash should fail closed: " + error);
+        return false;
     }
     return true;
 }
@@ -1771,6 +2000,8 @@ int main(int argc, char** argv) {
         ok = testEgarR3LoaderMissingManifest();
     } else if (case_name == "egar_r3_loader_invalid_seed") {
         ok = testEgarR3LoaderInvalidSeed();
+    } else if (case_name == "egar_r3_pilot_integrity") {
+        ok = testEgarR3PilotIntegrity();
     } else if (case_name == "egar_r3_acquisition") {
         // Live operator entry: <engine> [pilot_root]
         if (argc < 3) {

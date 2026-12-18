@@ -779,6 +779,9 @@ target_include_directories(thoth-synthetic-ab-pilot-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
 )
 target_link_libraries(thoth-synthetic-ab-pilot-tests PRIVATE basic_agent Threads::Threads)
+target_compile_definitions(thoth-synthetic-ab-pilot-tests PRIVATE
+    THOTH_EGAR_R3_LOADER_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/egar_r3_loader"
+)
 foreach(case IN ITEMS identity_match identity_digest identity_model identity_retrieval identity_evidence identity_goal exit_required library_missing live_identity arm_order_schedule egar_r3_loader_hashes egar_r3_loader_assignments egar_r3_loader_missing_manifest egar_r3_loader_invalid_seed)
     add_test(NAME synthetic-ab-${case}
         COMMAND thoth-synthetic-ab-pilot-tests ${case})
@@ -872,6 +875,20 @@ set_tests_properties(synthetic-ab-egar-r3-acquisition PROPERTIES
     TIMEOUT 28800
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
+
+# Research-integrity check of the private EGAR-LX R3 pilot (frozen 4+4 assignment and
+# hashes). Opt-in only; requires EGAR_PILOT_ROOT and fails when it is unset.
+option(THOTH_EGAR_R3_PILOT_INTEGRITY
+    "Register the private EGAR-LX R3 pilot integrity test (requires EGAR_PILOT_ROOT)" OFF)
+if(THOTH_EGAR_R3_PILOT_INTEGRITY)
+    add_test(NAME synthetic-ab-egar_r3_pilot_integrity
+        COMMAND thoth-synthetic-ab-pilot-tests egar_r3_pilot_integrity)
+    set_tests_properties(synthetic-ab-egar_r3_pilot_integrity PROPERTIES
+        LABELS "research"
+        TIMEOUT 30
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+endif()
 
 if(THOTH_BUILD_GUI)
     add_executable(thoth-gui-tests

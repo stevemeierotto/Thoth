@@ -1,0 +1,1 @@
+Déterminer le stock net du café — réponse en caisses (°C ignoré).
