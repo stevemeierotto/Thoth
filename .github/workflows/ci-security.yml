@@ -28,13 +28,14 @@ jobs:
             ninja-build \
             g++ \
             pkg-config \
-            libcurl4-openssl-dev
+            libcurl4-openssl-dev \
+            libsqlite3-dev
 
       - name: Configure (engine-only)
         run: cmake --preset engine-only
 
       - name: Build (engine-only)
-        run: cmake --build --preset build-engine-only --parallel
+        run: cmake --build --preset build-engine-only --parallel "$(nproc)"
 
       - name: Run PR tests (core unit + dev TEST_SUITE + reflection A/B)
         run: ctest --test-dir build/engine-only -L pr --output-on-failure
@@ -56,13 +57,14 @@ jobs:
             g++ \
             pkg-config \
             libcurl4-openssl-dev \
+            libsqlite3-dev \
             libwxgtk3.2-dev
 
       - name: Configure
         run: cmake --preset debug
 
       - name: Build
-        run: cmake --build --preset build-debug --parallel
+        run: cmake --build --preset build-debug --parallel "$(nproc)"
 
       - name: Run GUI unit tests
         run: ctest --test-dir build/debug -L gui --output-on-failure
@@ -88,6 +90,7 @@ jobs:
             g++ \
             pkg-config \
             libcurl4-openssl-dev \
+            libsqlite3-dev \
             libwxgtk3.2-dev
 
       - name: Configure (compile_commands)
@@ -139,6 +142,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install build dependencies
         run: |
@@ -149,13 +154,14 @@ jobs:
             make \
             pkg-config \
             libcurl4-openssl-dev \
+            libsqlite3-dev \
             libwxgtk3.2-dev
 
       - name: Configure ASan
         run: cmake --preset asan
 
       - name: Build ASan
-        run: cmake --build --preset build-asan --parallel
+        run: cmake --build --preset build-asan --parallel "$(nproc)"
 
       - name: Run ASan PR tests
         run: ctest --test-dir build/asan -L pr --output-on-failure
@@ -180,6 +186,7 @@ jobs:
             curl \
             pkg-config \
             libcurl4-openssl-dev \
+            libsqlite3-dev \
             libwxgtk3.2-dev
 
       - name: Install Ollama
@@ -200,7 +207,7 @@ jobs:
         run: cmake --preset debug -DTHOTH_TEST_SUITE_FULL=ON
 
       - name: Build
-        run: cmake --build --preset build-debug --parallel
+        run: cmake --build --preset build-debug --parallel "$(nproc)"
 
       - name: Run full Ollama TEST_SUITE
         env:
