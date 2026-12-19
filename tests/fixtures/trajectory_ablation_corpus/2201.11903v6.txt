@@ -1,0 +1,7 @@
+SYNTHETIC TEST FIXTURE - not the text of arXiv:2201.11903. Filename required by the trajectory ablation smoke test.
+
+Topic: step-by-step reasoning prompts.
+A prompt shows a few worked examples that spell out intermediate reasoning steps.
+The model then writes its own steps before stating a final answer.
+Arithmetic word problems and simple symbolic puzzles are typical evaluation tasks.
+Writing out the steps makes mistakes easier to locate in the reasoning.

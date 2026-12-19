@@ -1,0 +1,7 @@
+SYNTHETIC TEST FIXTURE - not the text of arXiv:2310.08560. Filename required by the trajectory ablation smoke test.
+
+Topic: tiered context management.
+A fixed context window is treated like main memory, with slower storage behind it.
+When the window fills, older messages are evicted from a queue into external storage.
+The agent pages information back in by calling functions that search that storage.
+This lets a conversation continue far beyond what a single context window can hold.

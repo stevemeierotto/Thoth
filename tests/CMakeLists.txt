@@ -2,11 +2,11 @@
 # fresh root under the build tree so the checkout's agent_workspace/ and logs/
 # are never touched. ISOLATED_PROJECT_ROOT also moves the project root and
 # working directory there, for runners that resolve corpus paths as
-# agent_workspace/... relative to the project root; SEED_DOCS copies the
-# read-only research corpus in for them.
+# agent_workspace/... relative to the project root; SEED_DOCS <dir> copies a
+# corpus directory into the isolated agent_workspace/docs for them.
 set(THOTH_TEST_ISOLATION_DIR ${CMAKE_BINARY_DIR}/test_isolation)
 function(thoth_isolate_test test_name)
-    cmake_parse_arguments(ISO "ISOLATED_PROJECT_ROOT;SEED_DOCS" "" "" ${ARGN})
+    cmake_parse_arguments(ISO "ISOLATED_PROJECT_ROOT" "SEED_DOCS" "" ${ARGN})
     set(root ${THOTH_TEST_ISOLATION_DIR}/${test_name})
     set(reset_args
         -DBUILD_DIR=${CMAKE_BINARY_DIR}
@@ -14,7 +14,7 @@ function(thoth_isolate_test test_name)
         -DISOLATION_ROOT=${root}
     )
     if(ISO_SEED_DOCS)
-        list(APPEND reset_args -DSEED_DOCS_FROM=${CMAKE_SOURCE_DIR}/agent_workspace/docs)
+        list(APPEND reset_args -DSEED_DOCS_FROM=${ISO_SEED_DOCS})
     endif()
     add_test(NAME ${test_name}-isolation-reset
         COMMAND ${CMAKE_COMMAND} ${reset_args}
@@ -960,7 +960,10 @@ if(TARGET run_trajectory_ablation_benchmark)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         ENVIRONMENT "THOTH_TRAJECTORY_ABLATION_TFIDF=1"
     )
-    thoth_isolate_test(trajectory-ablation-benchmark ISOLATED_PROJECT_ROOT SEED_DOCS)
+    # Synthetic stand-ins named like the research papers; the TF-IDF smoke checks
+    # wiring and E1 identity only. Authoritative runs use the real corpus.
+    thoth_isolate_test(trajectory-ablation-benchmark ISOLATED_PROJECT_ROOT
+        SEED_DOCS ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/trajectory_ablation_corpus)
 endif()
 
 if(TARGET run_episodic_learning_benchmark)

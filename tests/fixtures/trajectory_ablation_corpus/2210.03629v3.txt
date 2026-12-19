@@ -1,0 +1,7 @@
+SYNTHETIC TEST FIXTURE - not the text of arXiv:2210.03629. Filename required by the trajectory ablation smoke test.
+
+Topic: interleaved reasoning and acting.
+An agent alternates a short thought with a tool action and then reads the observation.
+The environment exposes a search action, a lookup action and a finish action.
+Each thought decides which action to take next, and each observation updates the plan.
+The trace records thoughts, actions and observations in order so the run can be audited.

@@ -1,0 +1,7 @@
+SYNTHETIC TEST FIXTURE - not the text of arXiv:2304.03442. Filename required by the trajectory ablation smoke test.
+
+Topic: simulated agents with a memory stream.
+Each simulated resident keeps a memory stream of observations about a small town.
+Memories are retrieved by how recent, how important and how relevant they are.
+Periodic reflection turns related memories into higher-level conclusions.
+A daily plan is broken into hourly tasks and revised when something unexpected happens.

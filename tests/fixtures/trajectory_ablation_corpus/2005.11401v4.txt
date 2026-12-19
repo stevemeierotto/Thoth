@@ -1,0 +1,7 @@
+SYNTHETIC TEST FIXTURE - not the text of arXiv:2005.11401. Filename required by the trajectory ablation smoke test.
+
+Topic: retrieval-augmented generation.
+A generator answers questions using passages fetched from an external document index.
+A dense retriever encodes the question and returns the nearest passages by inner product.
+The answer combines what the model already knows with the retrieved passages.
+Several retrieved passages can be weighed together before the final answer is produced.
