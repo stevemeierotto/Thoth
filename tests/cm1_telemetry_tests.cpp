@@ -32,10 +32,12 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -2676,16 +2678,46 @@ public:
     Plan revise_plan(const Plan&, const nlohmann::json&) override { return Plan(); }
 };
 
+// Parks the loop inside its step until release(). The safety timeout only
+// prevents a hang; reaching it is recorded so the test can fail explicitly.
 class HoldMode : public Thoth::IExecutionMode {
 public:
-    std::atomic<bool> release{false};
+    static constexpr std::chrono::seconds kSafetyTimeout{10};
+
+    std::atomic<int> entered{0};
+    std::atomic<bool> safety_timeout_hit{false};
 
     std::string name() const override { return "hold"; }
 
     void execute_step(Thoth::ExecutiveController&) override {
-        for (int i = 0; i < 40 && !release.load(); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        std::unique_lock<std::mutex> lock(mutex_);
+        entered.fetch_add(1, std::memory_order_acq_rel);
+        if (!cv_.wait_for(lock, kSafetyTimeout, [this] { return released_; })) {
+            safety_timeout_hit.store(true, std::memory_order_release);
+            released_ = true;
         }
+    }
+
+    void release() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            released_ = true;
+        }
+        cv_.notify_all();
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    bool released_ = false;
+};
+
+struct HoldModeCleanup {
+    HoldMode* mode;
+    std::thread* worker;
+    ~HoldModeCleanup() {
+        mode->release();
+        if (worker->joinable()) worker->join();
     }
 };
 
@@ -2927,11 +2959,19 @@ bool testIdleDiscoveryLifecycle() {
     std::thread first([&]() { overlap->execute_goal("first goal"); });
     first.join();
     expect(Thoth::cm1ForegroundGoalCount().load() >= 1, "idle: the first goal loop stays foreground");
-    std::thread second([&]() { overlap->execute_goal("second goal"); });
-    expect(waitUntil([&]() { return Thoth::cm1ForegroundGoalCount().load() >= 2; }, 2000),
-           "idle: the next goal increments before joining the previous loop");
-    hold_mode->release.store(true);
-    second.join();
+    {
+        std::thread second;
+        HoldModeCleanup cleanup{hold_mode, &second};
+        expect(waitUntil([&]() { return hold_mode->entered.load() >= 1; }, 2000),
+               "idle: the first goal loop is parked in its step");
+        second = std::thread([&]() { overlap->execute_goal("second goal"); });
+        expect(waitUntil([&]() { return Thoth::cm1ForegroundGoalCount().load() >= 2; }, 2000),
+               "idle: the next goal increments before joining the previous loop");
+        hold_mode->release();
+        second.join();
+        expect(!hold_mode->safety_timeout_hit.load(),
+               "idle: the first goal loop is released explicitly, not by the safety timeout");
+    }
     expect(waitUntil([&]() { return Thoth::cm1ForegroundGoalCount().load() == 1; }, 3000),
            "idle: the previous loop exits and the newer goal keeps one count");
 
