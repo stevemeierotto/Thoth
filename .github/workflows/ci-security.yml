@@ -58,7 +58,9 @@ jobs:
             pkg-config \
             libcurl4-openssl-dev \
             libsqlite3-dev \
-            libwxgtk3.2-dev
+            libwxgtk3.2-dev \
+            xvfb \
+            xauth
 
       - name: Configure
         run: cmake --preset debug
@@ -67,7 +69,7 @@ jobs:
         run: cmake --build --preset build-debug --parallel "$(nproc)"
 
       - name: Run GUI unit tests
-        run: ctest --test-dir build/debug -L gui --output-on-failure
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" ctest --test-dir build/debug -L gui --output-on-failure
 
   static-analysis:
     runs-on: ubuntu-latest
