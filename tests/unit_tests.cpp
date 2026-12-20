@@ -8441,6 +8441,18 @@ static bool testConsolidationFailureTransaction() {
 }
 
 static bool testConsolidationLatencyRecorded() {
+    // SystemClock truncates to whole milliseconds, so a fast in-memory/TF-IDF
+    // consolidation batch can legitimately finish within a single ms tick and
+    // record 0 ms. Inject a deterministic stepping clock via MemoryPruner's
+    // existing Clock seam so each phase read advances by 1 ms.
+    class SteppingTestClock : public Thoth::Clock {
+    public:
+        explicit SteppingTestClock(int64_t startMs) : now_ms_(startMs) {}
+        int64_t nowMs() const override { return now_ms_++; }
+    private:
+        mutable int64_t now_ms_;
+    };
+
     Config cfg;
     cfg.database_path = makeTempPath("thoth_consolidation_latency.db").string();
     auto repo = std::make_unique<Thoth::SQLiteMemoryRepository>(cfg.database_path);
@@ -8455,7 +8467,8 @@ static bool testConsolidationLatencyRecorded() {
     }
 
     Thoth::PruningPolicy policy;
-    Thoth::MemoryPruner pruner(*repo, policy, nullptr, &engine);
+    auto clock = std::make_shared<SteppingTestClock>(1'700'000'000'000LL);
+    Thoth::MemoryPruner pruner(*repo, policy, nullptr, &engine, clock);
     if (pruner.prune(sid) <= 0) {
         std::cerr << "testConsolidationLatencyRecorded: prune failed\n";
         fs::remove(cfg.database_path);
@@ -8463,8 +8476,12 @@ static bool testConsolidationLatencyRecorded() {
     }
 
     const Thoth::ConsolidationTiming timing = Thoth::lastConsolidationTiming();
-    if (timing.consolidation_ms <= 0 || timing.transaction_ms < 0) {
-        std::cerr << "testConsolidationLatencyRecorded: missing timing fields\n";
+    if (timing.consolidation_ms <= 0 || timing.transaction_ms <= 0) {
+        std::cerr << "testConsolidationLatencyRecorded: missing timing fields"
+                  << " (summary_ms=" << timing.summary_ms
+                  << ", embed_ms=" << timing.embed_ms
+                  << ", transaction_ms=" << timing.transaction_ms
+                  << ", consolidation_ms=" << timing.consolidation_ms << ")\n";
         fs::remove(cfg.database_path);
         return false;
     }
