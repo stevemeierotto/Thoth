@@ -162,6 +162,7 @@
 #include "workflow_engine.h"
 #include <httplib.h>
 #include <json.hpp>
+#include <curl/curl.h>
 
 namespace fs = std::filesystem;
 
@@ -4611,6 +4612,689 @@ static bool testEngineHttpGracefulShutdown() {
     }
 
     runtime->shutdown();
+    return true;
+}
+
+/** Normal-shutdown timeouts from EngineHttpTestServer, including those hit in its destructor. */
+static std::atomic<int> g_engineHttpShutdownTimeouts{0};
+
+/** Engine runtime + HTTP transport on a loopback port, started and stopped with bounded waits. */
+class EngineHttpTestServer {
+public:
+    explicit EngineHttpTestServer(int port) : port_(port) {}
+
+    ~EngineHttpTestServer() {
+        (void)stop(std::chrono::seconds(10));
+        if (runtime_) {
+            runtime_->shutdown();
+        }
+    }
+
+    EngineHttpTestServer(const EngineHttpTestServer&) = delete;
+    EngineHttpTestServer& operator=(const EngineHttpTestServer&) = delete;
+
+    bool start(const char* test_name) {
+        runtime_ = Thoth::EngineRuntime::create();
+        if (!runtime_ || !runtime_->isReady()) {
+            std::cerr << test_name << ": runtime not ready\n";
+            return false;
+        }
+
+        Thoth::EngineHttpConfig config;
+        config.bind_host = "127.0.0.1";
+        config.port = port_;
+        transport_ = std::make_unique<Thoth::EngineHttpTransport>(*runtime_, config);
+
+        std::promise<bool> run_done;
+        run_result_ = run_done.get_future();
+        thread_ = std::thread([this, done = std::move(run_done)]() mutable {
+            try {
+                done.set_value(transport_->run());
+            } catch (...) {
+                done.set_value(false);
+            }
+        });
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (run_result_.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
+                std::cerr << test_name << ": listen on port " << port_ << " failed\n";
+                return false;
+            }
+            httplib::Client probe("127.0.0.1", port_);
+            probe.set_connection_timeout(0, 200000);
+            probe.set_read_timeout(2, 0);
+            const auto health = probe.Get("/health");
+            if (health && health->status == 200) {
+                healthy_ = true;
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        std::cerr << test_name << ": server on port " << port_ << " not healthy within 5s\n";
+        return false;
+    }
+
+    /**
+     * After a confirmed start, issues exactly one requestStop(), as the engine binary does.
+     * Returns false when run() did not return within the bound (the join still waits).
+     */
+    bool stop(std::chrono::milliseconds bound) {
+        if (!thread_.joinable()) {
+            return true;
+        }
+        if (healthy_) {
+            transport_->requestStop();
+            const bool returned = run_result_.wait_for(bound) == std::future_status::ready;
+            if (!returned) {
+                g_engineHttpShutdownTimeouts.fetch_add(1);
+                std::cerr << "EngineHttpTestServer: run() on port " << port_
+                          << " did not return within " << bound.count()
+                          << "ms of a single requestStop()\n";
+            }
+            thread_.join();
+            return returned;
+        }
+
+        // Failed-startup cleanup only: on cpp-httplib 0.15.3 a stop() issued before
+        // listen() starts is lost, so keep re-issuing it until run() returns.
+        const auto deadline = std::chrono::steady_clock::now() + bound;
+        bool returned = false;
+        while (true) {
+            transport_->requestStop();
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) {
+                returned = run_result_.wait_for(std::chrono::milliseconds(0))
+                           == std::future_status::ready;
+                break;
+            }
+            const auto step = std::min(
+                std::chrono::milliseconds(20),
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now));
+            if (run_result_.wait_for(step) == std::future_status::ready) {
+                returned = true;
+                break;
+            }
+        }
+        thread_.join();
+        return returned;
+    }
+
+    Thoth::EngineRuntime& runtime() { return *runtime_; }
+    Thoth::EngineHttpTransport& transport() { return *transport_; }
+    int port() const { return port_; }
+    std::string url(const std::string& path) const {
+        return "http://127.0.0.1:" + std::to_string(port_) + path;
+    }
+
+private:
+    int port_;
+    std::unique_ptr<Thoth::EngineRuntime> runtime_;
+    std::unique_ptr<Thoth::EngineHttpTransport> transport_;
+    std::future<bool> run_result_;
+    std::thread thread_;
+    bool healthy_ = false;
+};
+
+/** libcurl reader for one SSE response; cpp-httplib's client cannot consume a chunked SSE body. */
+class CurlSseStream {
+public:
+    CurlSseStream() = default;
+    ~CurlSseStream() { cancel(); }
+
+    CurlSseStream(const CurlSseStream&) = delete;
+    CurlSseStream& operator=(const CurlSseStream&) = delete;
+
+    void start(const std::string& url) {
+        static std::once_flag curl_init;
+        std::call_once(curl_init, []() { curl_global_init(CURL_GLOBAL_DEFAULT); });
+        thread_ = std::thread([this, url]() { perform(url); });
+    }
+
+    void cancel() {
+        cancel_requested_.store(true);
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+
+    bool waitForHeaders(std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_.wait_for(lock, timeout, [this]() { return headers_complete_ || finished_; });
+        return headers_complete_;
+    }
+
+    bool waitForFinished(std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        return cv_.wait_for(lock, timeout, [this]() { return finished_; });
+    }
+
+    /** Waits until a complete SSE block (terminated by a blank line) satisfies the predicate. */
+    template <typename Predicate>
+    std::optional<std::string> waitForBlock(Predicate matches, std::chrono::milliseconds timeout) {
+        std::optional<std::string> found;
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_.wait_for(lock, timeout, [&]() {
+            std::size_t start = 0;
+            for (std::size_t end = body_.find("\n\n"); end != std::string::npos;
+                 end = body_.find("\n\n", start)) {
+                std::string block = body_.substr(start, end - start);
+                start = end + 2;
+                if (matches(block)) {
+                    found = std::move(block);
+                    return true;
+                }
+            }
+            return finished_;
+        });
+        return found;
+    }
+
+    bool finished() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return finished_;
+    }
+    long status() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return status_;
+    }
+    CURLcode result() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return result_;
+    }
+    bool cancelRequested() const { return cancel_requested_.load(); }
+
+    /** Header lookup by lower-case name; empty when absent. */
+    std::string header(const std::string& lower_name) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = headers_.find(lower_name);
+        return it == headers_.end() ? std::string() : it->second;
+    }
+
+private:
+    static size_t onHeader(char* data, size_t size, size_t count, void* user) {
+        auto* self = static_cast<CurlSseStream*>(user);
+        std::string line(data, size * count);
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+            line.pop_back();
+        }
+        std::lock_guard<std::mutex> lock(self->mutex_);
+        if (line.rfind("HTTP/", 0) == 0) {
+            self->headers_.clear();
+            const auto space = line.find(' ');
+            if (space != std::string::npos) {
+                self->status_ = std::strtol(line.c_str() + space + 1, nullptr, 10);
+            }
+        } else if (line.empty()) {
+            self->headers_complete_ = true;
+        } else if (const auto colon = line.find(':'); colon != std::string::npos) {
+            std::string name = line.substr(0, colon);
+            std::transform(name.begin(), name.end(), name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            std::string value = line.substr(colon + 1);
+            value.erase(0, value.find_first_not_of(" \t"));
+            self->headers_[name] = value;
+        }
+        self->cv_.notify_all();
+        return size * count;
+    }
+
+    static size_t onBody(char* data, size_t size, size_t count, void* user) {
+        auto* self = static_cast<CurlSseStream*>(user);
+        std::lock_guard<std::mutex> lock(self->mutex_);
+        self->body_.append(data, size * count);
+        self->cv_.notify_all();
+        return size * count;
+    }
+
+    static int onProgress(void* user, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+        return static_cast<CurlSseStream*>(user)->cancel_requested_.load() ? 1 : 0;
+    }
+
+    void perform(const std::string& url) {
+        CURLcode rc = CURLE_FAILED_INIT;
+        if (CURL* curl = curl_easy_init()) {
+            curl_slist* request_headers =
+                curl_slist_append(nullptr, "Accept: text/event-stream");
+            curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, request_headers);
+            curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+            curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+            curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+            curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, &CurlSseStream::onHeader);
+            curl_easy_setopt(curl, CURLOPT_HEADERDATA, this);
+            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &CurlSseStream::onBody);
+            curl_easy_setopt(curl, CURLOPT_WRITEDATA, this);
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+            curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, &CurlSseStream::onProgress);
+            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, this);
+            rc = curl_easy_perform(curl);
+            curl_slist_free_all(request_headers);
+            curl_easy_cleanup(curl);
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        result_ = rc;
+        finished_ = true;
+        cv_.notify_all();
+    }
+
+    mutable std::mutex mutex_;
+    std::condition_variable cv_;
+    std::map<std::string, std::string> headers_;
+    std::string body_;
+    long status_ = 0;
+    bool headers_complete_ = false;
+    bool finished_ = false;
+    CURLcode result_ = CURLE_OK;
+    std::atomic<bool> cancel_requested_{false};
+    std::thread thread_;
+};
+
+static std::vector<std::string> sseBlockLines(const std::string& block) {
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    while (start <= block.size()) {
+        const auto end = block.find('\n', start);
+        lines.push_back(block.substr(start, end == std::string::npos ? std::string::npos
+                                                                      : end - start));
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return lines;
+}
+
+/** An SSE comment-only block (keepalive): every line starts with ':'. */
+static bool isSseCommentBlock(const std::string& block) {
+    if (block.empty()) {
+        return false;
+    }
+    for (const auto& line : sseBlockLines(block)) {
+        if (line.empty() || line.front() != ':') {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Parses an `event: engine` block; returns the data JSON when id and data.sequence agree. */
+static std::optional<nlohmann::json> parseEngineSseBlock(const std::string& block) {
+    std::map<std::string, std::vector<std::string>> fields;
+    for (const auto& line : sseBlockLines(block)) {
+        const auto colon = line.find(':');
+        if (colon == std::string::npos || colon == 0) {
+            return std::nullopt;
+        }
+        std::string value = line.substr(colon + 1);
+        if (!value.empty() && value.front() == ' ') {
+            value.erase(0, 1);
+        }
+        fields[line.substr(0, colon)].push_back(value);
+    }
+    if (fields["event"] != std::vector<std::string>{"engine"} || fields["id"].size() != 1
+        || fields["data"].size() != 1) {
+        return std::nullopt;
+    }
+    try {
+        auto data = nlohmann::json::parse(fields["data"].front());
+        if (!data.is_object() || !data.contains("sequence")
+            || !data["sequence"].is_number_unsigned()
+            || std::to_string(data["sequence"].get<uint64_t>()) != fields["id"].front()) {
+            return std::nullopt;
+        }
+        return data;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+static bool isTestControllerEventBlock(const std::string& block) {
+    const auto data = parseEngineSseBlock(block);
+    return data && data->value("type", "") == "STATE_CHANGED"
+           && data->value("plan_id", "") == "plan-g-test";
+}
+
+static bool sseResponseHeadersValid(const CurlSseStream& stream, const char* test_name) {
+    if (stream.status() != 200) {
+        std::cerr << test_name << ": SSE status=" << stream.status() << '\n';
+        return false;
+    }
+    if (stream.header("content-type").rfind("text/event-stream", 0) != 0) {
+        std::cerr << test_name << ": SSE content-type=" << stream.header("content-type") << '\n';
+        return false;
+    }
+    if (stream.header("cache-control") != "no-cache") {
+        std::cerr << test_name << ": SSE cache-control=" << stream.header("cache-control") << '\n';
+        return false;
+    }
+    return true;
+}
+
+static bool testEngineHttpSseWireFraming() {
+    const char* name = "testEngineHttpSseWireFraming";
+    EngineHttpTestServer server(28102);
+    if (!server.start(name)) {
+        return false;
+    }
+
+    CurlSseStream stream;
+    stream.start(server.url("/v1/events"));
+    if (!stream.waitForHeaders(std::chrono::seconds(5))) {
+        std::cerr << name << ": no SSE response headers (curl=" << stream.result() << ")\n";
+        return false;
+    }
+    if (!sseResponseHeadersValid(stream, name)) {
+        return false;
+    }
+    if (server.transport().sseSessionCountForTests() != 1) {
+        std::cerr << name << ": expected one SSE session, got "
+                  << server.transport().sseSessionCountForTests() << '\n';
+        return false;
+    }
+
+    server.runtime().publishControllerEventForTests(makeTestControllerEvent());
+    const auto event_block = stream.waitForBlock(isTestControllerEventBlock, std::chrono::seconds(5));
+    if (!event_block) {
+        std::cerr << name << ": engine event frame not delivered over HTTP\n";
+        return false;
+    }
+
+    const auto keepalive = stream.waitForBlock(isSseCommentBlock, std::chrono::seconds(5));
+    if (!keepalive) {
+        std::cerr << name << ": idle SSE keepalive comment not delivered\n";
+        return false;
+    }
+    if (stream.finished()) {
+        std::cerr << name << ": SSE stream ended while the server was running\n";
+        return false;
+    }
+    return true;
+}
+
+static bool testEngineHttpSseConcurrentHealth() {
+    const char* name = "testEngineHttpSseConcurrentHealth";
+    EngineHttpTestServer server(28103);
+    if (!server.start(name)) {
+        return false;
+    }
+
+    CurlSseStream first;
+    CurlSseStream second;
+    first.start(server.url("/v1/events"));
+    second.start(server.url("/v1/events"));
+    if (!first.waitForHeaders(std::chrono::seconds(5))
+        || !second.waitForHeaders(std::chrono::seconds(5))) {
+        std::cerr << name << ": both SSE streams must open\n";
+        return false;
+    }
+    if (!sseResponseHeadersValid(first, name) || !sseResponseHeadersValid(second, name)) {
+        return false;
+    }
+    if (server.transport().sseSessionCountForTests() != 2) {
+        std::cerr << name << ": expected two SSE sessions, got "
+                  << server.transport().sseSessionCountForTests() << '\n';
+        return false;
+    }
+
+    httplib::Client client("127.0.0.1", server.port());
+    client.set_connection_timeout(5, 0);
+    client.set_read_timeout(5, 0);
+    auto healthOk = [&](const char* phase) {
+        const auto health = client.Get("/health");
+        const auto body =
+            health ? nlohmann::json::parse(health->body, nullptr, false) : nlohmann::json();
+        if (!health || health->status != 200 || !body.is_object()
+            || body.value("status", "") != "ok") {
+            std::cerr << name << ": /health not responsive " << phase << '\n';
+            return false;
+        }
+        return true;
+    };
+    if (!healthOk("with two open SSE streams")) {
+        return false;
+    }
+
+    server.runtime().publishControllerEventForTests(makeTestControllerEvent());
+    const auto first_event = first.waitForBlock(isTestControllerEventBlock, std::chrono::seconds(5));
+    const auto second_event = second.waitForBlock(isTestControllerEventBlock, std::chrono::seconds(5));
+    if (!first_event || !second_event) {
+        std::cerr << name << ": both SSE streams must receive the published event\n";
+        return false;
+    }
+    if (parseEngineSseBlock(*first_event)->at("sequence")
+        != parseEngineSseBlock(*second_event)->at("sequence")) {
+        std::cerr << name << ": SSE streams received different event sequences\n";
+        return false;
+    }
+
+    if (!healthOk("after SSE delivery")) {
+        return false;
+    }
+    if (first.finished() || second.finished()) {
+        std::cerr << name << ": an SSE stream ended while the server was running\n";
+        return false;
+    }
+    return true;
+}
+
+static bool testEngineHttpShutdownWithActiveSse() {
+    const char* name = "testEngineHttpShutdownWithActiveSse";
+    EngineHttpTestServer server(28104);
+    if (!server.start(name)) {
+        return false;
+    }
+
+    CurlSseStream first;
+    CurlSseStream second;
+    first.start(server.url("/v1/events"));
+    second.start(server.url("/v1/events"));
+    if (!first.waitForHeaders(std::chrono::seconds(5))
+        || !second.waitForHeaders(std::chrono::seconds(5))) {
+        std::cerr << name << ": both SSE streams must open\n";
+        return false;
+    }
+    if (server.transport().sseSessionCountForTests() != 2 || first.finished()
+        || second.finished()) {
+        std::cerr << name << ": expected two active SSE sessions before stop\n";
+        return false;
+    }
+
+    if (!server.stop(std::chrono::seconds(10))) {
+        std::cerr << name << ": run() did not return within 10s of requestStop\n";
+        return false;
+    }
+
+    for (CurlSseStream* stream : {&first, &second}) {
+        if (!stream->waitForFinished(std::chrono::seconds(5))) {
+            std::cerr << name << ": SSE stream still open after server stop\n";
+            return false;
+        }
+        const CURLcode rc = stream->result();
+        if (stream->cancelRequested() || rc == CURLE_OPERATION_TIMEDOUT
+            || rc == CURLE_ABORTED_BY_CALLBACK) {
+            std::cerr << name << ": SSE stream did not end by server close (curl=" << rc << ")\n";
+            return false;
+        }
+    }
+
+    if (server.transport().sseSessionCountForTests() != 0) {
+        std::cerr << name << ": SSE sessions remain after stop: "
+                  << server.transport().sseSessionCountForTests() << '\n';
+        return false;
+    }
+    if (server.runtime().isReady()) {
+        std::cerr << name << ": runtime still ready after requestStop\n";
+        return false;
+    }
+    return true;
+}
+
+static bool testEngineHttpNotFoundJson() {
+    const char* name = "testEngineHttpNotFoundJson";
+    EngineHttpTestServer server(28105);
+    if (!server.start(name)) {
+        return false;
+    }
+
+    httplib::Client client("127.0.0.1", server.port());
+    client.set_connection_timeout(5, 0);
+    client.set_read_timeout(5, 0);
+
+    auto expectNotFound = [&](const char* method, const httplib::Result& res) {
+        if (!res || res->status != 404) {
+            std::cerr << name << ": " << method << " unknown route expected 404, got "
+                      << (res ? res->status : -1) << '\n';
+            return false;
+        }
+        if (res->get_header_value("Content-Type").rfind("application/json", 0) != 0) {
+            std::cerr << name << ": " << method << " 404 content-type="
+                      << res->get_header_value("Content-Type") << '\n';
+            return false;
+        }
+        const auto body = nlohmann::json::parse(res->body, nullptr, false);
+        if (!body.is_object() || !body.contains("error") || !body["error"].is_object()
+            || body["error"].value("code", "") != "NOT_FOUND"
+            || !body["error"].contains("message") || !body["error"]["message"].is_string()) {
+            std::cerr << name << ": " << method << " 404 body is not the engine error schema: "
+                      << res->body << '\n';
+            return false;
+        }
+        return true;
+    };
+
+    return expectNotFound("GET", client.Get("/v1/no-such-route"))
+           && expectNotFound("POST", client.Post("/v1/no-such-route", "{}", "application/json"));
+}
+
+static bool testEngineHttpControlRequestBodies() {
+    const char* name = "testEngineHttpControlRequestBodies";
+    EngineHttpTestServer server(28106);
+    if (!server.start(name)) {
+        return false;
+    }
+
+    httplib::Client client("127.0.0.1", server.port());
+    client.set_connection_timeout(5, 0);
+    client.set_read_timeout(5, 0);
+    client.set_keep_alive(true);
+
+    auto expectOk = [&](const std::string& label, const httplib::Result& res) {
+        if (!res || res->status != 200) {
+            std::cerr << name << ": " << label << " expected 200, got "
+                      << (res ? res->status : -1) << '\n';
+            return false;
+        }
+        const auto body = nlohmann::json::parse(res->body, nullptr, false);
+        if (!body.is_object() || body.value("status", "") != "ok") {
+            std::cerr << name << ": " << label << " unexpected body: " << res->body << '\n';
+            return false;
+        }
+        return true;
+    };
+
+    for (const char* path : {"/v1/control/pause", "/v1/control/resume", "/v1/control/abort"}) {
+        const std::string p(path);
+        if (!expectOk(p + " without body", client.Post(path))) {
+            return false;
+        }
+        if (!expectOk(p + " with JSON body",
+                      client.Post(path, R"({"session_id":"default","reason":"unit test"})",
+                                  "application/json"))) {
+            return false;
+        }
+        if (!expectOk("/health after " + p, client.Get("/health"))) {
+            return false;
+        }
+    }
+
+    // Confirm actual TCP connection reuse (same local port, 0 new connects) between
+    // a JSON-body POST and the immediately following /health GET on one libcurl handle.
+    static std::once_flag curl_init;
+    std::call_once(curl_init, []() { curl_global_init(CURL_GLOBAL_DEFAULT); });
+
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        std::cerr << name << ": curl_easy_init failed\n";
+        return false;
+    }
+    curl_slist* json_headers = curl_slist_append(nullptr, "Content-Type: application/json");
+    auto cleanup_curl = [&]() {
+        curl_slist_free_all(json_headers);
+        curl_easy_cleanup(curl);
+    };
+
+    auto write_cb = +[](char* ptr, size_t size, size_t nmemb, void* userdata) -> size_t {
+        static_cast<std::string*>(userdata)->append(ptr, size * nmemb);
+        return size * nmemb;
+    };
+
+    curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+    curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
+
+    const std::string post_url = server.url("/v1/control/pause");
+    const std::string post_payload = R"({"session_id":"default","reason":"tcp reuse check"})";
+    std::string post_body;
+    curl_easy_setopt(curl, CURLOPT_URL, post_url.c_str());
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, json_headers);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, post_payload.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(post_payload.size()));
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &post_body);
+
+    const CURLcode post_rc = curl_easy_perform(curl);
+    long post_status = 0;
+    long post_connects = -1;
+    long post_local_port = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &post_status);
+    curl_easy_getinfo(curl, CURLINFO_NUM_CONNECTS, &post_connects);
+    curl_easy_getinfo(curl, CURLINFO_LOCAL_PORT, &post_local_port);
+    const auto post_json = nlohmann::json::parse(post_body, nullptr, false);
+    if (post_rc != CURLE_OK || post_status != 200 || !post_json.is_object()
+        || post_json.value("status", "") != "ok" || post_connects != 1 || post_local_port <= 0) {
+        std::cerr << name << ": curl POST /v1/control/pause failed (rc=" << post_rc
+                  << ", status=" << post_status << ", connects=" << post_connects
+                  << ", local_port=" << post_local_port << ")\n";
+        cleanup_curl();
+        return false;
+    }
+
+    const std::string health_url = server.url("/health");
+    std::string health_body;
+    curl_easy_setopt(curl, CURLOPT_URL, health_url.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, nullptr);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &health_body);
+
+    const CURLcode health_rc = curl_easy_perform(curl);
+    long health_status = 0;
+    long health_connects = -1;
+    long health_local_port = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &health_status);
+    curl_easy_getinfo(curl, CURLINFO_NUM_CONNECTS, &health_connects);
+    curl_easy_getinfo(curl, CURLINFO_LOCAL_PORT, &health_local_port);
+    const auto health_json = nlohmann::json::parse(health_body, nullptr, false);
+    cleanup_curl();
+
+    if (health_rc != CURLE_OK || health_status != 200 || !health_json.is_object()
+        || health_json.value("status", "") != "ok") {
+        std::cerr << name << ": curl GET /health after POST failed (rc=" << health_rc
+                  << ", status=" << health_status << ")\n";
+        return false;
+    }
+    if (health_connects != 0 || health_local_port != post_local_port) {
+        std::cerr << name << ": expected TCP connection reuse (connects=" << health_connects
+                  << ", post_port=" << post_local_port << ", health_port=" << health_local_port
+                  << ")\n";
+        return false;
+    }
+
     return true;
 }
 
@@ -28919,6 +29603,12 @@ int main() {
             if (!testEngineSseDisconnect()) failures++;
             if (!testEngineHttpSseRouteAndReady()) failures++;
             if (!testEngineHttpGracefulShutdown()) failures++;
+            if (!testEngineHttpSseWireFraming()) failures++;
+            if (!testEngineHttpSseConcurrentHealth()) failures++;
+            if (!testEngineHttpShutdownWithActiveSse()) failures++;
+            if (!testEngineHttpNotFoundJson()) failures++;
+            if (!testEngineHttpControlRequestBodies()) failures++;
+            if (g_engineHttpShutdownTimeouts.load() != 0) failures++;
             if (!testEngineRuntimeLazySessions()) failures++;
             if (failures == 0) {
                 std::cout << "Plan G engine runtime tests passed.\n";
@@ -29241,6 +29931,12 @@ int main() {
     if (!testEngineSseDisconnect()) failures++;
     if (!testEngineHttpSseRouteAndReady()) failures++;
     if (!testEngineHttpGracefulShutdown()) failures++;
+    if (!testEngineHttpSseWireFraming()) failures++;
+    if (!testEngineHttpSseConcurrentHealth()) failures++;
+    if (!testEngineHttpShutdownWithActiveSse()) failures++;
+    if (!testEngineHttpNotFoundJson()) failures++;
+    if (!testEngineHttpControlRequestBodies()) failures++;
+    if (g_engineHttpShutdownTimeouts.load() != 0) failures++;
     if (!testConfigRoundTrip()) failures++;
     if (!testG1eTrajectoryDefault()) failures++;
     if (!testRuntimeConfigIdentityProvenance()) failures++;
