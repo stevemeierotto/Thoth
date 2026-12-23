@@ -226,9 +226,13 @@ bool prepareEngineDatabase(const std::string& binary, const fs::path& workspace,
         error = "engine exit failed: " + run.output;
         return false;
     }
-    if (!fs::is_regular_file(workspace / "memory.db")
-        || !fs::is_regular_file(fs::path((workspace / "memory.db").string() + "-wal"))) {
-        error = "engine did not leave a database and WAL";
+    if (!fs::is_regular_file(workspace / "memory.db")) {
+        error = "engine did not leave a database";
+        return false;
+    }
+    if (fs::exists(fs::path((workspace / "memory.db").string() + "-wal"))
+        || fs::exists(fs::path((workspace / "memory.db").string() + "-shm"))) {
+        error = "clean engine exit left a WAL/SHM sidecar (memory connection not closed)";
         return false;
     }
     return true;
@@ -508,6 +512,113 @@ bool testInvalidWal() {
     return ok;
 }
 
+// Schema checkpointed into the main file; one committed fact present only in the WAL.
+bool createWalOnlyFactDatabase(const fs::path& database) {
+    if (!createWalDatabase(database, false, false)) {
+        return false;
+    }
+    sqlite3* db = nullptr;
+    if (sqlite3_open(database.c_str(), &db) != SQLITE_OK) {
+        fail("wal fixture reopen failed");
+        sqlite3_close(db);
+        return false;
+    }
+    int prior = 0;
+    sqlite3_db_config(db, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, &prior);
+    const bool ok = execSql(db, "INSERT INTO facts (key, value, last_updated_ms) VALUES ('k', 'v', 1);");
+    return sqlite3_close(db) == SQLITE_OK && ok;
+}
+
+bool queryText(const std::string& uri, int flags, const char* sql, std::string& value) {
+    sqlite3* db = nullptr;
+    if (sqlite3_open_v2(uri.c_str(), &db, flags, nullptr) != SQLITE_OK) {
+        sqlite3_close(db);
+        return false;
+    }
+    sqlite3_stmt* stmt = nullptr;
+    const bool ok = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK
+        && sqlite3_step(stmt) == SQLITE_ROW;
+    if (ok) {
+        const unsigned char* text = sqlite3_column_text(stmt, 0);
+        value = text ? reinterpret_cast<const char*>(text) : "";
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return ok;
+}
+
+bool testWalSnapshot() {
+    const fs::path root = caseRoot("wal_snapshot");
+    const fs::path database = root / "source" / "memory.db";
+    const fs::path wal = fs::path(database.string() + "-wal");
+    fs::create_directories(database.parent_path());
+    if (!createWalOnlyFactDatabase(database)) {
+        fail("wal_snapshot: fixture failed");
+        return false;
+    }
+    if (!fs::is_regular_file(wal) || fs::file_size(wal) == 0) {
+        fail("wal_snapshot: fixture did not leave a non-empty WAL");
+        return false;
+    }
+    const fs::path main_only = root / "main_only" / "memory.db";
+    fs::create_directories(main_only.parent_path());
+    fs::copy_file(database, main_only);
+    std::string main_facts;
+    if (!queryText("file:" + main_only.string() + "?immutable=1", SQLITE_OPEN_READONLY | SQLITE_OPEN_URI,
+                   "SELECT count(*) FROM facts;", main_facts)
+        || main_facts != "0") {
+        fail("wal_snapshot: committed fact is not exclusive to the WAL (main-file facts="
+             + main_facts + ")");
+        return false;
+    }
+
+    const SourceTrio source = sealSource(database);
+    Thoth::ExperienceTableCounts required;
+    required.facts = 1;
+    Thoth::MemorySnapshot snapshot;
+    std::string error;
+    if (!Thoth::createConsistentMemorySnapshot(
+            database.string(), (root / "frozen").string(), &required, snapshot, error)) {
+        fail("wal_snapshot: snapshot failed: " + error);
+        return false;
+    }
+    if (!sourceUnchanged(source, "wal_snapshot")) {
+        return false;
+    }
+    if (snapshot.sha256.size() != 64 || snapshot.counts != required
+        || !fs::is_regular_file(snapshot.database_path)) {
+        fail("wal_snapshot: snapshot artifact is incomplete: " + snapshot.sha256);
+        return false;
+    }
+    if (fs::exists(fs::path(snapshot.database_path + "-wal"))
+        || fs::exists(fs::path(snapshot.database_path + "-shm"))) {
+        fail("wal_snapshot: canonical snapshot left a WAL sidecar");
+        return false;
+    }
+    const fs::path restored = root / "verify" / "memory.db";
+    if (!Thoth::restoreMemorySnapshot(snapshot.database_path, restored.string(), error)) {
+        fail("wal_snapshot: restore failed: " + error);
+        return false;
+    }
+    if (readFile(snapshot.database_path) != readFile(restored)) {
+        fail("wal_snapshot: restored copy does not match the frozen snapshot");
+        return false;
+    }
+    std::string integrity;
+    std::string value;
+    const bool read_ok =
+        queryText(restored.string(), SQLITE_OPEN_READONLY, "PRAGMA integrity_check;", integrity)
+        && queryText(restored.string(), SQLITE_OPEN_READONLY,
+                     "SELECT value FROM facts WHERE key = 'k';", value);
+    if (!read_ok || integrity != "ok" || value != "v") {
+        fail("wal_snapshot: integrity=" + integrity + " fact=" + value);
+        return false;
+    }
+    std::cout << "WAL_SNAPSHOT_SHA256 " << snapshot.sha256 << "\n";
+    fs::remove_all(root);
+    return true;
+}
+
 bool testCountMismatch() {
     const fs::path root = caseRoot("count_mismatch");
     const fs::path database = root / "source" / "memory.db";
@@ -541,6 +652,8 @@ int main(int argc, char** argv) {
         ok = testInvalidWal();
     } else if (case_name == "count_mismatch") {
         ok = testCountMismatch();
+    } else if (case_name == "wal_snapshot") {
+        ok = testWalSnapshot();
     } else if (case_name == "snapshot" || case_name == "goal") {
         if (argc < 3) {
             fail(case_name + " requires the thoth-engine path");

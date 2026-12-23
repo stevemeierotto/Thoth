@@ -752,7 +752,7 @@ target_include_directories(thoth-memory-snapshot-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
 )
 target_link_libraries(thoth-memory-snapshot-tests PRIVATE basic_agent SQLite::SQLite3 Threads::Threads)
-foreach(case IN ITEMS missing incomplete invalid_wal count_mismatch)
+foreach(case IN ITEMS missing incomplete invalid_wal count_mismatch wal_snapshot)
     add_test(NAME memory-snapshot-${case}
         COMMAND thoth-memory-snapshot-tests ${case})
 endforeach()
@@ -765,12 +765,27 @@ set_tests_properties(
     memory-snapshot-incomplete
     memory-snapshot-invalid_wal
     memory-snapshot-count_mismatch
+    memory-snapshot-wal_snapshot
     memory-snapshot-snapshot
     memory-snapshot-goal
     PROPERTIES
         LABELS "pr;unit"
         TIMEOUT 60
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
+# Runs alone in its own process: the SQLite memory checks read a process-wide counter.
+add_executable(thoth-sqlite-repository-lifecycle-tests sqlite_repository_lifecycle_tests.cpp)
+target_include_directories(thoth-sqlite-repository-lifecycle-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-sqlite-repository-lifecycle-tests PRIVATE basic_agent SQLite::SQLite3 Threads::Threads)
+add_test(NAME thoth-sqlite-repository-lifecycle-tests COMMAND thoth-sqlite-repository-lifecycle-tests)
+set_tests_properties(thoth-sqlite-repository-lifecycle-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
 add_executable(thoth-synthetic-ab-pilot-tests synthetic_ab_pilot_tests.cpp)
