@@ -1,8 +1,50 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-18 (PR-gate isolation, TC-03 dense contract, fail-closed robustness mocks, UTF-8 evidence preservation — 127/127 offline PR gate)
+Last updated: 2026-12-24 (goal activity across controller IDLE gaps: TC-04 routing defect and memory-guard repair — Debug 129/129, ASan 128/129)
 
 
+
+## 2026-12-24 — Goal activity across controller IDLE gaps (TC-04 routing defect, memory guard)
+
+**Status:** Committed locally: engine `basic_agent` `9848756` (branch `fix/g1e-trajectory-default`, parent `3ea795a`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed** — the running Docker Engine image predates this change.
+
+**Defect:** `ExecutiveController` reports `IDLE` after planning, between steps, after revision and during finalization while the plan loop is still running. `CommandProcessor` treated `state != IDLE` as "goal active". A chat turn in the between-step window of a running goal was therefore routed `CONVERSATIONAL` instead of `PLAN_AWARE`, and the chat goal heuristic could start a second goal during that window. This was exposed when `test-suite-dev` TC-04 failed intermittently under ASan. The `query_start` timing placed the turn inside the gap; that the predicate was sampled in the gap is inferred, not instrumented. The plugin's manual memory guard used the same check. It did not block `/prune` consolidation or rehydrate in those gaps, and it kept blocking them after `COMPLETED` / `FAILED` / `ABORTED`.
+
+**Repair (engine `9848756`, 5 files, +82/−5):**
+- **Conversational goal context:** `has_active_goal()` drives routing `goal_active`, chat goal detection and the plan-aware branch. It is true while the loop runs, while synchronous goal work is in progress, or in any non-`IDLE` state **including** terminal states, so TC-07 context retention is preserved. Explicit `/goal`, `Goal:` and banner **Run** starts are unchanged.
+- **Active goal processing:** `is_goal_processing()` is installed by `BasicAgentPlugin` as the `Memory` goal-active checker. It is true while the loop runs, while synchronous goal work is in progress, or in a working state. It is false in `IDLE` and terminal states once processing has stopped.
+- **Pending recovery:** `reflection_pending` is a durable continuation-owed latch, not an activity signal. It can stay set after processing stops and feeds neither predicate.
+- **Controller-local RAII activity tracking:** a private `GoalActivityScope` (`goal_activity_depth_`, guarded by `mutex_`) covers `execute_goal`, `resume_from_plan`, `continue_pending_reflection`, `ensure_stage2_evaluation_durable` and `run_post_disposition_experience_enrichment`. It nests, is released on early return and exception, and stays open across the handoff until `running_` is set. The process-wide CM-1 foreground count is not used. Scheduling, persistence formats, recovery semantics, `running_` and `reflection_pending` are unchanged.
+- **Testing accessor:** `BasicAgentPlugin::setExecutionModeForTests()` forwards to the existing public `ExecutiveController::set_execution_mode()` seam. Production code never calls it.
+- Details: `memory_architecture.md` § Goal activity predicates.
+
+**Permanent regression coverage (parent):**
+- `tests/run_test_suite.cpp`: TC-04 requires exactly one new `routing_decision` for its own chat turn and asserts `PLAN_AWARE` with `goal_active=true` on that entry.
+- New `thoth-goal-activity-predicate-tests` (PR gate, `pr;unit`). Its six cases:
+  - a running goal held in the between-step `IDLE` window (both predicates, `PLAN_AWARE` routing, no chat-started goal, memory guard blocked);
+  - synchronous resume and reflection-continuation activity;
+  - activity release on a planner exception;
+  - stopped and aborted goals with `reflection_pending` set (not processing);
+  - the plugin's own installed checker, driven through `/prune status`, `/prune batch` and `/prune restore --rehydrate`. These must be available before the goal, blocked in the between-step window, and available again after processing ends.
+
+**Verification (isolated trees of parent `5489ddc` + engine `3ea795a` with the verified diff, staged engine diff SHA-256 `d5bae3c4…50d9`; private network namespace, read-only host checkout):**
+- **Focused runs:** 6/6 cases in three consecutive Debug and three consecutive ASan runs.
+- **Negative controls** (each fails for its intended reason while the other cases pass):
+  - Controller predicates reverted to `state != IDLE`: 4 of 5 controller cases fail; the stopped-pending case passes as expected.
+  - Plugin wired to `has_active_goal()`: still blocked after completion.
+  - Plugin wired to the pre-repair `state != IDLE`: not blocked in the gap.
+  - No checker installed: not blocked in the gap.
+  - Each wiring control was built in its own source tree with fresh build directories and loaded its own freshly built engine library.
+- **TC-04 / TC-07:** `test-suite-dev` passed TC-04 and TC-07 under Debug and ASan.
+- **PR gates:** Debug **129/129**. ASan **128/129**; the only failure is the existing `thoth-grag-core-validation-tests` 60 s timeout, the same identity as the baseline.
+- **Sanitizers:** **zero sanitizer findings**. No deadlocks, leftover processes or unexpected timeouts.
+- **Related suites:** recovery, budget, cognitive-metrics and deadlock suites passed in the verification run before the testing accessor was added.
+
+**Open investigations (not resolved by this change; `improvements.md` § Controller / memory correctness):**
+1. **Memory / controller lock-order inversion.** Pre-existing and confirmed by code reading; a deadlock has **not** been reproduced. `Memory` holds its mutex while calling the checker, which takes the controller `mutex_`. The controller calls `Memory` methods while holding `mutex_`. This change adds no new lock-order dependency.
+2. **Abort during successor planning.** A hypothesis from code reading only, **not reproduced**. A concurrent `abort()` during unlocked successor planning in `continue_pending_reflection()` may be overwritten by the continuation handoff.
+
+**Not changed:** the existing ASan `thoth-grag-core-validation-tests` timeout; retrieval behaviour; sealed research protocols and results; unrelated fixed-evidence `copied_index` harness, continuation-validation and research working-tree changes.
 
 ## 2026-12-18 — PR-gate isolation, TC-03 dense contract, fail-closed robustness mocks, and UTF-8 evidence preservation
 

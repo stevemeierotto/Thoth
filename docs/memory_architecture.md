@@ -152,6 +152,28 @@ Consolidation is deterministic with respect to the current hot memory state. Man
 
 ---
 
+## Goal activity predicates (2026-12-24)
+
+`ControllerState::IDLE` is overloaded. The controller reports `IDLE` after planning, between steps, after revision and during finalization while the plan loop is still running. State alone cannot answer whether a goal is active. Three different questions have three different answers:
+
+| Question | Source | True when |
+|----------|--------|-----------|
+| **Conversational goal context** (chat routing, chat goal detection) | `ExecutiveController::has_active_goal()` | Loop running, synchronous goal work in progress, or any non-`IDLE` state **including** `COMPLETED` / `FAILED` / `ABORTED` |
+| **Active goal processing** (manual consolidation and rehydrate guard) | `ExecutiveController::is_goal_processing()` | Loop running, synchronous goal work in progress, or `PLANNING` / `EXECUTING_STEP` / `OBSERVING_RESULT` / `REVISING_PLAN` / `SCIENTIFIC_MODE`. False in `IDLE` and terminal states once processing has stopped |
+| **Pending recovery** (continuation owed after restart or stop) | `Plan::reflection_pending` | Durable latch that a reflection continuation is still owed. It is **not** an activity signal: it can stay set after processing stops (for example a stopped or aborted goal) and does not feed either predicate |
+
+Both predicates read `state_`, `running_` and the activity depth in one critical section under the controller `mutex_`.
+
+**Controller-local RAII activity tracking.** A private `GoalActivityScope` increments `goal_activity_depth_` under `mutex_` for the duration of synchronous goal work. It is the first statement of `execute_goal`, `resume_from_plan`, `continue_pending_reflection`, `ensure_stage2_evaluation_durable` and `run_post_disposition_experience_enrichment`. Scopes nest, are released on early return and exception, and stay open until the loop handoff has set `running_`, so there is no gap before asynchronous execution starts. The process-wide CM-1 foreground count is not used: it is not controller-local. `running_`, `reflection_pending`, scheduling, persistence formats and recovery semantics are unchanged.
+
+**Memory guard wiring.** `BasicAgentPlugin` installs `is_goal_processing()` as the `Memory` goal-active checker. While a goal is processing, including the between-step `IDLE` window, `/prune status` reports `goal_active=yes`, and `/prune batch|run` and `/prune restore --rehydrate` are blocked with "Goal in progress." unless `--unsafe` is given. Once processing has finished they become available again, even though conversational context still treats the completed goal as active. Before 2026-12-24 the checker used `state != IDLE`, which missed the between-step window and kept blocking after terminal states.
+
+**Regression coverage:** `thoth-goal-activity-predicate-tests` (PR gate) and `test-suite-dev` TC-04 / TC-07. See `completed_improvements_log.md` 2026-12-24.
+
+**Open investigation (not resolved):** `Memory` holds its mutex while calling the checker, which takes the controller `mutex_`. The controller calls `Memory` methods while holding `mutex_`. This lock-order inversion predates the goal-activity change, which adds no new lock-order dependency. It is confirmed by code reading. A deadlock has not been reproduced. Tracked in `improvements.md` § Controller / memory correctness.
+
+---
+
 ## M3 — operational interface (`/prune`) ✅
 
 | Component | Detail |
@@ -160,7 +182,7 @@ Consolidation is deterministic with respect to the current hot memory state. Man
 | Source vs Reason | `ConsolidationSource` (AUTOMATIC/MANUAL) separate from `ConsolidationReason` (policy triggers) |
 | Trace dimensions | `requested_by` + `source` + `decision.reasons` |
 | CLI | `/prune` → status; `explain`, `batch`, `run`; `--ignore-thresholds`, `--unsafe` |
-| Goal guard | Block manual consolidation while goal executing unless `--unsafe` |
+| Goal guard | Block manual consolidation while goal executing unless `--unsafe` (since 2026-12-24: `is_goal_processing()`, see § Goal activity predicates) |
 | Tests | M3-01 – M3-09 (`THOTH_MOCK_EPISODIC=1`) |
 | Future | `/memory` namespace — parser stub only in M3 |
 

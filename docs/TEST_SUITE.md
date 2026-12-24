@@ -188,6 +188,18 @@ In `grag_benchmark.jsonl` for that chat turn:
 - `routing_mode: "CONVERSATIONAL"` → processQuery fix not working
 - `alpha: 0.0` in benchmark → embedding not reaching RAG for chat call
 
+**Goal activity between steps (2026-12-24):** The controller reports `IDLE`
+between steps, after planning or revision, and during finalization while the
+plan loop is still running. Routing previously treated `state != IDLE` as "goal
+active", so a chat turn landing in that window was routed `CONVERSATIONAL`.
+Under ASan timing this made TC-04 fail intermittently. Routing now uses
+`ExecutiveController::has_active_goal()`, which also counts the running loop
+and in-progress synchronous goal work. The automated `test-suite-dev` TC-04 now
+requires exactly one new `routing_decision` for its own chat turn and checks
+that entry, rather than the latest line in the log. Deterministic coverage of
+the between-step window lives in `thoth-goal-activity-predicate-tests`
+(PR gate).
+
 ---
 
 ## TC-05: UI Scores Panel Updates
@@ -259,6 +271,11 @@ session starts.
 
 **Fail Conditions:**
 - `goal_active: false` after PLAN_COMPLETED → goal cleared too early
+
+Conversational goal context (`has_active_goal()`) deliberately includes the
+terminal states `COMPLETED`, `FAILED` and `ABORTED`. Manual memory operations
+use a different predicate and become available once processing has stopped
+(see `memory_architecture.md` § Goal activity predicates).
 
 ---
 

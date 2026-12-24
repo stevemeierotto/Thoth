@@ -595,22 +595,21 @@ int main(int argc, char** argv) {
     flags.retrieval_diagnostics.store(false);
     plugin.executeGoal("Review the GRAG retrieval implementation", suiteAttribution);
     waitMs(execWaitMs, [&] { return flags.executing.load(); });
+    // processInput logs this turn's routing_decision synchronously; it is the
+    // only routing_decision producer, so the turn owns exactly one new entry.
+    const std::size_t routingBeforeTc04 = routingDecisions(loadJsonl(appPath)).size();
     plugin.processInput("What indexes does GRAG use?");
-    waitMs(chatWaitMs, [] { return true; }); // allow retrieval + LLM to finish
-
     {
-        auto routing = routingDecisions(loadJsonl(appPath));
-        bool found = false;
-        for (auto it = routing.rbegin(); it != routing.rend(); ++it) {
-            if ((*it).value("routing_mode", "") == "PLAN_AWARE"
-                && (*it).value("goal_active", false) == true) {
-                found = true;
-                break;
-            }
-        }
-        fail(report("TC-04", "PLAN_AWARE while goal active", found,
-                    "No PLAN_AWARE routing_decision with goal_active=true"));
+        const auto routing = routingDecisions(loadJsonl(appPath));
+        const bool ownTurn = routing.size() == routingBeforeTc04 + 1;
+        const bool planAware = ownTurn
+            && routing[routingBeforeTc04].value("routing_mode", "") == "PLAN_AWARE"
+            && routing[routingBeforeTc04].value("goal_active", false) == true;
+        fail(report("TC-04", "PLAN_AWARE while goal active", planAware,
+                    ownTurn ? "TC-04 chat turn routing_decision is not PLAN_AWARE with goal_active=true"
+                            : "TC-04 chat turn did not log exactly one routing_decision"));
     }
+    waitMs(chatWaitMs, [] { return true; }); // allow retrieval + LLM to finish
     fail(report("TC-05", "retrieval diagnostics signal present",
                 flags.retrieval_diagnostics.load() || chatRetrievalDiagnosticsPresent(loadJsonl(benchPath)),
                 "No RETRIEVAL_DIAGNOSTICS callback and no scored GRAG rows in grag_benchmark.jsonl"));

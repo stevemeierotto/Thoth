@@ -118,6 +118,20 @@ set_tests_properties(thoth-reflection-recovery-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+# TC-04 routing repair: goal-activity predicates. Own temp workspace and stores.
+add_executable(thoth-goal-activity-predicate-tests goal_activity_predicate_tests.cpp)
+target_include_directories(thoth-goal-activity-predicate-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-goal-activity-predicate-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-goal-activity-predicate-tests COMMAND thoth-goal-activity-predicate-tests)
+set_tests_properties(thoth-goal-activity-predicate-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 # Phase 10F-2 durable cognitive metrics outbox. Isolated stores only.
 add_executable(thoth-cognitive-metrics-outbox-tests cognitive_metrics_outbox_tests.cpp)
 target_include_directories(thoth-cognitive-metrics-outbox-tests PRIVATE

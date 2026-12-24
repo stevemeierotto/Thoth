@@ -76,6 +76,16 @@ Before making any changes:
 
 ---
 
+## Controller / memory correctness (2026-12-24)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Goal activity across `IDLE` gaps (TC-04 routing defect, memory guard) | ✅ Committed (local) | Engine `9848756`; see `completed_improvements_log.md` 2026-12-24 and [`memory_architecture.md`](memory_architecture.md) § Goal activity predicates |
+| Memory / controller lock-order inversion | 📋 Open investigation | **Evidence:** confirmed by code reading only; deadlock **not reproduced**. `Memory` holds its mutex while calling the goal-active checker (`getConsolidationStatus`, `runConsolidation`, `runRestore`), which takes the controller `mutex_`. The controller calls `Memory` methods (`deleteActivePlan`, `storeActivePlan`, plan/history/continuation/metrics commits) while holding `mutex_`. Possible window: a manual `/prune` operation concurrent with a controller persistence call. Predates the goal-activity change, which adds no new lock-order dependency. Next step requires approval: a deterministic reproduction, then a design choice such as evaluating the checker outside `Memory`'s lock |
+| Abort during successor planning | 📋 Open investigation | **Evidence:** hypothesis from code reading only; **not reproduced**. `continue_pending_reflection()` plans the successor without the lock. A concurrent `abort()` sets `ABORTED` but leaves `reflection_pending` set, and the post-planning block does not re-check for `ABORTED`. A valid successor could then be persisted `ACTIVE`, with state overwritten to `IDLE` and `PLAN_CREATED` emitted after `PLAN_ABORTED`. Next step requires approval: a deterministic reproduction (planner probe calls `abort()` during resume continuation) |
+
+---
+
 ## Eval & benchmark track (E-series)
 
 | ID | Task | Status | Notes |
