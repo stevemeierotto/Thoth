@@ -1,8 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-24 (goal activity across controller IDLE gaps: TC-04 routing defect and memory-guard repair — Debug 129/129, ASan 128/129)
+Last updated: 2026-12-25 (EGAR Stage 3.2 provisional methodology extraction, default off)
 
 
+
+## 2026-12-25 — EGAR Stage 3.2: provisional methodology abstraction (default off)
+
+**Status:** Committed locally: engine `basic_agent` `f835d6c` (branch `fix/g1e-trajectory-default`, parent `9848756`). Parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed. Not production-enabled.** No live extract, promotion, injection, Gate 1, or official evaluation window.
+
+**Change:** After Stage 3.1 skeleton capture, an opt-in extractor writes additive `capture.methodologies` (`schema_version` 1) from the original trajectory and included evidence. It does not read or rewrite reasoning skeletons. Extraction stays default off (`Config::enable_methodology_extraction`; env `THOTH_METHODOLOGY_EXTRACTION=1`). Persistence reuses `saveTrajectoryEvaluationJson`. Sanitizer is mechanical only and reuses `ExperienceSkeleton::evidenceRefResolves`. `verified` is forced false. History keys are `methodology_extract:<traj>:0` and `methodology_extract_failed:<traj>:0`.
+
+**Owner adjustments vs the original Stage 3.2 plan:**
+- Methodology `generateCall` uses an isolated ceiling of **1,024** tokens. Shared `Config::max_tokens` remains **512**. Other call budgets are unchanged. Process-wide `THOTH_GENERATION_MAX_TOKENS` still overrides every generation path, including this one.
+- Prompt body fill reserves the first performed-reasoning piece and the first evidence piece whenever both fit. Evidence-first filling is not used, so a long evidence body cannot systematically drop the reasoning being extracted. Pieces remain atomic; truncation sets `eval_context_truncated`.
+
+**Unchanged:** Stage 2 observe-only evaluation, historical skeleton capture and prompt, StrategyEngine step-pattern promotion, planner reuse, synthesis injection (still default off).
+
+**Regression:** `thoth-egar-stage32-methodology-tests` covers sanitize, empty apply, refs, verified false, idempotency, extract_failed, prompt exclusion of skeleton JSON, dual-preserving budget truncation, 1,024 vs 512 isolation, persistence/interrupt recovery, flag-off no methodology call, and flag-on persist without altering skeleton or Stage 2. Existing Stage 1/2/3, robustness (default-off mock sequence), strategy provenance, and trajectory injection format suites remained green.
+
+**Limits:** Runtime sanitizer does not score preservation or leakage. A complete JSON object is not acceptance. Methodology quality is unproven. No reuse path exists. Flag remains off.
 
 ## 2026-12-24 — Goal activity across controller IDLE gaps (TC-04 routing defect, memory guard)
 

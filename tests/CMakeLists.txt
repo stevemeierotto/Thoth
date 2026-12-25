@@ -430,6 +430,19 @@ set_tests_properties(thoth-egar-stage3-skeleton-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-egar-stage32-methodology-tests egar_stage32_methodology_tests.cpp)
+target_include_directories(thoth-egar-stage32-methodology-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-egar-stage32-methodology-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-egar-stage32-methodology-tests COMMAND thoth-egar-stage32-methodology-tests)
+set_tests_properties(thoth-egar-stage32-methodology-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 add_executable(thoth-chat-context-budget-tests chat_context_budget_tests.cpp)
 target_include_directories(thoth-chat-context-budget-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
