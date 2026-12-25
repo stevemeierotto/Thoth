@@ -29,6 +29,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -37,6 +38,28 @@ namespace fs = std::filesystem;
 namespace {
 
 int g_failures = 0;
+
+fs::path resolveStage32ArtifactBase() {
+    std::error_code ec;
+    fs::path cursor;
+    const fs::path exe = fs::read_symlink("/proc/self/exe", ec);
+    if (!ec && !exe.empty()) {
+        cursor = exe.parent_path();
+    } else {
+        cursor = fs::current_path(ec);
+    }
+    for (fs::path dir = cursor; !dir.empty();) {
+        if (fs::exists(dir / "CMakeCache.txt", ec)) {
+            return dir / "egar-s32-tmp";
+        }
+        const fs::path parent = dir.parent_path();
+        if (parent.empty() || parent == dir) {
+            break;
+        }
+        dir = parent;
+    }
+    return cursor / "egar-s32-tmp";
+}
 
 void expect(bool cond, const std::string& name) {
     if (!cond) {
@@ -58,12 +81,13 @@ struct EnvGuard {
         prev_logs = std::getenv("THOTH_LOGS_PATH");
         prev_mock = std::getenv("THOTH_MOCK_LLM");
         prev_method = std::getenv("THOTH_METHODOLOGY_EXTRACTION");
-        root = "/home/steve/Thoth/build/debug/egar-s32-tmp/" + name;
-        fs::remove_all(root);
-        fs::create_directories(root + "/workspace");
-        fs::create_directories(root + "/logs");
-        setenv("THOTH_WORKSPACE_PATH", (root + "/workspace").c_str(), 1);
-        setenv("THOTH_LOGS_PATH", (root + "/logs").c_str(), 1);
+        const fs::path case_root = resolveStage32ArtifactBase() / name;
+        root = case_root.string();
+        fs::remove_all(case_root);
+        fs::create_directories(case_root / "workspace");
+        fs::create_directories(case_root / "logs");
+        setenv("THOTH_WORKSPACE_PATH", (case_root / "workspace").string().c_str(), 1);
+        setenv("THOTH_LOGS_PATH", (case_root / "logs").string().c_str(), 1);
         setenv("THOTH_MOCK_LLM", "true", 1);
         unsetenv("THOTH_METHODOLOGY_EXTRACTION");
         Thoth::RobustnessMockResponses::reset();
