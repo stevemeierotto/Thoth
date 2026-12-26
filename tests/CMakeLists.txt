@@ -1089,3 +1089,70 @@ set_tests_properties(thoth-grag-core-validation-tests PROPERTIES
     TIMEOUT 60
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
+
+# E3.1 deterministic LCS scorer. Offline fixtures only; isolated so PlanParser
+# traces cannot write the checkout agent_workspace/.
+add_executable(thoth-e3-scr-scorer-tests e3_scr_scorer_tests.cpp)
+target_include_directories(thoth-e3-scr-scorer-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-e3-scr-scorer-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-e3-scr-scorer-tests COMMAND thoth-e3-scr-scorer-tests)
+set_tests_properties(thoth-e3-scr-scorer-tests PROPERTIES
+    LABELS "pr;unit;e3"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-e3-scr-scorer-tests)
+
+# E3.2 isolated acquisition and strategy-record transfer. Fixture trajectories
+# only; no live generation. Isolated so promotion cannot touch host memory.
+add_executable(thoth-e3-strategy-transfer-tests e3_strategy_transfer_tests.cpp)
+target_include_directories(thoth-e3-strategy-transfer-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-e3-strategy-transfer-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-e3-strategy-transfer-tests COMMAND thoth-e3-strategy-transfer-tests)
+set_tests_properties(thoth-e3-strategy-transfer-tests PROPERTIES
+    LABELS "pr;unit;e3"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-e3-strategy-transfer-tests)
+
+# E3.3 isolated OFF/SHAM/ON runner. Fake inference and fixture strategies only.
+add_executable(thoth-e3-arm-runner-tests e3_arm_runner_tests.cpp)
+target_include_directories(thoth-e3-arm-runner-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-e3-arm-runner-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-e3-arm-runner-tests COMMAND thoth-e3-arm-runner-tests)
+set_tests_properties(thoth-e3-arm-runner-tests PROPERTIES
+    LABELS "pr;unit;e3"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-e3-arm-runner-tests)
+
+# E3.4 JSONL reporting and integrated CI harness. Fake inference only;
+# official_scoring remains false. Isolated logs keep e3_scr.jsonl off the host.
+add_executable(thoth-e3-harness-tests e3_harness_tests.cpp)
+target_include_directories(thoth-e3-harness-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-e3-harness-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-e3-harness-tests COMMAND thoth-e3-harness-tests)
+set_tests_properties(thoth-e3-harness-tests PROPERTIES
+    LABELS "pr;unit;e3"
+    TIMEOUT 180
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-e3-harness-tests)
