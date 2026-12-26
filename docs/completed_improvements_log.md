@@ -1,8 +1,30 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-25 (EGAR Stage 3.2 provisional methodology extraction, default off)
+Last updated: 2026-12-26 (EGAR Stage 3.1/3.2 extraction research series closed; further extraction deferred)
 
 
+
+## 2026-12-26 — EGAR Stage 3.1/3.2 extraction research series closed
+
+**Status:** Research series **CLOSED**. Further extraction development is **deferred, not abandoned**. No production change, no Stage 3.2 enablement, no Gate 1, no commit.
+
+**Canonical record:** [`EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md`](EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md)
+
+**Mechanical vs semantic:** Stage 1 capture, Stage 3.1 skeleton machinery, and default-off Stage 3.2 methodology machinery remain mechanically implemented. Semantic extraction effectiveness is not established. Complete JSON, retained skeletons, and resolvable refs are not fidelity.
+
+**Experiments preserved:**
+
+- Gate 0 512: `~/egar_research_sealed/iegr_b22_s31_gate0_20261225` — length fail, empty sanitizer
+- Gate 0 1024: `~/egar_research_sealed/iegr_b22_s31_gate0_1024_20261225` — complete skeleton, 0/15 preservation
+- Stage 3.2 first extract: `build/research/iegr_b22_s32_method_extract_20261225` — one method, leakage, M1/M2 absent
+- Instruction revision: `build/research/iegr_b22_s32_prompt_revision_20261226` — stopped before generation; evidence truncated
+- Prompt assembly: `build/research/iegr_b22_s32_prompt_assembly_20261226` — complete prompt, length fail
+- Whole-episode identification: `build/research/iegr_b22_s31_identification_20261226` — length fail
+- Step-local `analyze-findings` identification: `build/research/iegr_b22_s31_steplocal_analyze_20261226` — complete local delivery, length fail
+
+**Preserved:** trajectory capture, historical skeletons, Stage 3.2 default-off, shared `Config::max_tokens=512`, prose synthesis contract, and all research records.
+
+**Independent remaining EGAR objectives:** E3 SCR harness, B1 freeze, C6.4 longitudinal observation, existing Stage 1/2 machinery, and existing StrategyEngine promotion/reuse. Recommended return point: E3. This closeout starts none of them.
 
 ## 2026-12-25 — EGAR Stage 3.2: provisional methodology abstraction (default off)
 

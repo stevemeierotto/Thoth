@@ -293,6 +293,18 @@ This record establishes that the current production EGAR learning, selection, an
 
 ---
 
+# 12. Stage 3.1 / 3.2 extraction research closeout (2026-12-26)
+
+**Status:** CLOSED. Further extraction development is deferred, not abandoned.
+
+Stage 1 capture, Stage 3.1 skeleton machinery, and default-off Stage 3.2 methodology machinery remain mechanically implemented. Retrospective extraction on the frozen B22 episode did not preserve performed reasoning to the frozen fidelity criteria. Complete JSON and mechanically resolvable refs are not semantic acceptance.
+
+Canonical record: [`EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md`](EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md).
+
+This closeout does not change promotion rules, strategy injection, Stage 3.2 default-off behavior, historical skeleton readability, or certified E2 Phase E. Remaining EGAR measurement work that does not depend on methodology extraction includes E3 SCR, B1 freeze, and C6.4 longitudinal observation.
+
+---
+
 # Conclusion
 
 Experience-Guided Autonomous Reasoning proposes that autonomous intelligence should not merely execute tasks—it should improve because of them.

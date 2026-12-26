@@ -59,6 +59,8 @@ Before making any changes:
 
 **Active work:** Research forks that still need an owner decision are **B1** freeze ([`B1_PROTOCOL.md`](B1_PROTOCOL.md) v1.1 candidate), **E3** SCR harness, and **M5** vector benchmarks. **G1e** production weight is KEEP@−0.05; magnitude probes stay paused. **M4 ✅**. **E1 ✅**; **E2 Phases A–E ✅**. **C6 Phase 3 ✅** (sealed; no official window). **C6.4 v1.0** 🔒 2026-09-27 — prospective contract locked, not implemented ([`C6_phase4_protocol.md`](C6_phase4_protocol.md)). **GUI client/server:** Phase 0–12A ✅; Phase 12B+ remains a placeholder, not active work. **CSG-A** A.1–A.3 ✅; automatic cross-restart retrieval **deferred 2026-09-25** (Engine refactor). Supported path is the goal-banner **Run** button — [`CHAT_SESSION_GOAL_PROTOCOL.md`](CHAT_SESSION_GOAL_PROTOCOL.md). **CSG-B ✅ B.1–B.4** including manual acceptance 2026-09-13. Hierarchical subgoals, F-series, `apply_diff`, NODE, F+1, L3, and the DWP editor stay deferred. See `cursor_list.md`.
 
+**EGAR extraction research (2026-12-26):** Stage 3.1 identification and Stage 3.2 methodology extraction research is **CLOSED**. Further extraction development is **deferred, not abandoned**. Mechanical capture/sanitizer behavior remains; semantic extraction effectiveness is unproven. Stage 3.2 stays default-off. See [`EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md`](EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md). Independent remaining EGAR objectives: **E3** SCR harness, **B1** freeze, and **C6.4** longitudinal observation. Recommended return point: **E3**.
+
 ---
 
 ## Retrieval — dense query-only default (2026-12-18)
