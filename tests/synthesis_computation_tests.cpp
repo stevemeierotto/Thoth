@@ -21,6 +21,36 @@
 
 namespace {
 
+struct WorkspaceEnvGuard {
+    const char* prev_workspace = nullptr;
+    const char* prev_logs = nullptr;
+    explicit WorkspaceEnvGuard(const std::filesystem::path& root) {
+        prev_workspace = std::getenv("THOTH_WORKSPACE_PATH");
+        prev_logs = std::getenv("THOTH_LOGS_PATH");
+        const auto workspace = root / "workspace";
+        const auto logs = root / "logs";
+        std::filesystem::create_directories(workspace);
+        std::filesystem::create_directories(logs);
+        setenv("THOTH_WORKSPACE_PATH", workspace.c_str(), 1);
+        setenv("THOTH_LOGS_PATH", logs.c_str(), 1);
+    }
+    ~WorkspaceEnvGuard() {
+        restore("THOTH_WORKSPACE_PATH", prev_workspace);
+        restore("THOTH_LOGS_PATH", prev_logs);
+    }
+    static void restore(const char* key, const char* value) {
+        if (value) {
+            setenv(key, value, 1);
+        } else {
+            unsetenv(key);
+        }
+    }
+};
+
+}  // namespace
+
+namespace {
+
 int g_failures = 0;
 
 void expect(bool condition, const std::string& name) {
@@ -112,6 +142,7 @@ int main() {
         std::filesystem::temp_directory_path() / "thoth_synthesis_computation_tests";
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root);
+    const WorkspaceEnvGuard workspaceGuard(root);
 
     Config config;
     config.allow_evaluate_tool_in_plans = true;

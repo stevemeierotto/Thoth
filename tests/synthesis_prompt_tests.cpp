@@ -30,6 +30,7 @@
 #include "plan_reuse_config.h"
 #include "rag.h"
 #include "trajectory.h"
+#include "utf8_text.h"
 #include "workflow_engine.h"
 
 #include <cmath>
@@ -176,7 +177,8 @@ SynthesisCallResult runSynthesis(const std::string& goal,
                                  std::shared_ptr<Memory> memory,
                                  std::shared_ptr<RAGPipeline> rag,
                                  Config* config,
-                                 const Thoth::StepExecutionContext& extraContext = {}) {
+                                 const Thoth::StepExecutionContext& extraContext = {},
+                                 const std::vector<std::string>& dependsOn = {}) {
     ::setenv("THOTH_WORKSPACE_PATH", workspace.c_str(), 1);
     ::setenv("THOTH_MOCK_LLM", "true", 1);
     Thoth::WorkflowEngine engine(nullptr, rag, memory, nullptr, nullptr);
@@ -187,6 +189,7 @@ SynthesisCallResult runSynthesis(const std::string& goal,
     step.step_id = "synthesize";
     step.type = StepType::LLM;
     step.description = task;
+    step.depends_on = dependsOn;
     Thoth::StepExecutionContext context = extraContext;
     if (context.goal.empty()) {
         context.goal = goal;
@@ -988,6 +991,215 @@ void testLlmToLlmContinuity(const std::string& workspace) {
               << "\n";
 }
 
+void testDependencyPriorityContinuity(const std::string& workspace) {
+    ::unsetenv("THOTH_SYNTHESIS_FOOTER_VARIANT");
+    ::unsetenv("THOTH_SYNTHESIS_TRAJECTORY_INJECTION");
+
+    const std::string goal = "Investigate the supplied evidence and state the cause.";
+    const std::string task = "Synthesize the final answer";
+    const std::string evidenceChunk =
+        "Evidence: NetworkManager overwrote resolv.conf when the VPN connected.";
+
+    Thoth::StepExecutionContext retrievalOnly =
+        contextWithRetrieval(goal, evidenceChunk, {});
+    const auto single = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, nullptr, retrievalOnly,
+        {"retrieve-context"});
+    const auto singleAgain = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, nullptr, retrievalOnly,
+        {"retrieve-context"});
+    expect(single.success && single.prompt == singleAgain.prompt,
+           "dependency: single-LLM prompts stay byte-identical");
+    expect(single.prompt.find(kIntermediateSection) == std::string::npos,
+           "dependency: single-LLM path still omits intermediate conclusions");
+    expect(single.intermediate_conclusions_delivery == "none",
+           "dependency: single-LLM delivery remains none");
+
+    const std::string analyze =
+        std::string("ANALYZE-NONDEP-") + std::string(900, 'A') + "-ANALYZE-END";
+    const std::string oem = "OEM-DIRECT-DEPENDENCY-CONCLUSION ≥ 2.5 — inspect mounts.";
+    Thoth::StepExecutionContext b22 = retrievalOnly;
+    b22.prior_steps.push_back(makeLlmPrior("analyze-findings", analyze));
+    b22.prior_steps.push_back(makeLlmPrior("check-oem-guidance", oem));
+
+    Config roomy;
+    roomy.synthesis_max_context_chars = 8192;
+    const auto fullFitPlanOrder = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, &roomy, b22);
+    const auto fullFitWithDeps = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, &roomy, b22,
+        {"check-oem-guidance"});
+    expect(fullFitPlanOrder.success && fullFitWithDeps.success,
+           "dependency: full-fit syntheses succeed");
+    expect(fullFitPlanOrder.prompt == fullFitWithDeps.prompt,
+           "dependency: full-fit prompt identity preserves plan order");
+    expect(fullFitWithDeps.prompt.find(analyze) != std::string::npos
+               && fullFitWithDeps.prompt.find(oem) != std::string::npos,
+           "dependency: full-fit still delivers both conclusions");
+    expect(fullFitWithDeps.prompt.find(analyze) < fullFitWithDeps.prompt.find(oem),
+           "dependency: full-fit keeps analyze before OEM in plan order");
+    expect(fullFitWithDeps.intermediate_conclusions_delivery == "full",
+           "dependency: full-fit delivery remains full");
+    expect(fullFitWithDeps.included_intermediate_conclusions.size() == 2
+               && fullFitWithDeps.included_intermediate_conclusions[0].value("step_id", "")
+                      == "analyze-findings"
+               && fullFitWithDeps.included_intermediate_conclusions[1].value("step_id", "")
+                      == "check-oem-guidance",
+           "dependency: full-fit provenance stays in plan order");
+    expect(fullFitWithDeps.included_intermediate_conclusions[1].value("content_sha256", "")
+               == Thoth::sha256Hex(oem),
+           "dependency: full-fit OEM hash covers the full UTF-8 source");
+    expect(Thoth::Utf8::isWellFormed(fullFitWithDeps.prompt),
+           "dependency: full-fit prompt remains well-formed UTF-8");
+
+    Thoth::StepExecutionContext oemOnly = retrievalOnly;
+    oemOnly.prior_steps.push_back(makeLlmPrior("check-oem-guidance", oem));
+    const auto oemMeasure = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, &roomy, oemOnly,
+        {"check-oem-guidance"});
+    expect(oemMeasure.success && oemMeasure.prompt.find(oem) != std::string::npos,
+           "dependency: OEM-only measure delivers the dependency conclusion");
+    Config tight;
+    tight.synthesis_max_context_chars = static_cast<int>(oemMeasure.prompt.size());
+
+    const auto planOrderPressure = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, &tight, b22);
+    expect(planOrderPressure.success,
+           "dependency: plan-order pressure synthesis succeeds");
+    expect(planOrderPressure.prompt.find(oem) == std::string::npos,
+           "dependency: without declared deps, leftover prefers earlier analyze text");
+
+    const auto b22Pressure = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, &tight, b22,
+        {"check-oem-guidance"});
+    expect(b22Pressure.success, "dependency: B22-shape pressure synthesis succeeds");
+    expect(b22Pressure.prompt.find(evidenceChunk) != std::string::npos,
+           "dependency: B22-shape pressure keeps retrieved evidence");
+    expect(retrievedSection(b22Pressure.prompt) == retrievedSection(oemMeasure.prompt),
+           "dependency: B22-shape pressure preserves evidence section");
+    expect(b22Pressure.prompt.find(oem) != std::string::npos,
+           "dependency: B22-shape pressure delivers the direct OEM conclusion");
+    expect(b22Pressure.prompt.find("ANALYZE-END") == std::string::npos,
+           "dependency: B22-shape pressure does not spend leftover on non-dependency analyze");
+    expect(b22Pressure.prompt.find(kIntermediateSection) != std::string::npos,
+           "dependency: B22-shape pressure keeps provisional labels");
+    expect(b22Pressure.prompt.find("provisional, model-generated") != std::string::npos,
+           "dependency: B22-shape pressure keeps model-generated labeling");
+    expect(b22Pressure.included_intermediate_conclusions.size() == 2,
+           "dependency: B22-shape provenance lists both candidates");
+    expect(b22Pressure.included_intermediate_conclusions[0].value("step_id", "")
+               == "check-oem-guidance"
+               && b22Pressure.included_intermediate_conclusions[0].value("delivery", "")
+                      == "full"
+               && b22Pressure.included_intermediate_conclusions[0].value("content_sha256", "")
+                      == Thoth::sha256Hex(oem)
+               && b22Pressure.included_intermediate_conclusions[0].value("delivered_chars", -1)
+                      == static_cast<int>(oem.size()),
+           "dependency: B22-shape provenance records full OEM delivery first");
+    expect(b22Pressure.included_intermediate_conclusions[1].value("step_id", "")
+               == "analyze-findings"
+               && (b22Pressure.included_intermediate_conclusions[1].value("delivery", "")
+                       == "omitted"
+                   || b22Pressure.included_intermediate_conclusions[1].value("delivery", "")
+                          == "partial"),
+           "dependency: B22-shape non-dependency analyze is omitted or partial after OEM");
+    expect(Thoth::Utf8::isWellFormed(b22Pressure.prompt),
+           "dependency: B22-shape pressure prompt remains well-formed UTF-8");
+
+    const std::string directA = "DIRECT-A-CONCLUSION";
+    const std::string nondirectB = std::string("NONDIRECT-B-") + std::string(500, 'B');
+    const std::string directC = "DIRECT-C-CONCLUSION";
+    Thoth::StepExecutionContext multi = retrievalOnly;
+    multi.prior_steps.push_back(makeLlmPrior("dep-a", directA));
+    multi.prior_steps.push_back(makeLlmPrior("other-b", nondirectB));
+    multi.prior_steps.push_back(makeLlmPrior("dep-c", directC));
+    Thoth::StepExecutionContext directsOnly = retrievalOnly;
+    directsOnly.prior_steps.push_back(makeLlmPrior("dep-a", directA));
+    directsOnly.prior_steps.push_back(makeLlmPrior("dep-c", directC));
+    const auto directsMeasure = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, &roomy, directsOnly,
+        {"dep-a", "dep-c"});
+    Config multiTight;
+    multiTight.synthesis_max_context_chars =
+        static_cast<int>(directsMeasure.prompt.size());
+    const auto multiPressure = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, &multiTight, multi,
+        {"dep-a", "dep-c"});
+    expect(multiPressure.success, "dependency: multiple direct deps synthesis succeeds");
+    expect(multiPressure.prompt.find(directA) != std::string::npos
+               && multiPressure.prompt.find(directC) != std::string::npos,
+           "dependency: multiple direct deps deliver both declared conclusions");
+    expect(multiPressure.prompt.find(directA) < multiPressure.prompt.find(directC),
+           "dependency: multiple direct deps keep plan order among directs");
+    expect(multiPressure.prompt.find("NONDIRECT-B-") == std::string::npos,
+           "dependency: multiple direct deps defer the non-dependency conclusion");
+    expect(multiPressure.included_intermediate_conclusions.size() == 3
+               && multiPressure.included_intermediate_conclusions[0].value("step_id", "")
+                      == "dep-a"
+               && multiPressure.included_intermediate_conclusions[1].value("step_id", "")
+                      == "dep-c",
+           "dependency: multiple direct provenance packs declared deps first");
+
+    const std::string longDep =
+        std::string("UTF8-START-≥-") + std::string(1200, 'C') + "-UTF8-END—tail";
+    Thoth::StepExecutionContext partialDep = retrievalOnly;
+    partialDep.prior_steps.push_back(makeLlmPrior("analyze-findings", analyze));
+    partialDep.prior_steps.push_back(makeLlmPrior("check-oem-guidance", longDep));
+    Thoth::StepExecutionContext evidenceOnly = retrievalOnly;
+    Config measureCfg;
+    measureCfg.synthesis_max_context_chars = 8192;
+    const auto evidenceMeasure = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, &measureCfg, evidenceOnly);
+    Config partialCfg;
+    partialCfg.synthesis_max_context_chars =
+        static_cast<int>(evidenceMeasure.prompt.size() + 900);
+    const auto partialPressure = runSynthesis(
+        goal, task, workspace, nullptr, nullptr, &partialCfg, partialDep,
+        {"check-oem-guidance"});
+    expect(partialPressure.success, "dependency: partial dependency synthesis succeeds");
+    expect(partialPressure.prompt.find(evidenceChunk) != std::string::npos,
+           "dependency: partial dependency path keeps evidence");
+    expect(partialPressure.included_intermediate_conclusions.size() == 2
+               && partialPressure.included_intermediate_conclusions[0].value("step_id", "")
+                      == "check-oem-guidance",
+           "dependency: partial path prefers the direct dependency conclusion");
+    const auto& partialEntry = partialPressure.included_intermediate_conclusions[0];
+    const int deliveredChars = partialEntry.value("delivered_chars", -1);
+    const int sourceChars = partialEntry.value("source_chars", -1);
+    expect(partialEntry.value("delivery", "") == "partial"
+               && deliveredChars > 0 && sourceChars == static_cast<int>(longDep.size())
+               && deliveredChars < sourceChars,
+           "dependency: partial dependency records honest prefix lengths");
+    expect(partialEntry.value("content_sha256", "") == Thoth::sha256Hex(longDep),
+           "dependency: partial dependency hash covers the full source");
+    const std::string expectedPrefix =
+        Thoth::Utf8::truncatePrefix(longDep, static_cast<std::size_t>(deliveredChars));
+    expect(expectedPrefix.size() == static_cast<std::size_t>(deliveredChars)
+               && Thoth::Utf8::isWellFormed(expectedPrefix),
+           "dependency: partial prefix is a well-formed UTF-8 source prefix");
+    const std::string priorMarker =
+        "--- prior_step:check-oem-guidance (provisional) ---\n";
+    const auto priorPos = partialPressure.prompt.find(priorMarker);
+    expect(priorPos != std::string::npos,
+           "dependency: partial prompt contains the dependency prior_step marker");
+    if (priorPos != std::string::npos) {
+        const std::size_t bodyStart = priorPos + priorMarker.size();
+        expect(partialPressure.prompt.compare(bodyStart, expectedPrefix.size(), expectedPrefix)
+                   == 0,
+               "dependency: partial prompt body equals the UTF-8 source prefix");
+        expect(partialPressure.prompt.compare(
+                   bodyStart + expectedPrefix.size(),
+                   std::char_traits<char>::length("\n...(truncated)...\n"),
+                   "\n...(truncated)...\n")
+                   == 0,
+               "dependency: truncation marker follows the delivered prefix");
+    }
+    expect(partialPressure.intermediate_conclusions_truncated,
+           "dependency: partial dependency sets truncated");
+    expect(Thoth::Utf8::isWellFormed(partialPressure.prompt),
+           "dependency: partial prompt remains well-formed UTF-8");
+}
+
 }  // namespace
 
 int main() {
@@ -1002,6 +1214,7 @@ int main() {
     testFooterRegression(workspace);
     testSynthesisTrajectoryInjection(workspace);
     testLlmToLlmContinuity(workspace);
+    testDependencyPriorityContinuity(workspace);
 
     ::unsetenv("THOTH_SYNTHESIS_FOOTER_VARIANT");
     ::unsetenv("THOTH_SYNTHESIS_TRAJECTORY_INJECTION");
