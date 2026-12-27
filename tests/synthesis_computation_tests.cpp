@@ -132,6 +132,10 @@ std::string promptOf(const Thoth::StepResult& result) {
     return result.data["data"].value("synthesis_prompt", "");
 }
 
+constexpr const char* kProgressBrief =
+    "PROGRESS-BRIEF-ACCOUNTING-MARKER stays subordinate to earlier sections.\n";
+constexpr const char* kLineageMarker = "LINEAGE-ACCOUNTING-MARKER\n";
+
 }  // namespace
 
 int main() {
@@ -283,6 +287,99 @@ int main() {
            "budget omission recorded without partial computation");
     expect(promptOf(omitted).find("truncated") == std::string::npos,
            "computation record is never text-truncated");
+
+    config.synthesis_max_context_chars = 8192;
+
+    // Computation text absent: unrelated evaluate must not change prompt identity,
+    // including when a progress brief is present.
+    Thoth::StepExecutionContext briefBaseline = baseline;
+    briefBaseline.in_episode_progress_brief = kProgressBrief;
+    const auto briefBaselineResult = synthesize(engine, briefBaseline, {"retrieve"});
+    Thoth::StepExecutionContext briefUnrelated = briefBaseline;
+    briefUnrelated.prior_steps.push_back(toolPrior(compute, computeResult));
+    const auto briefUnrelatedResult = synthesize(engine, briefUnrelated, {"retrieve"});
+    expect(promptOf(briefBaselineResult) == promptOf(briefUnrelatedResult),
+           "absent computation preserves prompt identity with a progress brief");
+    expect(promptOf(briefBaselineResult).find(kProgressBrief) != std::string::npos,
+           "roomy absent-computation path still delivers the progress brief");
+
+    Thoth::StepExecutionContext briefOmitted = briefBaseline;
+    briefOmitted.prior_steps.push_back(toolPrior(largeStep, largeResult));
+    config.synthesis_max_context_chars = static_cast<int>(promptOf(briefBaselineResult).size());
+    const auto briefOmittedResult =
+        synthesize(engine, briefOmitted, {"retrieve", "large-compute"});
+    const auto briefBaselineTight = synthesize(engine, briefBaseline, {"retrieve"});
+    expect(promptOf(briefOmittedResult) == promptOf(briefBaselineTight),
+           "omitted computation preserves prompt identity with a progress brief");
+    config.synthesis_max_context_chars = 8192;
+
+    // Computation-only leftover: no intermediate conclusions. The brief must use
+    // remainder after the computation section, not the pre-computation remainder.
+    Thoth::StepExecutionContext computeOnly = baseline;
+    computeOnly.prior_steps.push_back(toolPrior(compute, computeResult));
+    const auto computeOnlyRoomy =
+        synthesize(engine, computeOnly, {"retrieve", "compute"});
+    expect(computeOnlyRoomy.success
+               && promptOf(computeOnlyRoomy).find("[Verified computations") != std::string::npos
+               && promptOf(computeOnlyRoomy).find(
+                      "[Prior Intermediate Conclusions — provisional / model-generated]")
+                      == std::string::npos,
+           "computation-only roomy prompt delivers computations without conclusions");
+    Thoth::StepExecutionContext computeOnlyBrief = computeOnly;
+    computeOnlyBrief.in_episode_progress_brief = kProgressBrief;
+    computeOnlyBrief.predecessor_lineage = kLineageMarker;
+    config.synthesis_max_context_chars =
+        static_cast<int>(promptOf(computeOnlyRoomy).size());
+    const auto computeOnlyTight =
+        synthesize(engine, computeOnlyBrief, {"retrieve", "compute"});
+    expect(computeOnlyTight.success, "computation-only tight synthesis succeeds");
+    expect(promptOf(computeOnlyTight).find("The supplied figures are 3 and 30.")
+               != std::string::npos,
+           "computation-only tight path keeps retrieved evidence");
+    expect(computeOnlyTight.data.value("computations_delivery", "") == "full",
+           "computation-only tight path keeps full computation delivery");
+    expect(promptOf(computeOnlyTight).find(kProgressBrief) == std::string::npos,
+           "computation-only leftover does not spend computation bytes on the progress brief");
+    expect(promptOf(computeOnlyTight).find(kLineageMarker) == std::string::npos,
+           "computation-only leftover does not spend computation bytes on lineage");
+    expect(promptOf(computeOnlyTight) == promptOf(computeOnlyRoomy),
+           "computation-only exact-fit prompt stays identical when later sections cannot fit");
+    config.synthesis_max_context_chars = 8192;
+
+    // Combined fixture: computation records and intermediate conclusions both
+    // consume leftover before the progress brief and lineage.
+    Thoth::StepExecutionContext combined = dependent;
+    const auto combinedRoomy = synthesize(engine, combined, {"bridge"});
+    expect(combinedRoomy.success
+               && promptOf(combinedRoomy).find("[Verified computations") != std::string::npos
+               && promptOf(combinedRoomy).find(
+                      "[Prior Intermediate Conclusions — provisional / model-generated]")
+                      != std::string::npos,
+           "combined roomy prompt delivers computations and intermediate conclusions");
+    Thoth::StepExecutionContext combinedBrief = combined;
+    combinedBrief.in_episode_progress_brief = kProgressBrief;
+    combinedBrief.predecessor_lineage = kLineageMarker;
+    config.synthesis_max_context_chars = static_cast<int>(promptOf(combinedRoomy).size());
+    const auto combinedTight = synthesize(engine, combinedBrief, {"bridge"});
+    expect(combinedTight.success, "combined tight synthesis succeeds");
+    expect(promptOf(combinedTight).find("The supplied figures are 3 and 30.") != std::string::npos,
+           "combined tight path keeps retrieved evidence");
+    expect(combinedTight.data.value("computations_delivery", "") == "full",
+           "combined tight path keeps full computation delivery");
+    expect(combinedTight.data.value("intermediate_conclusions_delivery", "") == "full",
+           "combined tight path keeps full intermediate-conclusion delivery");
+    expect(promptOf(combinedTight).find("Use the dependent framework computation.")
+               != std::string::npos,
+           "combined tight path keeps the dependency conclusion");
+    expect(promptOf(combinedTight).find(kProgressBrief) == std::string::npos,
+           "combined leftover does not reuse computation bytes for the progress brief");
+    expect(promptOf(combinedTight).find(kLineageMarker) == std::string::npos,
+           "combined leftover does not reuse computation bytes for lineage");
+    expect(promptOf(combinedTight) == promptOf(combinedRoomy),
+           "combined exact-fit prompt stays identical when later sections cannot fit");
+    expect(promptOf(combinedTight).size() <= static_cast<std::size_t>(
+               config.synthesis_max_context_chars),
+           "combined exact-fit prompt stays within the configured context limit");
 
     std::filesystem::remove_all(root);
     if (g_failures != 0) {
