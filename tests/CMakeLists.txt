@@ -1156,3 +1156,21 @@ set_tests_properties(thoth-e3-harness-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 thoth_isolate_test(thoth-e3-harness-tests)
+
+# Bounded in-plan information-gap recovery. Default OFF. Mock inference only.
+add_executable(thoth-in-plan-information-gap-recovery-tests
+    in_plan_information_gap_recovery_tests.cpp)
+target_include_directories(thoth-in-plan-information-gap-recovery-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-in-plan-information-gap-recovery-tests PRIVATE
+    basic_agent Threads::Threads)
+add_test(NAME thoth-in-plan-information-gap-recovery-tests
+    COMMAND thoth-in-plan-information-gap-recovery-tests)
+set_tests_properties(thoth-in-plan-information-gap-recovery-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 180
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-in-plan-information-gap-recovery-tests)

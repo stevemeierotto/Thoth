@@ -1,8 +1,24 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-26 (EGAR Stage 3.1/3.2 extraction research series closed; further extraction deferred)
+Last updated: 2026-12-27 (default-OFF bounded in-plan information-gap recovery)
 
 
+
+## 2026-12-27 — Default-OFF bounded in-plan information-gap recovery
+
+**Status:** Committed and pushed: engine `basic_agent` `d2b9230` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, recovery tests, CMake registration, this entry). Production default remains **OFF**. **Not deployed.** No live inference, no production enablement. E3 remains paused; extraction research remains closed.
+
+**Behavior:** After a successful LLM commit, when `THOTH_IN_PLAN_INFORMATION_GAP_RECOVERY` / `enable_in_plan_information_gap_recovery` is ON and the controller is quiescent, one mid-episode-schema assessment may authorize a single append-only recovery on the same `plan_id`. Authorization requires an explicitly recognized unresolved state: parsed assessment, `goal_accomplished=="no"`, nonempty bounded `unresolved`, and `next_capability=="retrieval"`. `unclear`, `yes`, empty unresolved, other capabilities, and malformed assessments fail closed. The recovery query is the bounded unresolved text (400 chars), not synthesis text and not `query_from_depends_on`.
+
+**Mutation:** Completed steps stay `SUCCESS` with stored results. One recovery RETRIEVAL is appended, pending LLM consumers are rewired onto it, and a recovery LLM is appended only when no pending LLM remains. Persist of plan + working trajectory is atomic; persist failure rolls back and dispatches no recovery work. Recovery count is bounded to 1 per plan attempt and resets on Slice C / mechanical-reflection successors. In-plan recovery does not set `reflection_pending` or consume reflection budget.
+
+**Evidence packing:** Existing `synthesis_max_context_chars` is unchanged. Recovery consumers pack newly acquired recovery chunks first, then earlier retained chunks if budget remains. Tests distinguish retained step-result chunks from delivered `included_evidence` / prompt text.
+
+**When OFF:** Existing two-step and multi-LLM behavior, observational mid-episode checkpoint (including last-LLM skip), Slice C, mechanical scoring, and failure-triggered `revise_plan` are unchanged.
+
+**Verification:** `thoth-in-plan-information-gap-recovery-tests` plus mid-episode, Slice C, reflection recovery, episode recovery, synthesis-prompt, synthesis-computation, predecessor-lineage, and `thoth-core-tests` all passed. Mock / scripted inference only.
+
+**Final verification addendum (2026-12-27):** Three narrow repairs. (1) No-new-content-hash termination: when the recovery retrieval completes, the envelope records `recovery_added_new_content` by comparing recovery chunk SHA-256 hashes with earlier retrieval hashes. A recorded `false` blocks further consideration and recovery for that plan. (2) Attempt-reservation persistence: if persisting a reserved assessment attempt fails, the attempt count rolls back, `information_gap_persist_blocked_` is set, and no assessment call is issued. (3) Successor tests now assert handoff count `0` (second `PLAN_CREATED` plan metadata), bounded successor recovery (count `1`, terminal `COMPLETED`) for Slice C and mechanical-reflection successors. New controller tests cover context pressure (truncated retrieved context while both newly acquired and earlier content hashes are delivered recovery-first, and the duplicate retained on the original retrieval is not delivered), no-new-hash termination, and durable attempt bounds across resume, retry, and persistence failure. Affected suites passed: recovery (158 checks) + isolation reset, Slice C, mid-episode, reflection recovery, episode recovery, `thoth-core-tests`.
 
 ## 2026-12-26 — EGAR Stage 3.1/3.2 extraction research series closed
 
