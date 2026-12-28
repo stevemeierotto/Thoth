@@ -6,12 +6,16 @@
  * Licensed under the MIT License (see LICENSE in the project root)
  */
 
+#include "alp_sha256.h"
 #include "config.h"
 #include "experience_evaluation.h"
 #include "information_requirement.h"
+#include "json.hpp"
 #include "mid_episode_assessment.h"
 #include "trajectory.h"
+#include "utf8_text.h"
 
+#include <cstddef>
 #include <iostream>
 #include <string>
 
@@ -214,8 +218,284 @@ int main() {
         expect(prompt.find("do NOT restate") != std::string::npos
                    || prompt.find("do not restate") != std::string::npos,
                "prompt forbids restating goal");
+        expect(
+            prompt.find("This checkpoint does not authorize another attempt or change the plan.") !=
+                std::string::npos,
+            "assessment instructions unchanged");
         expect(prompt.find("outcome_quality") == std::string::npos, "prompt omits Stage 2 OQ");
         expect(prompt.find("requirement_id") == std::string::npos, "prompt omits IRREC ids");
+    }
+
+    auto makeTraj = [](const nlohmann::json& steps) {
+        return nlohmann::json{{"trajectory_id", "traj-pack"}, {"steps", steps}};
+    };
+
+    // Short body keeps all three protected sections and existing evidence fields.
+    {
+        const std::string kept = "retained-alpha-content";
+        const std::string held = "retained-but-undelivered";
+        const std::string keptSha = Thoth::sha256Hex(kept);
+        const std::string heldSha = Thoth::sha256Hex(held);
+        nlohmann::json steps = nlohmann::json::array({
+            {{"step_id", "ret-1"},
+             {"type", 1},
+             {"description", "retrieve"},
+             {"result",
+              {{"data",
+                {{"chunks", nlohmann::json::array(
+                                {{{"file", "/ws/evidence/alpha.txt"}, {"content", kept}},
+                                 {{"file", "/ws/evidence/held.txt"}, {"content", held}}})}}}}}},
+            {{"step_id", "llm-1"},
+             {"type", 2},
+             {"description", "synthesize"},
+             {"result",
+              {{"finish_reason", "stop"},
+               {"included_evidence", nlohmann::json::array({{{"source_step_id", "ret-1"},
+                                                             {"content_sha256", keptSha},
+                                                             {"file", "/ws/evidence/alpha.txt"},
+                                                             {"chunk_index", 0}}})},
+               {"data", {{"response", "Provisional conclusion from delivered alpha."}}}}}},
+        });
+        const std::string body =
+            Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps));
+        expect(body.size() <= Thoth::MidEpisodeAssessment::kDefaultPromptBodyChars,
+               "short body within 4096");
+        expect(body.find("[Retrieved Context]") != std::string::npos, "short: retrieved section");
+        expect(body.find("[Delivered Evidence]") != std::string::npos, "short: delivered section");
+        expect(body.find("[Prior Intermediate Conclusions]") != std::string::npos,
+               "short: conclusions section");
+        expect(body.find("alpha.txt") != std::string::npos, "short: retained filename");
+        expect(body.find(keptSha) != std::string::npos, "short: retained hash");
+        expect(body.find(kept) != std::string::npos, "short: retained content");
+        expect(body.find(heldSha) != std::string::npos,
+               "short: undelivered hash visible as retained");
+        expect(body.find("consumer_step=llm-1") != std::string::npos, "short: delivered consumer");
+        expect(body.find("source_step_id=ret-1") != std::string::npos, "short: delivered source");
+        const auto delivered_pos = body.find("[Delivered Evidence]");
+        const auto concl_pos = body.find("[Prior Intermediate Conclusions]");
+        expect(delivered_pos != std::string::npos && concl_pos != std::string::npos &&
+                   body.find(heldSha, delivered_pos) > concl_pos,
+               "short: undelivered hash absent from delivered list");
+        expect(body.find("Provisional conclusion from delivered alpha.") != std::string::npos,
+               "short: conclusion text");
+        expect(Thoth::Utf8::isWellFormed(body), "short: well-formed UTF-8");
+    }
+
+    // Long conclusions must not erase retrieved filenames/hashes or delivered refs.
+    {
+        const std::string content = "B22_RETAINED_EVIDENCE_TOKEN";
+        const std::string sha = Thoth::sha256Hex(content);
+        std::string longConclusion(5000, 'C');
+        nlohmann::json steps = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", 1},
+             {"result",
+              {{"data",
+                {{"chunks", nlohmann::json::array({{{"file", "/cells/b22_alarm_record.txt"},
+                                                    {"content", content}}})}}}}}},
+            {{"step_id", "analyze-findings"},
+             {"type", 2},
+             {"description", "analyze"},
+             {"result",
+              {{"finish_reason", "stop"},
+               {"included_evidence",
+                nlohmann::json::array({{{"source_step_id", "retrieve-context"},
+                                        {"content_sha256", sha},
+                                        {"file", "/cells/b22_alarm_record.txt"},
+                                        {"chunk_index", 0}}})},
+               {"data", {{"response", longConclusion}}}}}},
+        });
+        const std::string body =
+            Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps));
+        expect(body.size() <= Thoth::MidEpisodeAssessment::kDefaultPromptBodyChars,
+               "long-conclusion: body within 4096");
+        expect(body.find("b22_alarm_record.txt") != std::string::npos,
+               "long-conclusion: retained filename survives");
+        expect(body.find(sha) != std::string::npos, "long-conclusion: retained hash survives");
+        expect(body.find(content) != std::string::npos,
+               "long-conclusion: retained content not displaced");
+        expect(body.find("consumer_step=analyze-findings") != std::string::npos,
+               "long-conclusion: delivered ref survives");
+        expect(body.find("[Prior Intermediate Conclusions]") != std::string::npos,
+               "long-conclusion: conclusion section still present");
+        expect(body.find("[truncated section=prior_conclusions") != std::string::npos,
+               "long-conclusion: conclusion truncation marked");
+        expect(Thoth::Utf8::isWellFormed(body), "long-conclusion: well-formed UTF-8");
+    }
+
+    // Long retrieved content must not erase delivered refs or conclusions.
+    {
+        std::string longContent(5000, 'E');
+        const std::string sha = Thoth::sha256Hex(longContent);
+        const std::string conclusion = "SHORT_PROVISIONAL_CONCLUSION_TOKEN";
+        nlohmann::json steps = nlohmann::json::array({
+            {{"step_id", "ret-long"},
+             {"type", 1},
+             {"result",
+              {{"data",
+                {{"chunks", nlohmann::json::array({{{"file", "/ws/evidence/long.txt"},
+                                                    {"content", longContent}}})}}}}}},
+            {{"step_id", "llm-long"},
+             {"type", 2},
+             {"result",
+              {{"included_evidence", nlohmann::json::array({{{"source_step_id", "ret-long"},
+                                                             {"content_sha256", sha},
+                                                             {"file", "/ws/evidence/long.txt"},
+                                                             {"chunk_index", 0}}})},
+               {"data", {{"response", conclusion}}}}}},
+        });
+        const std::string body =
+            Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps));
+        expect(body.size() <= Thoth::MidEpisodeAssessment::kDefaultPromptBodyChars,
+               "long-evidence: body within 4096");
+        expect(body.find("long.txt") != std::string::npos, "long-evidence: filename kept");
+        expect(body.find(sha) != std::string::npos, "long-evidence: hash kept");
+        expect(body.find("[truncated section=retrieved_context") != std::string::npos ||
+                   body.find("[omitted section=retrieved_context]") != std::string::npos,
+               "long-evidence: content truncation or omission marked");
+        expect(body.find("consumer_step=llm-long") != std::string::npos,
+               "long-evidence: delivered ref survives");
+        expect(body.find(conclusion) != std::string::npos,
+               "long-evidence: conclusion not displaced");
+        expect(Thoth::Utf8::isWellFormed(body), "long-evidence: well-formed UTF-8");
+    }
+
+    // Unused allocation is redistributed to a section that still needs it.
+    {
+        const std::string tiny = "tiny";
+        const std::string sha = Thoth::sha256Hex(tiny);
+        std::string longContent(3000, 'R');
+        nlohmann::json steps = nlohmann::json::array({
+            {{"step_id", "ret-r"},
+             {"type", 1},
+             {"result",
+              {{"data",
+                {{"chunks", nlohmann::json::array(
+                                {{{"file", "redistribute.txt"}, {"content", longContent}}})}}}}}},
+            {{"step_id", "llm-r"},
+             {"type", 2},
+             {"result",
+              {{"included_evidence", nlohmann::json::array({{{"source_step_id", "ret-r"},
+                                                             {"content_sha256", sha},
+                                                             {"file", "redistribute.txt"},
+                                                             {"chunk_index", 0}}})},
+               {"data", {{"response", "short conclusion"}}}}}},
+        });
+        const std::string body =
+            Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps), 1200);
+        expect(body.size() <= 1200, "redistribute: body within budget");
+        expect(body.find("short conclusion") != std::string::npos,
+               "redistribute: short conclusion kept in full");
+        expect(body.find("consumer_step=llm-r") != std::string::npos,
+               "redistribute: delivered refs kept");
+        const std::string unlimited =
+            Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps), 0);
+        const auto unlimited_delivered = unlimited.find("[Delivered Evidence]");
+        const auto unlimited_conclusions = unlimited.find("[Prior Intermediate Conclusions]");
+        expect(unlimited_delivered != std::string::npos &&
+                   unlimited_conclusions != std::string::npos,
+               "redistribute: unlimited body has protected sections");
+        const std::size_t retrieved_demand = unlimited_delivered;
+        const std::size_t delivered_demand = unlimited_conclusions - unlimited_delivered;
+        const std::size_t conclusion_demand = unlimited.size() - unlimited_conclusions;
+        const std::size_t initial = 1200 / 3;
+        expect(retrieved_demand > initial, "redistribute: retrieved demand exceeds initial share");
+        expect(delivered_demand < initial, "redistribute: delivered demand leaves unused share");
+        expect(conclusion_demand < initial, "redistribute: conclusion demand leaves unused share");
+        const auto packed_delivered = body.find("[Delivered Evidence]");
+        expect(packed_delivered != std::string::npos, "redistribute: packed delivered section");
+        expect(packed_delivered > initial,
+               "redistribute: retrieved section grew beyond initial allocation");
+    }
+
+    // Evidence-only overflow keeps filenames/hashes and marks content truncation.
+    {
+        std::string c1(2500, 'A');
+        std::string c2(2500, 'B');
+        nlohmann::json steps = nlohmann::json::array({
+            {{"step_id", "ret-only"},
+             {"type", 1},
+             {"result",
+              {{"data",
+                {{"chunks", nlohmann::json::array({{{"file", "one.txt"}, {"content", c1}},
+                                                   {{"file", "two.txt"}, {"content", c2}}})}}}}}},
+        });
+        const std::string body =
+            Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps));
+        expect(body.size() <= Thoth::MidEpisodeAssessment::kDefaultPromptBodyChars,
+               "evidence-overflow: body within 4096");
+        expect(body.find("one.txt") != std::string::npos, "evidence-overflow: first filename");
+        expect(body.find("two.txt") != std::string::npos, "evidence-overflow: second filename");
+        expect(body.find(Thoth::sha256Hex(c1)) != std::string::npos,
+               "evidence-overflow: first hash");
+        expect(body.find(Thoth::sha256Hex(c2)) != std::string::npos,
+               "evidence-overflow: second hash");
+        expect(body.find("[truncated section=retrieved_context") != std::string::npos,
+               "evidence-overflow: content truncation marked");
+        expect(body.find("[Delivered Evidence]") != std::string::npos,
+               "evidence-overflow: delivered section still present");
+        expect(body.find("[Prior Intermediate Conclusions]") != std::string::npos,
+               "evidence-overflow: conclusion section still present");
+    }
+
+    // UTF-8 truncation must not split a multibyte sequence.
+    {
+        std::string content;
+        while (content.size() < 80)
+            content += "€";
+        const std::string sha = Thoth::sha256Hex(content);
+        std::string conclusion;
+        while (conclusion.size() < 200)
+            conclusion += "λ";
+        nlohmann::json steps = nlohmann::json::array({
+            {{"step_id", "ret-u"},
+             {"type", 1},
+             {"result",
+              {{"data",
+                {{"chunks",
+                  nlohmann::json::array({{{"file", "utf8.txt"}, {"content", content}}})}}}}}},
+            {{"step_id", "llm-u"},
+             {"type", 2},
+             {"result",
+              {{"included_evidence", nlohmann::json::array({{{"source_step_id", "ret-u"},
+                                                             {"content_sha256", sha},
+                                                             {"file", "utf8.txt"},
+                                                             {"chunk_index", 0}}})},
+               {"data", {{"response", conclusion}}}}}},
+        });
+        const std::string body =
+            Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps), 220);
+        expect(body.size() <= 220, "utf8: body within tight budget");
+        expect(Thoth::Utf8::isWellFormed(body), "utf8: packed body well-formed");
+        expect(body.find("[Retrieved Context]") != std::string::npos ||
+                   body.find("[omitted section=retrieved_context]") != std::string::npos ||
+                   body.find("[overflow budget=") != std::string::npos,
+               "utf8: retrieved section present or explicitly omitted");
+    }
+
+    // Metadata overflow is explicit and stays within budget.
+    {
+        nlohmann::json steps = nlohmann::json::array({
+            {{"step_id", "ret-o"},
+             {"type", 1},
+             {"result",
+              {{"data",
+                {{"chunks", nlohmann::json::array({{{"file", "overflow.txt"},
+                                                    {"content", "overflow-content"}}})}}}}}},
+            {{"step_id", "llm-o"},
+             {"type", 2},
+             {"result", {{"data", {{"response", "overflow-conclusion"}}}}}},
+        });
+        const std::string body =
+            Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps), 24);
+        expect(body.size() <= 24, "overflow: stays within tiny budget");
+        expect(Thoth::Utf8::isWellFormed(body), "overflow: well-formed");
+        expect(body.find("[overflow budget=24]") != std::string::npos,
+               "overflow: compact recognizable marker fits tested budget");
+        const std::string tiny =
+            Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps), 8);
+        expect(tiny.size() <= 8, "overflow: extremely small budget stays bounded");
+        expect(Thoth::Utf8::isWellFormed(tiny), "overflow: extremely small budget well-formed");
     }
 
     if (g_failures > 0) {

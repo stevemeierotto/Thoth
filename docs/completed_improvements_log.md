@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-27 (default-OFF bounded in-plan information-gap recovery)
+Last updated: 2026-12-28 (assessment observability and protected context packing)
 
 
+
+## 2026-12-28 — Assessment observability and protected context packing
+
+**Status:** Committed and pushed: engine `basic_agent` `8ccfa1a` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, capture/packing tests, this entry). Assessment instructions, recovery authorization, attempt bounds, budgets, call counts, and observation-only mid-episode behavior are unchanged. Recovery, mid-episode checkpoint, and `THOTH_EXPERIMENTAL_PROMPT_CAPTURE` remain default **OFF**. **Not deployed.** No live inference, no production enablement. E3 remains paused; extraction research remains closed.
+
+**Observability:** Reuses the existing opt-in experimental capture path. `mid_episode_assess` and `information_gap_assess` now write the pre-call prompt line with the existing `EXPERIMENTAL_PROMPT_CAPTURE` schema. After `generateCall` returns, a distinct `EXPERIMENTAL_RESPONSE_CAPTURE` line stores the raw assessment response, hashes, `ok`, `finish_reason`, and optional `error`, joined by `generation_id`. Plan/synthesis/eval capture remains prompt-only. Assessment text is not written to `generation_calls.jsonl`. Existing prompt-line readers remain compatible.
+
+**Packing:** `buildCompactTrajectoryBody` no longer concatenates steps and keeps the tail. Inside the existing 4096-character budget it packs `[Retrieved Context]`, `[Delivered Evidence]` from existing trajectory `included_evidence` records, and `[Prior Intermediate Conclusions]`. Unused allocation is redistributed. Retrieved overflow keeps filenames and hashes before content. Truncation and omission are marked. UTF-8 truncation uses `Utf8::truncatePrefix`. Metadata overflow emits a compact `[overflow budget=N]` marker and stays within budget, including extremely small budgets. No new evidence schema.
+
+**Verification:** After the packing-oracle and overflow-marker repair, `thoth-experimental-prompt-capture-tests`, `thoth-mid-episode-assessment-tests`, `thoth-in-plan-information-gap-recovery-tests`, and `thoth-egar-stage2-slice-c-tests` passed. Existing CV, Stage 2 mechanical-audit, IR synthesis, and Slice C capture readers still accept mixed prompt/response JSONL. Mock / scripted inference only. clang-format 21.1.6 was applied only to newly introduced lines; token streams were unchanged.
+
+**Limits:** Capture remains opt-in, so default production runs still have no assessment prompt/response log. Packing changes what an enabled assessor sees; live recognition was not remeasured. The 4096-character body budget and 512-token assessment ceiling are unchanged. Instruction text, including “This checkpoint does not authorize another attempt or change the plan,” is unchanged.
 
 ## 2026-12-27 — Default-OFF bounded in-plan information-gap recovery
 

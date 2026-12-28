@@ -188,12 +188,217 @@ void testRevisionCaptured() {
     expect(lines.size() == 1 && lines[0]["prompt"] == prompt, "rev: revision captured");
 }
 
+void testDefaultOffAssessmentNoFile() {
+    EnvGuard env("assess-off");
+    Config config;
+    LLMInterface llm(LLMBackend::Ollama, &config);
+    Thoth::RobustnessMockResponses::push("{\"goal_accomplished\":\"yes\"}");
+    Thoth::GenerationCallContext ctx;
+    ctx.call_type = "information_gap_assess";
+    ctx.plan_id = "p-off";
+    auto outcome = llm.generateCall("ASSESS_PROMPT_OFF", -1, {}, ctx);
+    expect(outcome.ok, "assess-off: mock generateCall ok");
+    expect(!fs::exists(capturePath(env)), "assess-off: no capture file when unset");
+}
+
+void testAssessmentPromptAndResponseCaptured() {
+    EnvGuard env("assess-on");
+    setenv("THOTH_EXPERIMENTAL_PROMPT_CAPTURE", "1", 1);
+    Config config;
+    LLMInterface llm(LLMBackend::Ollama, &config);
+
+    const std::string midPrompt = "MID_EPISODE_ASSESS_PROMPT_EEE";
+    const std::string gapPrompt = "INFORMATION_GAP_ASSESS_PROMPT_FFF";
+    const std::string midResponse = "{\"discovered\":\"mid\",\"goal_accomplished\":\"unclear\"}";
+    const std::string gapResponse = "{\"discovered\":\"gap\",\"goal_accomplished\":\"no\"}";
+
+    Thoth::RobustnessMockResponses::push(midResponse, "stop");
+    Thoth::RobustnessMockResponses::push(gapResponse, "stop");
+
+    std::string midId;
+    std::string gapId;
+    {
+        Thoth::GenerationCallContext ctx;
+        ctx.call_type = "mid_episode_assess";
+        ctx.session_id = "s-assess";
+        ctx.plan_id = "plan-assess";
+        ctx.task_id = "task-assess";
+        ctx.attempt = 1;
+        auto o = llm.generateCall(midPrompt, -1, {}, ctx);
+        expect(o.ok && !o.generation_id.empty(), "assess-on: mid_episode_assess generateCall");
+        expect(o.text == midResponse, "assess-on: mid raw response unchanged");
+        midId = o.generation_id;
+    }
+    {
+        Thoth::GenerationCallContext ctx;
+        ctx.call_type = "information_gap_assess";
+        ctx.session_id = "s-assess";
+        ctx.plan_id = "plan-assess";
+        ctx.attempt = 1;
+        auto o = llm.generateCall(gapPrompt, -1, {}, ctx);
+        expect(o.ok && !o.generation_id.empty(), "assess-on: information_gap_assess generateCall");
+        expect(o.text == gapResponse, "assess-on: gap raw response unchanged");
+        gapId = o.generation_id;
+    }
+
+    auto lines = readLines(capturePath(env));
+    expect(lines.size() == 4, "assess-on: prompt+response for each assessment call");
+    if (lines.size() != 4)
+        return;
+
+    expect(lines[0]["event"] == "EXPERIMENTAL_PROMPT_CAPTURE", "assess-on: line0 prompt event");
+    expect(lines[0]["call_type"] == "mid_episode_assess", "assess-on: line0 call_type");
+    expect(lines[0]["prompt"] == midPrompt, "assess-on: line0 prompt exact");
+    expect(lines[0]["prompt_sha256"] == Thoth::sha256Hex(midPrompt), "assess-on: line0 prompt sha");
+    expect(lines[0]["generation_id"] == midId, "assess-on: line0 generation_id");
+    expect(lines[0].contains("prompt"), "assess-on: prompt readers still see prompt");
+
+    expect(lines[1]["event"] == "EXPERIMENTAL_RESPONSE_CAPTURE",
+           "assess-on: line1 response event distinct");
+    expect(lines[1]["call_type"] == "mid_episode_assess", "assess-on: line1 call_type");
+    expect(lines[1]["generation_id"] == midId, "assess-on: response joins on generation_id");
+    expect(lines[1]["response"] == midResponse, "assess-on: raw mid response exact");
+    expect(lines[1]["response_sha256"] == Thoth::sha256Hex(midResponse),
+           "assess-on: mid response sha");
+    expect(lines[1]["prompt_sha256"] == Thoth::sha256Hex(midPrompt),
+           "assess-on: response line keeps prompt sha join");
+    expect(!lines[1].contains("prompt"), "assess-on: response line omits prompt field");
+    expect(lines[1]["ok"] == true, "assess-on: mid ok");
+    expect(lines[1]["finish_reason"] == "stop", "assess-on: mid finish_reason");
+
+    expect(lines[2]["event"] == "EXPERIMENTAL_PROMPT_CAPTURE" &&
+               lines[2]["call_type"] == "information_gap_assess" && lines[2]["prompt"] == gapPrompt,
+           "assess-on: gap prompt exact");
+    expect(lines[3]["event"] == "EXPERIMENTAL_RESPONSE_CAPTURE" &&
+               lines[3]["generation_id"] == gapId && lines[3]["response"] == gapResponse,
+           "assess-on: gap raw response exact");
+
+    // Existing prompt-line readers that require event+prompt still succeed.
+    int prompt_rows = 0;
+    for (const auto& line : lines) {
+        if (line.value("event", "") == "EXPERIMENTAL_PROMPT_CAPTURE" && line.contains("prompt") &&
+            line.contains("prompt_sha256")) {
+            ++prompt_rows;
+        }
+    }
+    expect(prompt_rows == 2, "assess-on: two backward-compatible prompt rows");
+}
+
+bool existingPromptReaderAccepts(const nlohmann::json& row) {
+    // Mirrors CV / Slice C / synthesis harvest readers: prompt rows keep
+    // event=EXPERIMENTAL_PROMPT_CAPTURE and a prompt field. Response rows must
+    // not be required to carry prompt text.
+    if (row.value("event", "") != "EXPERIMENTAL_PROMPT_CAPTURE") {
+        return false;
+    }
+    return row.contains("prompt") && row.contains("prompt_sha256") && row["prompt"].is_string() &&
+           row["prompt_sha256"].is_string();
+}
+
+void testExistingReadersHandleResponseRecords() {
+    EnvGuard env("readers");
+    setenv("THOTH_EXPERIMENTAL_PROMPT_CAPTURE", "1", 1);
+    Config config;
+    LLMInterface llm(LLMBackend::Ollama, &config);
+
+    Thoth::RobustnessMockResponses::push("plan-ok");
+    Thoth::RobustnessMockResponses::push("synth-ok");
+    Thoth::RobustnessMockResponses::push("{\"goal_accomplished\":\"no\"}", "stop");
+
+    const std::string planPrompt = "READER_PLAN_PROMPT";
+    const std::string synthPrompt = "READER_SYNTH_PROMPT [Verified computations]";
+    const std::string assessPrompt = "READER_ASSESS_PROMPT";
+    {
+        Thoth::GenerationCallContext ctx;
+        ctx.call_type = "plan";
+        ctx.reflection = true;
+        llm.generateCall(planPrompt, -1, {}, ctx);
+    }
+    {
+        Thoth::GenerationCallContext ctx;
+        ctx.call_type = "synthesis";
+        llm.generateCall(synthPrompt, -1, {}, ctx);
+    }
+    {
+        Thoth::GenerationCallContext ctx;
+        ctx.call_type = "information_gap_assess";
+        llm.generateCall(assessPrompt, -1, {}, ctx);
+    }
+
+    auto lines = readLines(capturePath(env));
+    expect(lines.size() == 4, "readers: plan + synthesis prompt rows plus assessment pair");
+    if (lines.size() != 4)
+        return;
+
+    int cv_prompt_hits = 0;
+    int slice_c_plan_prompts = 0;
+    int synthesis_prompt_rows = 0;
+    int response_rows = 0;
+    bool response_broke_prompt_reader = false;
+    for (const auto& row : lines) {
+        if (row.value("event", "") == "EXPERIMENTAL_RESPONSE_CAPTURE") {
+            ++response_rows;
+            if (existingPromptReaderAccepts(row) || row.contains("prompt")) {
+                response_broke_prompt_reader = true;
+            }
+            continue;
+        }
+        if (existingPromptReaderAccepts(row) &&
+            (row.value("call_type", "") == "plan" || row.value("call_type", "") == "synthesis" ||
+             row.value("call_type", "") == "information_gap_assess")) {
+            ++cv_prompt_hits;
+        }
+        if (row.value("call_type", "") == "plan" && row.value("reflection", false)) {
+            const std::string prompt = row.value("prompt", "");
+            if (prompt == planPrompt)
+                ++slice_c_plan_prompts;
+        }
+        if (row.value("call_type", "") == "synthesis") {
+            const std::string prompt = row.value("prompt", "");
+            if (prompt.find("[Verified computations]") != std::string::npos) {
+                ++synthesis_prompt_rows;
+            }
+        }
+    }
+    expect(response_rows == 1, "readers: one assessment response row present");
+    expect(!response_broke_prompt_reader, "readers: response row is not treated as a prompt row");
+    expect(cv_prompt_hits == 3, "readers: CV-style prompt predicate still finds prompt rows");
+    expect(slice_c_plan_prompts == 1, "readers: Slice C plan/reflection prompt still readable");
+    expect(synthesis_prompt_rows == 1, "readers: synthesis prompt delivery still readable");
+}
+
+void testAssessmentFailureResponseCaptured() {
+    EnvGuard env("assess-fail");
+    setenv("THOTH_EXPERIMENTAL_PROMPT_CAPTURE", "1", 1);
+    Config config;
+    LLMInterface llm(LLMBackend::Ollama, &config);
+    Thoth::RobustnessMockResponses::pushFailure("assess-provider-down");
+    Thoth::GenerationCallContext ctx;
+    ctx.call_type = "information_gap_assess";
+    ctx.plan_id = "p-fail";
+    auto o = llm.generateCall("ASSESS_FAIL_PROMPT", -1, {}, ctx);
+    expect(!o.ok, "assess-fail: generateCall not ok");
+    auto lines = readLines(capturePath(env));
+    expect(lines.size() == 2, "assess-fail: prompt and response lines");
+    if (lines.size() != 2)
+        return;
+    expect(lines[0]["prompt"] == "ASSESS_FAIL_PROMPT", "assess-fail: prompt exact");
+    expect(lines[1]["event"] == "EXPERIMENTAL_RESPONSE_CAPTURE", "assess-fail: response event");
+    expect(lines[1]["ok"] == false, "assess-fail: ok false");
+    expect(lines[1].value("error", "").find("assess-provider-down") != std::string::npos,
+           "assess-fail: error recorded");
+}
+
 }  // namespace
 
 int main() {
     testDefaultOffNoFile();
     testCapturePlanSynthesisEval();
     testRevisionCaptured();
+    testDefaultOffAssessmentNoFile();
+    testAssessmentPromptAndResponseCaptured();
+    testExistingReadersHandleResponseRecords();
+    testAssessmentFailureResponseCaptured();
     if (g_failures > 0) {
         std::cerr << g_failures << " experimental prompt capture assertion(s) failed\n";
         return 1;
