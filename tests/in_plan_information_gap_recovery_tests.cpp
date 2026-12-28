@@ -483,6 +483,57 @@ void testDefaultOffAndAuthorization() {
            "unresolved query bounded to 400 chars");
 }
 
+void testInformationGapInstructionSeparation() {
+    const std::string goal = "Original goal text";
+    const std::string body = "- step_id=s1 response=hello\n";
+    const std::string checkpoint = Thoth::MidEpisodeAssessment::buildCheckpointPrompt(goal, body);
+    const std::string gap =
+        Thoth::MidEpisodeAssessment::buildInformationGapAssessPrompt(goal, body);
+
+    expect(checkpoint != gap, "information-gap prompt differs from checkpoint prompt");
+    expect(gap.find("This checkpoint does not authorize another attempt or change the plan.") !=
+               std::string::npos,
+           "information-gap prompt keeps observation-only sentence");
+    expect(gap.find("{\"discovered\":\"string\",\"goal_accomplished\":\"yes|no|unclear\","
+                    "\"unresolved\":\"string\",\"next_if_any\":\"string\","
+                    "\"next_capability\":\"retrieval|llm|tool|external|none\","
+                    "\"next_tool\":\"string\"}") != std::string::npos,
+           "information-gap prompt keeps existing JSON schema");
+    expect(gap.find("satisfaction of the supplied objective") != std::string::npos,
+           "information-gap prompt clarifies objective satisfaction");
+    expect(gap.find("yes when satisfied, no when not yet satisfied, and unclear when "
+                    "satisfaction itself cannot be assessed.") != std::string::npos,
+           "information-gap prompt clarifies yes/no/unclear");
+    expect(gap.find("Recommend retrieval when required information is missing from retrieved "
+                    "evidence and additional corpus retrieval could reasonably resolve it.") !=
+               std::string::npos,
+           "information-gap prompt recommends retrieval for missing retrieved evidence");
+    expect(gap.find("Do not recommend further retrieval when existing evidence establishes "
+                    "that the requested fact cannot be determined.") != std::string::npos,
+           "information-gap prompt blocks retrieval when the fact cannot be determined");
+    expect(gap.find("Do not invent tools.") != std::string::npos,
+           "information-gap prompt forbids invented tools");
+    expect(checkpoint.find("satisfaction of the supplied objective") == std::string::npos,
+           "checkpoint prompt does not receive information-gap accomplishment clarification");
+    expect(checkpoint.find("Do not invent tools.") == std::string::npos,
+           "checkpoint prompt does not receive information-gap tool clarification");
+    expect(gap.find(body) != std::string::npos, "information-gap prompt keeps packed body");
+    expect(gap.find("B22") == std::string::npos && gap.find("Aurora") == std::string::npos &&
+               gap.find("Rack 12") == std::string::npos,
+           "information-gap prompt stays independent of experimental cases");
+
+    expect(!Thoth::InformationGapRecovery::authorize(
+                Thoth::MidEpisodeAssessment::parseModelResponse(
+                    assessJson("unclear", "missing-gap-requirement", "retrieval")))
+                .authorized,
+           "clarified instructions leave unclear+retrieval fail-closed");
+    expect(Thoth::InformationGapRecovery::authorize(
+               Thoth::MidEpisodeAssessment::parseModelResponse(
+                   assessJson("no", "missing-gap-requirement", "retrieval")))
+               .authorized,
+           "clarified instructions leave explicit unresolved retrieval authorized");
+}
+
 void testMutationIntegrityAndBound() {
     Plan plan = twoStepPlan("p-mut");
     plan.steps[0].status = StepStatus::SUCCESS;
@@ -1492,6 +1543,7 @@ void testFailureRevisionUnchangedWhenRecoveryOff() {
 
 int main() {
     testDefaultOffAndAuthorization();
+    testInformationGapInstructionSeparation();
     testMutationIntegrityAndBound();
     testRecoveryFirstPackingAndBudgets();
     testDefaultOffController();

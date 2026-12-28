@@ -224,6 +224,32 @@ int main() {
             "assessment instructions unchanged");
         expect(prompt.find("outcome_quality") == std::string::npos, "prompt omits Stage 2 OQ");
         expect(prompt.find("requirement_id") == std::string::npos, "prompt omits IRREC ids");
+        const std::string expected =
+            "You are recording a provisional mid-episode reasoning checkpoint for Thoth.\n"
+            "The original goal is supplied below — do NOT restate or rewrite it.\n"
+            "Answer from the episode evidence only. Be concise.\n"
+            "This checkpoint does not authorize another attempt or change the plan.\n"
+            "Respond with JSON ONLY:\n"
+            "{\"discovered\":\"string\",\"goal_accomplished\":\"yes|no|unclear\","
+            "\"unresolved\":\"string\",\"next_if_any\":\"string\","
+            "\"next_capability\":\"retrieval|llm|tool|external|none\",\"next_tool\":\"string\"}\n"
+            "Rules:\n"
+            "- discovered: what has been learned or retrieved so far (may be empty).\n"
+            "- goal_accomplished: whether the supplied goal is already satisfied.\n"
+            "- unresolved: remaining information gap (empty if accomplished).\n"
+            "- next_if_any: what should happen next, if anything (empty if none).\n"
+            "- next_capability: closed identifier; empty string allowed if none.\n"
+            "- next_tool: registered tool name only when next_capability is tool; else empty.\n"
+            "Do not invent verification. Do not emit rationale/confidence/metadata fields.\n\n"
+            "[Goal — supplied; do not restate]\n"
+            "Original goal text\n\n"
+            "[Episode so far]\n"
+            "- step_id=s1 response=hello\n\n";
+        expect(prompt == expected, "checkpoint prompt byte-for-byte unchanged");
+        expect(prompt.find("satisfaction of the supplied objective") == std::string::npos,
+               "checkpoint prompt omits information-gap accomplishment clarification");
+        expect(prompt.find("Do not invent tools.") == std::string::npos,
+               "checkpoint prompt omits information-gap tool clarification");
     }
 
     auto makeTraj = [](const nlohmann::json& steps) {

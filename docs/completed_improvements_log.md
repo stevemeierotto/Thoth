@@ -1,8 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-28 (assessment observability and protected context packing)
+Last updated: 2026-12-28 (information-gap assessment instruction refinement)
 
 
+
+## 2026-12-28 — Information-gap assessment instruction refinement
+
+**Status:** Committed and pushed: engine `basic_agent` `8e035b5` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, instruction-separation tests, this entry). Recovery, mid-episode checkpoint, and `THOTH_EXPERIMENTAL_PROMPT_CAPTURE` remain default **OFF**. **Not deployed.** No live inference, no production enablement. E3 remains paused; extraction research remains closed.
+
+**Change:** `information_gap_assess` now uses `buildInformationGapAssessPrompt`, which shares `buildAssessmentPrompt` with the observation-only checkpoint builder and substitutes clarified rules. `goal_accomplished` describes satisfaction of the supplied objective: `yes` when satisfied, `no` when not yet satisfied, and `unclear` when satisfaction itself cannot be assessed. Capability selection recommends retrieval when required information is missing from retrieved evidence and additional corpus retrieval could reasonably resolve it, and withholds further retrieval when existing evidence establishes that the requested fact cannot be determined. Tools must not be invented. The checkpoint builder still emits the previous observation-only prompt byte-for-byte, including “This checkpoint does not authorize another attempt or change the plan.” JSON schema, fail-closed authorization, protected packing, 4096-character body budget, 512-token assessment ceiling, attempt bounds, call counts, and opt-in capture are unchanged.
+
+**Verification:** `thoth-mid-episode-assessment-tests` (103), `thoth-in-plan-information-gap-recovery-tests` (172), `thoth-experimental-prompt-capture-tests` (58), and `thoth-egar-stage2-slice-c-tests` (126) passed. Mock / scripted inference only. Checkpoint dump for the frozen fixture remained SHA-256 `0699a76fb1e760f4012a83e7ebf72b67b2338399b3c04aa1b0e6f99da53b4c73` (1084 bytes). clang-format 21.1.6 was applied only to newly introduced lines. Host `agent_workspace/memory.db` remained `258bd2a416a60c8495a6e66156a889c54e77062edd0894166b8817f7315f9f1e`.
+
+**Limits:** Live 7B recognition of the clarified instructions was not measured. `unclear` remains legal JSON and still fails closed. Authorization still requires parsed `goal_accomplished=="no"`, nonempty unresolved, and `next_capability=="retrieval"`. The 4096-character packing budget can still truncate long episode bodies. Sealed packing-replication results remain historical.
 
 ## 2026-12-28 — Assessment observability and protected context packing
 
