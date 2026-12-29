@@ -1,8 +1,33 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-29 (trajectory embedding isolation between goals)
+Last updated: 2026-12-29 (cross-plan step result isolation)
 
 
+
+## 2026-12-29 — Cross-plan step result isolation
+
+**Status:** Committed locally: engine `basic_agent` `adb5efe` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, CMake registration, this entry, documentation). **Not pushed, not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`, `src/robustness_cases.cpp` (C5-09). Parent files: `tests/cross_plan_result_isolation_tests.cpp`, its `tests/CMakeLists.txt` block, this entry and `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
+
+**Defect (reproduced):** Step results are matched to a plan by `step_id` alone, and independent plans share step IDs. All 96 plans saved in the local workspace use `retrieve-context` and `synthesize`. A new goal started while the previous one was still answering, even after an abort, could finish `COMPLETED` with the previous goal's answer, accepted before its own retrieval began. The wrong answer was stored in its trajectory. Running tools leaked the same way and the new plan's tool never ran. Resuming a different plan on a live controller also took the old plan's prefetched evidence.
+
+**Change:** `execute_goal`, and `resume_from_plan` when the plan is not the one already held, now detach running steps and prefetches into a retired list and clear the prefetch cache. Retired results are discarded when they finish and never reach step matching. The destructor waits for them outside the lock. Resuming a different plan also resets the session token counter, which would otherwise add the old plan's tokens to the resumed plan's totals.
+
+**Unchanged:** resume of the held plan keeps its running step and prefetch. Plan revision and reflection, assessment and continuation successors behave as before.
+
+**Coverage of asynchronous producers:** running steps, running prefetches and the prefetch cache are the only asynchronous results matched to plan steps. The execution loop is joined before a plan is swapped, and idle discovery writes only its own claims.
+
+**Verification (2026-12-29, mock inference only; no network, read-only checkout except `build/debug`, private `/tmp`; tests labelled `live` excluded):**
+- `thoth-cross-plan-result-isolation-tests`: 107 checks passed, and the test passed six consecutive runs. Covers running tools and answers, with success and late failure, and finished and running prefetches, across a new goal, abort then new goal, and resume of another plan. Also covers an interrupted step, return to a retired plan, same-plan resume, stored trajectories, token totals and shutdown.
+- C5-09 now gives both goals the same step ID and requires the second goal to keep its own result.
+- Negative control: with the pre-change controller the same test passes 55 checks and fails 52, and C5-09 fails. The same-plan resume checks pass in both builds.
+- Full debug build succeeded. Focused suites: **50/50**. Offline `ctest -L '^pr$' -LE live`: **151/151**. Both count isolation resets; the PR set also includes the separately uncommitted `copied_index` test. A line-wrap change to C5-09 followed; the new test and `robustness-suite` were rebuilt and passed again.
+- clang-format 21.1.6 reports no other changes needed on the introduced and modified lines.
+
+**Remaining side effects:** Retired work is not cancelled. A tool that was already running still completes its external effects and still counts in global tool statistics. Tools run one at a time and the LLM lock is held for each request, so a new goal can still wait for old work, as it could before. If a retired step makes its LLM call after the token reset, those tokens count toward the new plan.
+
+**Not fixed (see `improvements.md`, "Embedding information architecture"):** a parallel step's old result can be accepted after a plan revision, and a leftover prefetch can be consumed by a reflection successor. Both were reproduced.
+
+**Limits:** Whether past runs or the Docker database contain mixed results was not checked. ASan/TSan builds were not run.
 
 ## 2026-12-29 — Trajectory embedding (T) isolation between goals
 

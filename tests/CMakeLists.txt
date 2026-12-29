@@ -526,6 +526,20 @@ set_tests_properties(thoth-trajectory-goal-isolation-tests PROPERTIES
 )
 thoth_isolate_test(thoth-trajectory-goal-isolation-tests)
 
+add_executable(thoth-cross-plan-result-isolation-tests cross_plan_result_isolation_tests.cpp)
+target_include_directories(thoth-cross-plan-result-isolation-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-cross-plan-result-isolation-tests PRIVATE basic_agent sqlite3 Threads::Threads)
+add_test(NAME thoth-cross-plan-result-isolation-tests COMMAND thoth-cross-plan-result-isolation-tests)
+set_tests_properties(thoth-cross-plan-result-isolation-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 120
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-cross-plan-result-isolation-tests)
+
 # Opt-in Stage 2A offline applicability evaluation (not registered with CTest).
 add_executable(thoth-egar-applicability-2a-eval egar_applicability_2a_eval.cpp)
 target_include_directories(thoth-egar-applicability-2a-eval PRIVATE
