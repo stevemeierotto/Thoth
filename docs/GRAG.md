@@ -27,7 +27,7 @@ GRAG (Goal-Relative Adaptive Graph Retrieval) is Thoth's directional cognition l
 
 ### 2.1 The Retrieval Loop (intent)
 1.  **Goal (G):** Structured JSON representation of the user objective.
-2.  **Current State (C):** Structured JSON representation of the plan progress, recomputed after every successful step.
+2.  **Current State (C):** Structured JSON representation of the plan progress, checked after every successful step and re-embedded when its text changes or no accepted vector is held.
 3.  **Direction (D):** The raw difference vector $D = G - C$.
 4.  **Adaptive Blend ($\alpha$):** Dynamically adjusts retrieval focus based on proximity to the goal.
 
@@ -110,7 +110,7 @@ Lifecycle of $w_t$: compiled default → optional workspace `retrieval_config.js
 }
 ```
 
-**Implemented production builders:** Progress fields are hard-coded `"none"` (present since structured-state introduction). Update hooks re-embed after successful steps, but cognitive content does not change. Populated production C was **deferred** after the 2026-11-28 C-direction pilot closeout ([`c_direction_pilot_v1/RESEARCH_CLOSEOUT_2026-11-28.md`](c_direction_pilot_v1/RESEARCH_CLOSEOUT_2026-11-28.md)).
+**Implemented production builders:** Progress fields are hard-coded `"none"` (present since structured-state introduction). Successful steps check C but embed it again only when its text changed or no accepted vector is held (2026-12-29), so an unchanged goal normally embeds C once. Populated production C was **deferred** after the 2026-11-28 C-direction pilot closeout ([`c_direction_pilot_v1/RESEARCH_CLOSEOUT_2026-11-28.md`](c_direction_pilot_v1/RESEARCH_CLOSEOUT_2026-11-28.md)).
 
 ---
 
@@ -210,6 +210,27 @@ Investigation baseline: commit `ea854ebd` (IEGR research harness) + P0 host `w_t
 - Progress content exists elsewhere in the engine (plan steps, trajectory, briefs) but is **not wired** into the C embed payload.
 - 2026-11-28 closeout: do not implement populated production C this cycle (pilot discouraging).
 - Research harnesses that force zero C also yield α=1 by construction — harness init, not proof of production stub semantics.
+- 2026-12-29: unchanged C text is no longer re-embedded after each step. If progress fields are ever populated, the changed text triggers a refresh with no further change to the lifecycle.
+
+#### 8.3.1 Finding for future research: placeholder C is not neutral (2026-12-29)
+
+**Status:** Recorded only. No scoring change was made and none is proposed. Any follow-up needs a new protocol and an owner decision, as the 2026-11-28 closeout requires.
+
+**Measured** from archived pilot Nomic vectors (`c_direction_pilot_v1/cache/`), without new inference, using the production G text and the placeholder C text for the 8 pilot goals:
+
+| Quantity | Range over 8 goals |
+|---|---|
+| \|G − C\| | 0.464 – 0.566 (α = 1.00 for all 8; saturation threshold is 0.3) |
+| cos(D, G), G as the production JSON text | 0.232 – 0.283 (always \|D\|/2; see below) |
+| cos(D, plain goal text), same goal without JSON | 0.084 – 0.155 |
+
+**The two cosine ranges are different quantities.** They use the same D but compare it with different goal vectors. The first is not independent evidence: G and C are unit vectors, so $\cos(D, G) = |D|/2$ for any C, populated or not. It restates the distance between G and C and says nothing about what C contains. The second is a separate measurement, and it is the one that shows how little D resembles the goal as a user would write it.
+
+With an empty C, $D = G$. With the placeholder C, $D$ is a residual that only weakly resembles the plain goal, while α = 1 gives the dense query vector zero weight. Opt-in `goal_directed` ranking therefore leans on that residual rather than on the goal itself.
+
+**Inferred, not measured:** the residual probably reflects the difference in JSON structure between the G and C texts more than any plan progress.
+
+**Not known:** the effect on ranking quality, and whether empty C, placeholder C or populated C ranks better. Eight goals from one embedding model is a small sample. The default dense mode does not use D and is unaffected.
 
 ### 8.4 Production TF-IDF versus research indexing
 

@@ -487,8 +487,9 @@ void testGoalLifecycle(const fs::path& ws) {
         expect(plan.status == PlanStatus::COMPLETED && plan.steps.size() == 3,
                name + ": three-step plan completed");
         const std::string sequence = rig.log.sequence();
-        // G structured goal, R raw goal, GC goal+state batch, Q retrieval query, C state.
-        expect(sequence == "G R GC Q C C C", name + ": embed sequence is " + sequence);
+        // G structured goal, R raw goal, GC goal+state batch, Q retrieval query. Steps do
+        // not re-embed the unchanged state (cognitive_state_embed_reuse_tests).
+        expect(sequence == "G R GC Q", name + ": embed sequence is " + sequence);
         const auto trajectory = rig.memory->loadTrajectory("traj-" + plan.plan_id);
         const nlohmann::json structured = {
             {"schema_version", 2}, {"type", "goal"}, {"content", kGoal}};

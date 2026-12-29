@@ -62,7 +62,7 @@ One complete goal execution cycle follows this path:
 
 1.  **Goal Ingestion:** User submits objective; `StrategyEngine` retrieves relevant historical strategy hints.
 2.  **Dynamic Planning:** `IPlanner` generates a variable-length plan tailored to the goal.
-3.  **State Evaluation:** Before each step, the controller updates the current state embedding **C** and calculates direction **D = G - C**.
+3.  **State Evaluation:** The controller embeds the current state **C** with the goal at plan start and on resume. After each successful step it refreshes **C** only if the state text changed or no accepted vector is held. Opt-in GRAG retrieval calculates direction **D = G - C**; the default dense mode does not use it. The progress fields in **C** are still placeholders (`GRAG.md` §8.3).
 4.  **Directional Retrieval:** GRAG retrieves context using the blend of Query, Direction, and Trajectory.
 5.  **Execution:** `WorkflowEngine` dispatches the step to the appropriate mode/subsystem.
 6.  **Observation & Learning:** The result is analyzed; `TrajectoryBuilder` updates the semantic context; the loop repeats or triggers a **Plan Revision** if the goal direction shifts.

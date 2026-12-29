@@ -1,8 +1,34 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-29 (planner raw-goal embedding reuse)
+Last updated: 2026-12-29 (cognitive-state embedding reuse)
 
 
+
+## 2026-12-29 — Cognitive-state (C) embedding reuse across steps
+
+**Status:** Committed locally: engine `basic_agent` `ca17c5e` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, CMake registration, this entry, documentation corrections). **Not pushed, not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`. Parent files: `tests/cognitive_state_embed_reuse_tests.cpp`, its `tests/CMakeLists.txt` block, the updated sequence in `tests/planner_goal_embed_reuse_tests.cpp`, this entry, `improvements.md`, `GRAG.md` and `cognate.md`. No live inference. E3 remains paused; extraction research remains closed.
+
+**Change:** `ExecutiveController` now remembers the text C was embedded from. After a successful step it skips the embed only when that text is unchanged and `acceptsStoredEmbedding` still accepts the vector it holds. When it skips, it still writes C back to the `RAGPipeline` slot, which chat can replace. Plan start and resume always embed G and C as before. The progress fields are still `"none"` and GRAG scoring is unchanged.
+
+**Embed requests (healthy three-step goal, mock inference):**
+
+| Path | Before | After |
+|---|---|---|
+| Requests containing C | 4 | 1 |
+| All embed requests in the goal | 7 | 4 |
+
+**Intentional failure-path difference:** Each repeat embed was also a chance to fail. Previously a transient failure after a step erased an accepted C and raised `EMBEDDING_FAILED`. With unchanged text there is now no later call to fail, so the vector is kept and no event is raised. While C is missing or rejected, every successful step still retries it and reports each failure. If the text changes and the refresh fails, the old vector is dropped as before.
+
+**Verification (2026-12-29, mock inference only; no network, read-only checkout except `build/debug`, private `/tmp`):**
+- `thoth-cognitive-state-embed-reuse-tests`: 48 checks passed. Covers the healthy path; one, two and total failures; wrong dimension; a transient later failure; changed goal text with a successful and a failed refresh; revision with the same goal; resume with a successful and a failed embed; restoring a cleared pipeline slot; and an explicit `goal_directed` retrieval after a completed step.
+- Negative control: the same test linked with the pre-change controller passes 33 checks and fails 15, all of which depend on the number of C embeds. The `goal_directed` order, scores, score breakdowns, α and direction magnitude are identical between the two builds, with four distinct non-zero scores.
+- `thoth-planner-goal-embed-reuse-tests` passes with the shorter goal sequence. All seven `embed-deadlock-*` tests pass unchanged.
+- Full debug build succeeded. Focused suites: **39/39**. Offline `ctest -L '^pr$'`: **147/147**. Both count isolation resets; the PR set also includes the separately uncommitted `copied_index` test.
+- clang-format 21.1.6 reports no changes needed on the introduced and modified lines.
+
+**Limits:** Ranking equivalence was checked on one four-document fixture with deterministic mock vectors. Whether production Nomic returns bitwise-identical vectors for repeated text was not measured. Only the default non-strict embedding mode is covered by the new test. Reflection and continuation successors were not measured separately. Production latency was not measured. ASan/TSan builds were not run.
+
+**Finding kept for future research:** the placeholder C is not neutral in opt-in GRAG. See `GRAG.md` §8.3.1.
 
 ## 2026-12-29 — Planner raw-goal embedding reuse when saving the plan
 
@@ -28,7 +54,7 @@ Last updated: 2026-12-29 (planner raw-goal embedding reuse)
 
 **Limits:** The text-mismatch guard is not exercised by a test, because every current `create_plan` exit saves the same text it embedded and `save_plan` is private. Reflection and continuation successors go through the same `create_plan`, but their embed counts were not measured. Production latency was not measured. ASan/TSan builds were not run.
 
-**Related findings, not changed here:** the repeated cognitive-state embeddings and the saved-plan vector with no production reader are recorded in `improvements.md` § Embedding information architecture.
+**Related findings, not changed here:** the repeated cognitive-state embeddings (since resolved, see the entry above) and the saved-plan vector with no production reader are recorded in `improvements.md` § Embedding information architecture.
 
 ## 2026-12-29 — Dense retrieval query-embedding reuse
 
