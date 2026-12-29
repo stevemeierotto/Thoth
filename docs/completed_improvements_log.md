@@ -1,8 +1,29 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-29 (cross-plan step result isolation)
+Last updated: 2026-12-29 (successor prefetch isolation)
 
 
+
+## 2026-12-29 — Successor prefetch isolation
+
+**Status:** Committed locally: engine `basic_agent` `06e9dfc` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this entry, documentation). **Not pushed, not deployed.** Engine file: `src/executive_controller.cpp`. Parent files: `tests/cross_plan_result_isolation_tests.cpp`, this entry and `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
+
+**Defect (reproduced):** A retrieval step can be dispatched while its own prefetch is still running. The step completes from the second retrieval, and the late prefetch result stays cached under its `step_id`. If the plan was then replaced by a reflection or assessment successor with a step of the same ID, that step took the predecessor's evidence and its own query never ran. This happened whether the prefetch finished before, during or after successor planning.
+
+**Change:** `continue_pending_reflection`, the only place a successor is installed, now calls the existing `retire_in_flight_work_unlocked` once the handoff is durably stored. It clears the prefetch cache and detaches running prefetches, so a late one cannot refill the cache. If the handoff fails, the predecessor keeps its state.
+
+**Stale state versus inherited evidence:** A successor inherits its predecessor through the continuation brief, the stored predecessor lineage (given to the planner and to its steps), T, the goal embedding, the goal clock and metrics, and the reflection count. None of these pass through prefetch state, and none changed. A prefetch belongs to one step and one query of the old plan.
+
+**Verification (2026-12-29, mock inference only; no network, read-only checkout except `build/debug`, private `/tmp`; tests labelled `live` excluded):**
+- `thoth-cross-plan-result-isolation-tests`: 243 checks passed, repeatedly. Nine new cases combine reflection, assessment, and reflection resumed after a failed handoff with a prefetch that finishes before planning, while planning, or after the successor is installed. Each checks that the successor runs its own query once and stores only its own results, and that the lineage, predecessor link, brief, reflection count and predecessor evidence are intact.
+- Negative control: with the engine library from before this change the same test passes 207 checks and fails 36. All 36 are ownership or retrieval-count checks in the nine new cases; every inheritance check passes in both builds.
+- T inheritance is covered by `thoth-trajectory-goal-isolation-tests` (reflection successor), which passes unchanged.
+- Full debug build succeeded. Focused suites: **50/50**. Offline `ctest -L '^pr$' -LE live`: **151/151**. Both count isolation resets; the PR set also includes the separately uncommitted `copied_index` test.
+- clang-format 21.1.6 reports no changes needed on the introduced and modified lines.
+
+**Not changed:** The duplicate retrieval itself still happens. Plan revision can consume the same kind of leftover prefetch, including without parallel steps (reproduced in a scratch probe, 3 of 3 runs). Parallel revision and late token attribution are as before. See `improvements.md`, "Embedding information architecture".
+
+**Limits:** Whether past runs or the Docker database contain affected successors was not checked. ASan/TSan builds were not run.
 
 ## 2026-12-29 — Cross-plan step result isolation
 
@@ -25,7 +46,7 @@ Last updated: 2026-12-29 (cross-plan step result isolation)
 
 **Remaining side effects:** Retired work is not cancelled. A tool that was already running still completes its external effects and still counts in global tool statistics. Tools run one at a time and the LLM lock is held for each request, so a new goal can still wait for old work, as it could before. If a retired step makes its LLM call after the token reset, those tokens count toward the new plan.
 
-**Not fixed (see `improvements.md`, "Embedding information architecture"):** a parallel step's old result can be accepted after a plan revision, and a leftover prefetch can be consumed by a reflection successor. Both were reproduced.
+**Not fixed (see `improvements.md`, "Embedding information architecture"):** a parallel step's old result can be accepted after a plan revision, and a leftover prefetch can be consumed by a reflection successor. Both were reproduced. The successor case was repaired later the same day; see "Successor prefetch isolation" above.
 
 **Limits:** Whether past runs or the Docker database contain mixed results was not checked. ASan/TSan builds were not run.
 

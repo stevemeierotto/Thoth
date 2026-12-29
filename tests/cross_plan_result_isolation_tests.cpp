@@ -8,6 +8,9 @@
  * goal, or a resume of a different plan, has replaced its plan. That result must be
  * discarded. A resume of the plan already held keeps its running work.
  *
+ * A reflection or assessment successor continues the same goal. It inherits the brief,
+ * the stored lineage and T, but not a prefetch made for one of its predecessor's steps.
+ *
  * Gates hold steps open, so each case fixes the order it needs.
  *
  * Artifacts go to the CTest isolation root (thoth_isolate_test). Run through CTest.
@@ -132,10 +135,17 @@ class Gate {
         std::lock_guard<std::mutex> lock(mu_);
         armed_ = true;
         entered_ = false;
+        only_first_ = false;
+    }
+    /** Holds the first caller and lets later ones through. */
+    void armFirst() {
+        arm();
+        std::lock_guard<std::mutex> lock(mu_);
+        only_first_ = true;
     }
     void pass() {
         std::unique_lock<std::mutex> lock(mu_);
-        if (!armed_) {
+        if (!armed_ || (only_first_ && entered_)) {
             return;
         }
         entered_ = true;
@@ -157,10 +167,12 @@ class Gate {
     std::condition_variable cv_;
     bool armed_ = false;
     bool entered_ = false;
+    bool only_first_ = false;
 };
 
 Gate g_tool_a;
 Gate g_tool_b;
+Gate g_last_a;
 Gate g_embed_a;
 Gate g_llm_a;
 std::atomic<int> g_tool_a_runs{0};
@@ -170,6 +182,7 @@ std::atomic<int> g_tool_a_finished{0};
 void releaseAll() {
     g_tool_a.release();
     g_tool_b.release();
+    g_last_a.release();
     g_embed_a.release();
     g_llm_a.release();
 }
@@ -194,6 +207,9 @@ class OwnerTool : public ITool {
         const bool owner_a = contains(text, "owner_A");
         ++(owner_a ? g_tool_a_runs : g_tool_b_runs);
         (owner_a ? g_tool_a : g_tool_b).pass();
+        if (contains(text, "held_last")) {
+            g_last_a.pass();
+        }
         if (owner_a) {
             ++g_tool_a_finished;
         }
@@ -257,9 +273,26 @@ class ScriptPlanner : public IPlanner {
   public:
     std::string id;
     std::vector<PlanStep> steps;
+    /** Runs while a successor is being planned. */
+    std::function<void()> on_successor;
+    std::string brief;
+    std::string lineage;
+    int successors = 0;
 
     Plan create_plan(const std::string& goal) override {
         return makePlan(id, goal, steps);
+    }
+    Plan create_plan(const std::string& goal, const std::string& continuation_brief,
+                     const std::string& predecessor_lineage) override {
+        if (!predecessor_lineage.empty()) {
+            ++successors;
+            brief = continuation_brief;
+            lineage = predecessor_lineage;
+            if (on_successor) {
+                on_successor();
+            }
+        }
+        return create_plan(goal);
     }
     Plan revise_plan(const Plan& existing, const nlohmann::json&) override {
         return existing;
@@ -280,8 +313,27 @@ std::string switchName(Switch how) {
     }
 }
 
+/** Stage 2 evaluation that asks for more retrieval, or accepts the answer. */
+std::string evaluationJson(bool satisfied) {
+    const auto rated = [](const std::string& polarity) {
+        return nlohmann::json{
+            {"polarity", polarity}, {"confidence", "medium"}, {"rationale", "probe"}};
+    };
+    return nlohmann::json{{"outcome_quality", rated("positive")},
+                          {"learning_value", rated("mixed")},
+                          {"goal_satisfaction", rated(satisfied ? "positive" : "negative")},
+                          {"unresolved_reason", satisfied ? "" : "unmet"},
+                          {"further_reasoning_productive", satisfied ? "no" : "yes"},
+                          {"next_action_or_blocker", satisfied ? "" : "retrieve the missing notes"},
+                          {"next_capability", satisfied ? "none" : "retrieval"},
+                          {"next_tool", ""}}
+        .dump();
+}
+
 struct Rig {
     Config cfg;
+    std::atomic<int> evaluations{0};
+    std::string answer_prompt_b;
     std::shared_ptr<Memory> memory;
     std::unique_ptr<IndexManager> index;
     std::shared_ptr<RAGPipeline> rag;
@@ -320,7 +372,7 @@ struct Rig {
         rag = std::make_shared<RAGPipeline>(std::move(engine), index.get(), &cfg, memory.get());
 
         auto llm_client = std::make_unique<Thoth::MockInferenceClient>();
-        llm_client->on_generate = [](const Thoth::InferenceGenerateRequest& req) {
+        llm_client->on_generate = [this](const Thoth::InferenceGenerateRequest& req) {
             const bool owner_a = contains(req.prompt, "answer owner_A");
             if (owner_a) {
                 g_llm_a.pass();
@@ -329,6 +381,14 @@ struct Rig {
             result.ok = true;
             result.finish_reason = "stop";
             result.text = owner_a ? "RESULT_A" : "RESULT_B";
+            if (contains(req.prompt, "reasoning_skeletons")) {
+                result.text = "{\"reasoning_skeletons\":[]}";
+            } else if (contains(req.prompt, "further_reasoning_productive")) {
+                result.text = evaluationJson(++evaluations > 1);
+            } else if (contains(req.prompt, "answer owner_B")) {
+                std::lock_guard<std::mutex> lock(mu);
+                answer_prompt_b = req.prompt;
+            }
             result.provider_usage_reported = true;
             result.token_usage = {0, owner_a ? kTokensA : 1, owner_a ? kTokensA : 1};
             return result;
@@ -558,6 +618,104 @@ void testReturnToRetiredPlan(const fs::path& ws) {
     expect(g_tool_a_runs == 1, name + ": plan A tool is not replayed");
 }
 
+enum class Successor { Reflection, Assessment, ReflectionAfterFailedHandoff };
+/** When the predecessor's late prefetch finishes. */
+enum class Leftover { BeforePlanning, WhilePlanning, AfterInstall };
+
+/**
+ * Plan A dispatches r2 while the prefetch of r2 is still running, so that prefetch
+ * finishes with no step left to use it. The successor has its own r2 with a new query.
+ */
+void testSuccessor(const fs::path& ws, Successor kind, Leftover when) {
+    const std::string name =
+        std::string(kind == Successor::Reflection   ? "reflection"
+                    : kind == Successor::Assessment ? "assessment"
+                                                    : "reflection after failed handoff") +
+        " successor, prefetch finishes " +
+        (when == Leftover::BeforePlanning  ? "before planning"
+         : when == Leftover::WhilePlanning ? "while planning"
+                                           : "after install");
+    const bool assessment = kind == Successor::Assessment;
+    Rig rig(ws);
+    rig.cfg.enable_assessment_guided_continuation = assessment;
+    rig.controller->set_max_reflections(1);
+    if (kind == Successor::ReflectionAfterFailedHandoff) {
+        rig.memory->failNextContinuationHandoffBeforeStoreForTests();
+    }
+    rig.planner->on_successor = [&] {
+        rig.planner->id = "plan-B";
+        rig.planner->steps = {toolStep("t1", "owner_B"), retrievalStep("r2", kQueryB, "t1"),
+                              defaultPlan(kQueryB, "answer owner_B")[1]};
+        rig.planner->steps[2].depends_on = {"r2"};
+        if (when == Leftover::WhilePlanning) {
+            g_embed_a.release();
+            expect(rig.waitRetrievals(2), name + ": late prefetch finished");
+        }
+    };
+
+    g_tool_a.arm();
+    g_tool_b.arm();
+    g_last_a.arm();
+    g_embed_a.armFirst();
+    rig.start(
+        "plan-A", kGoalA,
+        {toolStep("t1", "owner_A"), retrievalStep("r2", kQueryA, "t1"),
+         toolStep("a3", assessment ? "owner_A held_last" : "owner_A held_last then_fail", "r2")});
+    expect(g_tool_a.waitEntered() && g_embed_a.waitEntered(), name + ": prefetch is running");
+    g_tool_a.release();
+    expect(g_last_a.waitEntered(), name + ": plan A dispatched the same retrieval");
+    if (when == Leftover::BeforePlanning) {
+        g_embed_a.release();
+        expect(rig.waitRetrievals(2), name + ": late prefetch finished");
+        pauseMs(200); // The loop collects it on its next pass.
+    }
+    g_last_a.release();
+
+    if (kind == Successor::ReflectionAfterFailedHandoff) {
+        expect(waitUntil([&] {
+                   return !rig.controller->is_running() &&
+                          rig.controller->get_current_plan().reflection_pending;
+               }),
+               name + ": failed handoff keeps plan A pending");
+        rig.controller->resume_from_plan(rig.controller->get_current_plan());
+    }
+
+    expect(g_tool_b.waitEntered(), name + ": successor is installed");
+    if (when == Leftover::AfterInstall) {
+        g_embed_a.release();
+    }
+    // Plan A's two retrievals and the successor's own prefetch.
+    expect(rig.waitRetrievals(3), name + ": successor runs its own retrieval");
+    pauseMs(200);
+    g_tool_b.release();
+    rig.finish(name);
+
+    expect(contains(rig.resultOf("r2"), "RESULT_B") && !contains(rig.resultOf("r2"), "RESULT_A"),
+           name + ": step has its own result");
+    const auto stored = rig.memory->loadTrajectory("traj-plan-B");
+    const auto trajectory =
+        stored ? nlohmann::json::parse(stored->trajectory_json) : nlohmann::json::object();
+    const std::string steps = trajectory.value("steps", nlohmann::json::array()).dump();
+    expect(contains(steps, "RESULT_B") && !contains(steps, "RESULT_A"),
+           name + ": stored steps have only their own results");
+    {
+        std::lock_guard<std::mutex> lock(rig.mu);
+        expect(rig.retrievals == 3, name + ": no retrieval is repeated");
+    }
+
+    // What a successor is meant to inherit.
+    expect(rig.controller->get_reflection_count() == 1, name + ": one reflection is counted");
+    expect(contains(trajectory.dump(), "traj-plan-A"), name + ": linked to its predecessor");
+    expect(contains(rig.planner->lineage, "traj-plan-A"), name + ": planner gets the lineage");
+    expect(contains(rig.answer_prompt_b, "traj-plan-A"), name + ": answer step gets the lineage");
+    expect(contains(rig.planner->brief, "retrieve the missing notes") == assessment,
+           name + ": brief is delivered to an assessment successor");
+    const auto predecessor = rig.memory->loadTrajectory("traj-plan-A");
+    expect(predecessor && contains(predecessor->trajectory_json, "RESULT_A") &&
+               !contains(predecessor->trajectory_json, "RESULT_B"),
+           name + ": predecessor keeps its own evidence");
+}
+
 void testSamePlanResume(const fs::path& ws) {
     const std::string name = "same plan resume";
     Rig rig(ws);
@@ -625,6 +783,13 @@ int main() {
     testInterruptedStep(ws);
     testReturnToRetiredPlan(ws);
     testSamePlanResume(ws);
+    for (const Successor kind :
+         {Successor::Reflection, Successor::Assessment, Successor::ReflectionAfterFailedHandoff}) {
+        for (const Leftover when :
+             {Leftover::BeforePlanning, Leftover::WhilePlanning, Leftover::AfterInstall}) {
+            testSuccessor(ws, kind, when);
+        }
+    }
     testShutdown(ws);
     if (g_failures > 0) {
         std::cerr << g_failures << " cross-plan isolation assertion(s) failed\n";
