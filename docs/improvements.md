@@ -90,13 +90,17 @@ Before making any changes:
 
 ## Embedding information architecture (2026-12-29)
 
-Findings from the goal-embedding investigation, tracked separately. The planner raw-goal reuse and the cognitive-state reuse are in `completed_improvements_log.md` 2026-12-29.
+Findings from the goal-embedding investigation, tracked separately. Completed repairs are in `completed_improvements_log.md` 2026-12-29.
 
 | Item | Status | Notes |
 |------|--------|-------|
 | Cognitive-state (C) text embedded again after every successful step | ✅ 2026-12-29 | See `completed_improvements_log.md`. C is embedded again only when its text changed or no accepted vector is held. Per-step retries and `EMBEDDING_FAILED` events remain while C is missing |
 | Cognitive-state progress fields are never populated | ⏸ Deferred | `completed_steps_summary`, `remaining_steps_summary`, `constraints` and `known_blockers` are always `"none"`, so C carries no progress. Deferred by the [2026-11-28 closeout](c_direction_pilot_v1/RESEARCH_CLOSEOUT_2026-11-28.md); reopening needs a new protocol and an owner decision. The placeholder also shapes the opt-in GRAG direction; that finding is kept for future research in [`GRAG.md`](GRAG.md) §8.3.1 |
 | Saved-plan vector (`plans.embedding`) appears unused | 📋 Open finding | **Evidence:** a code search found no production reader; `loadCognatePlan` and `getAllCognatePlans` are called only from tests. `LLMPlanner::save_plan` writes the vector, then the controller's next plan checkpoint replaces the row without one (`cognatePlanRecordFromPlan` sets no embedding and the write is `INSERT OR REPLACE`). It was empty at the end of every measured goal run. Plan reuse reads `past_plans.goal_embedding`, which is separate and unaffected. External tools reading the database were not checked. **Decision needed:** keep the vector through checkpoints because a reader is planned, or stop producing it. Stopping would also remove one embed per plan revision, and changes what `thoth-embed-safety-tests` expects |
+| Trajectory embedding (T) carried over into the next goal | ✅ 2026-12-29 | See `completed_improvements_log.md`. T is cleared when a new goal starts or a different plan is resumed |
+| Trajectory embedding (T) computed in dense goals that never use it | ⏸ Deferred | **Evidence:** a fully successful plan of *n* steps makes max(0, *n* − 3) T embeds, while the controller lock is held. A measured five-step dense goal made 2 of its 7 embedding requests for T, and no retrieval used it. All 96 plans saved in the local workspace have two steps, so none would trigger it; the Docker database was not checked. **If plans of four or more steps become common:** still build the summary text at step completion, but embed it only when a `goal_directed` retrieval is dispatched or prefetched. Skipping it because the plan has no GRAG step is unsafe, since a revision can add one |
+| Graph work during dense goals | ✅ Reviewed, no change | Retrieval-set capture, node registration, edge reinforcement and aging supply later GRAG and requirement-directed retrieval, so they stay. Repeated edge lookups during reinforcement and repeated identical node writes are redundant but small local SQLite work |
+| Leftover step and prefetch results when a live controller resumes another plan | 📋 Open finding | **From code reading, not reproduced:** `resume_from_plan` does not discard prefetched or in-flight results from the plan it replaces, and results are matched by `step_id` alone. If both plans use the same step id, the resumed plan could accept the other plan's result. `execute_goal` clears the prefetch results but not the in-flight steps |
 
 ---
 

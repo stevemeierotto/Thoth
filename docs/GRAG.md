@@ -166,6 +166,7 @@ Evidence classes for the March 2026 GRAG retrieval suite:
 ---
 
 ## 7. Changelog
+- **2026-12-29:** Correctness fix: T is cleared between goals, which changes controller-run `goal_directed` scores early in a goal (§8.7.1). Scoring formula and weights unchanged.
 - **2026-12-18 (v1.5):** Dense query-only ranking is the operational default; GRAG and `requirement_directed` are explicit opt-ins (§8.10). Engine `3dfb6eb`, parent `19500d8`. Docker deployment pending. Historical §5 tables and sealed Panel F results unchanged.
 - **2026-12-15 (v1.4):** Historical benchmark integrity qualification (§5.0); claim language scoped to harness-conditioned archive; §8.7/§8.9 dense-baseline and α=0 caveats. Numerical tables unchanged.
 - **2026-12-15:** §8 architectural consolidation (intent vs implemented; recall vs rescore; α/C/TF-IDF/G1e workspace lifecycle). Version 1.3.
@@ -275,6 +276,16 @@ Resolved by `FileHandler::getAgentWorkspacePath`:
 | Keyword residual under raw research `addChunkToIndex` | Historically **inert** (harness); now guarded in IEGR helper |
 | Trajectory term with live non-empty T at G1e −0.05 | **Implemented**; magnitude tuning **paused**; activity depends on ≥3 episode steps |
 | Graph contribution in production-like goals | **Prototype**; often **unverified** in research cells |
+
+#### 8.7.1 Baseline correction: T no longer crosses goals (2026-12-29)
+
+**Before:** the controller kept T when a goal ended. An unrelated next goal's `goal_directed` retrievals were scored with it until that goal's first successful step replaced it. Resuming a different plan on a live controller did the same.
+
+**Now:** T is cleared when a goal starts and when a different plan is resumed, before planning, retrieval or prefetch. Revision, reflection and assessment successors, and a resume of the plan already held keep T, because they continue the same goal. The formula, weights and the three-step minimum are unchanged.
+
+**Effect on comparisons:** this is an intentional change to controller-run GRAG. Scores from earlier multi-goal runs in one process may include the previous goal's T and are not strictly comparable for retrievals early in a goal. No archived run was re-examined for this. `benchmark_runner.cpp` sets T for each case and does not use the controller, so the archived §5 tables and the G1e calibration are unaffected. Default dense retrieval never uses T.
+
+**Not measured:** the effect on ranking quality. GRAG research remains paused.
 
 ### 8.8 Related operator docs
 - Weights / plan-reuse thresholds: [`plan_reuse_tuning.md`](plan_reuse_tuning.md)

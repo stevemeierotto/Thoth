@@ -1,8 +1,32 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-29 (strategy selection score reuse)
+Last updated: 2026-12-29 (trajectory embedding isolation between goals)
 
 
+
+## 2026-12-29 — Trajectory embedding (T) isolation between goals
+
+**Status:** Committed locally: engine `basic_agent` `331dd37` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, CMake registration, this entry, documentation). **Not pushed, not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`. Parent files: `tests/trajectory_goal_isolation_tests.cpp`, its `tests/CMakeLists.txt` block, this entry, `GRAG.md` and `improvements.md`. No live inference and no GRAG experiment. E3 remains paused; extraction research remains closed.
+
+**Defect:** T summarizes one goal's recent steps, but nothing cleared it when the next goal began. Until the new goal's first successful step replaced it, opt-in `goal_directed` retrieval (dispatched or prefetched) was scored with the previous goal's T. Resuming a different plan on a live controller, which the local GUI can do on a session switch, had the same defect.
+
+**Change:** T is cleared in the controller and in the `RAGPipeline` slot, which retrieval falls back to when a step carries no T:
+- `execute_goal` clears it before planning, retrieval or prefetch.
+- `resume_from_plan` clears it only when the resumed plan is not the one already held.
+
+**Kept for the same goal:** resume of the held plan, plan revision, and reflection or assessment successors keep T as before. Dense retrieval, scoring, weights, graph updates and episode rows are unchanged.
+
+**Intentional baseline correction:** controller-run `goal_directed` retrieval early in a goal can score differently from before. See `GRAG.md` §8.7.1.
+
+**Verification (2026-12-29, mock inference only; no network, read-only checkout except `build/debug`, private `/tmp`; tests labelled `live` excluded):**
+- `thoth-trajectory-goal-isolation-tests`: 75 checks passed. After an unrelated goal, GRAG and dense retrievals match a fresh controller in order, scores and breakdowns, both as a first step and prefetched. Also covers resume of another plan and of the held plan, revision, a reflection successor, and T built from the goal's own steps and used in scoring.
+- Negative control: the same test linked with the pre-change controller passes 66 checks and fails 9, all of them isolation checks. The fresh-controller and within-goal rankings are identical between the two builds.
+- Full debug build succeeded. Focused suites: **46/46**. Offline `ctest -L '^pr$' -LE live`: **149/149**. Both count isolation resets; the PR set also includes the separately uncommitted `copied_index` test.
+- clang-format 21.1.6 reports no changes needed on the introduced and modified lines.
+
+**Limits:** The effect on ranking quality was not measured. Assessment successors share the reflection handoff code and were not given a separate T check. A plan resumed in a new process, or after switching to another plan and back, starts without T until its next successful step; T is not stored. A fixed experimental plan that reuses a `plan_id` in the same database can still read the earlier run's episode rows; planner-created plans have unique IDs. ASan/TSan builds were not run.
+
+**Deferred:** T is still computed in dense goals that never use it. See `improvements.md`, "Embedding information architecture".
 
 ## 2026-12-29 — Strategy selection score reuse
 
