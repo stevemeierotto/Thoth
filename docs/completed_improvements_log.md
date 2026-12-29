@@ -1,8 +1,26 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-29 (cognitive-state embedding reuse)
+Last updated: 2026-12-29 (strategy selection score reuse)
 
 
+
+## 2026-12-29 — Strategy selection score reuse
+
+**Status:** Committed locally: engine `basic_agent` `197db3d` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this entry). **Not pushed, not deployed.** Engine file: `src/llm_planner.cpp`. Parent files: `tests/planner_goal_embed_reuse_tests.cpp` and this entry. No live inference, no cache, no schema change. E3 remains paused; extraction research remains closed.
+
+**Change:** `selectRelevantStrategy` returns the winning goal cosine with the strategy. `create_plan` uses it for the planner prompt, the `STRATEGY_INJECTION` and `PLANNER_CONTEXT_ASSEMBLY` logs, and the experience capture. It no longer embeds the winner a second time to recompute the same score. For *k* eligible strategies, a plan with a winner makes *k* strategy embeds instead of *k* + 1. Plans without a winner are unchanged.
+
+**Vector acceptance:** The removed call checked `acceptsStoredEmbedding`, which requires a nonempty vector of the engine's dimension. Selection already implies this: the goal vector has passed that check, a vector of any other size scores 0, and a winner must score at least 0.40.
+
+**Intentional failure-path difference:** If the repeat embed failed, the strategy was still injected, but the prompt, logs and capture reported similarity 0.00. They now report the score that passed the threshold. Failures during selection behave as before.
+
+**Verification (2026-12-29, mock inference only; no network, read-only checkout except `build/debug`, private `/tmp`):**
+- `thoth-planner-goal-embed-reuse-tests`: 234 checks passed. New cases cover no, ineligible and below-threshold strategies; scores just above and below 0.40; ties; the score in all four consumers; and, in strict and non-strict modes, a failed or wrong-size strategy embed, a failed goal embed, a later embed failure, and fallback to the next qualifying strategy.
+- Negative control: the same test linked with the pre-change planner passes 219 checks and fails 15: seven embed counts, and the four score consumers in each mode when the repeat embed fails. Of 19 recorded prompt hashes and captures, 17 are identical. The other two are that repeat-failure case.
+- Full debug build succeeded. Offline `ctest -L '^pr$'`: **147/147**, counting isolation resets and the separately uncommitted `copied_index` test. The strategy provenance group (`THOTH_STRATEGY_TESTS=1`), which includes promotion, also passed.
+- clang-format 21.1.6 was applied to the modified statements only.
+
+**Limits:** Benefit is one embed per plan that uses a strategy. The local workspace has no eligible strategy, so nothing changes there today; the Docker database was not checked. Exact equivalence relies on deterministic mock vectors. Each plan still embeds every eligible strategy. Production latency was not measured. ASan/TSan builds were not run.
 
 ## 2026-12-29 — Cognitive-state (C) embedding reuse across steps
 
