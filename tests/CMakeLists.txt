@@ -470,6 +470,20 @@ set_tests_properties(thoth-embed-safety-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-dense-query-embed-reuse-tests dense_query_embed_reuse_tests.cpp)
+target_include_directories(thoth-dense-query-embed-reuse-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-dense-query-embed-reuse-tests PRIVATE basic_agent sqlite3 Threads::Threads)
+add_test(NAME thoth-dense-query-embed-reuse-tests COMMAND thoth-dense-query-embed-reuse-tests)
+set_tests_properties(thoth-dense-query-embed-reuse-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-dense-query-embed-reuse-tests)
+
 # Opt-in Stage 2A offline applicability evaluation (not registered with CTest).
 add_executable(thoth-egar-applicability-2a-eval egar_applicability_2a_eval.cpp)
 target_include_directories(thoth-egar-applicability-2a-eval PRIVATE

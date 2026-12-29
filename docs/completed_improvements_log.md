@@ -1,8 +1,33 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-28 (information-gap assessment instruction refinement)
+Last updated: 2026-12-29 (dense retrieval query-embedding reuse)
 
 
+
+## 2026-12-29 — Dense retrieval query-embedding reuse
+
+**Status:** Committed and pushed: engine `basic_agent` `4d1ee51` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, reuse tests, CMake registration, this entry). **Not deployed.** No live inference, no production enablement. E3 remains paused; extraction research remains closed.
+
+**Change:** In dense mode only, when `IndexManager` and `RAGPipeline` use the same `EmbeddingEngine`, `retrieveRelevant` embeds the query once and ranks through a new `IndexManager::retrieveChunks(queryVec, …)` overload. Warm-memory merge and dense ranking reuse that vector when `acceptsStoredEmbedding` accepts it. An empty or rejected initial vector still lets each later stage embed again. Engine identity is checked through a new public `IndexManager::usesEngine()` (pointer comparison); the engine pointer stays private. GRAG, `requirement_directed`, and split-engine calls keep their original embed sequence. Standalone `retrieveChunks(query, …)` still embeds internally.
+
+**Embed calls per `retrieveRelevant` (shared engine, healthy path):**
+
+| Ranking | With memory | Without memory |
+|---|---|---|
+| Dense | 3 → 1 | 2 → 1 |
+| GRAG | 3 (unchanged) | 2 (unchanged) |
+| `requirement_directed` | 2 (unchanged) | 1 (unchanged) |
+
+**Failure-opportunity note:** Removing the duplicate calls also removes their independent chances to fail. After a valid initial vector, a transient failure of a later embed can no longer drop warm rows or the dense cosine rerank. This is the one intended outcome difference on a failure path, and it is covered by a test.
+
+**Verification (2026-12-29, mock inference only):**
+- `thoth-dense-query-embed-reuse-tests`: 72 checks passed. Dense results match a split-engine reference (which runs the original call sequence) in order, content, and exact scores, on the healthy path and under strict and non-strict initial failure, total failure, and wrong dimension. Warm-row delivery and pure-cosine score, and scope isolation, are asserted unconditionally.
+- Negative control: the same test linked with the pre-change `rag.cpp` fails exactly the five checks that describe the new behavior (three embed counts, two second-call-failure checks). All equivalence, GRAG, and `requirement_directed` checks pass there too.
+- Full debug build succeeded. Offline `ctest -L '^pr$'`: **143/143** passed, counting isolation resets and the separately uncommitted `copied_index` test. Run with no network, a read-only checkout except `build/debug`, and a private `/tmp`.
+- Test artifacts are written under `build/debug/test_isolation/`; the runner refuses to start outside an isolation root.
+- clang-format 21.1.6 was applied to introduced and modified lines only, after the PR gate. Code tokens are identical before and after; the full build and the 29-test focused regression set passed again on the final text.
+
+**Limits:** Reuse is per `retrieveRelevant` call, not across prefetch or later steps. Live latency and call counts were not measured. Exact equivalence relies on a deterministic mock; whether production nomic returns bitwise-identical vectors for repeated embeds was not measured. TfIdf fallback ranking in IndexManager remains dimension-tolerant via `min(dim)` cosine. ASan/TSan builds were not run.
 
 ## 2026-12-28 — Information-gap assessment instruction refinement
 
