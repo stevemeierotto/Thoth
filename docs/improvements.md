@@ -88,6 +88,17 @@ Before making any changes:
 
 ---
 
+## Embedding information architecture (2026-12-29)
+
+Findings from the goal-embedding investigation. These are two separate questions, and neither mechanism has been changed. The related planner raw-goal reuse is in `completed_improvements_log.md` 2026-12-29.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Cognitive-state embedding never changes within a plan | 📋 Open finding | **Evidence:** measured with mock inference, and confirmed by code reading. The state text is the goal plus four fields (`completed_steps_summary`, `remaining_steps_summary`, `constraints`, `known_blockers`) that are always `"none"`, so it carries no progress. It is embedded once after planning and again after every successful step: four identical embeds for a three-step plan. Default dense ranking does not use the vector; it reaches diagnostics and opt-in GRAG, where `D = G - C` therefore does not reflect progress. Populating the state was already piloted and deferred ([`GRAG.md`](GRAG.md) §8.3, [2026-11-28 closeout](c_direction_pilot_v1/RESEARCH_CLOSEOUT_2026-11-28.md)); this finding does not reopen it. **Decision needed:** whether to stop re-embedding unchanged text. That removes a per-step retry and per-step `EMBEDDING_FAILED` events, which `embed-deadlock-step_fail` requires |
+| Saved-plan vector (`plans.embedding`) appears unused | 📋 Open finding | **Evidence:** a code search found no production reader; `loadCognatePlan` and `getAllCognatePlans` are called only from tests. `LLMPlanner::save_plan` writes the vector, then the controller's next plan checkpoint replaces the row without one (`cognatePlanRecordFromPlan` sets no embedding and the write is `INSERT OR REPLACE`). It was empty at the end of every measured goal run. Plan reuse reads `past_plans.goal_embedding`, which is separate and unaffected. External tools reading the database were not checked. **Decision needed:** keep the vector through checkpoints because a reader is planned, or stop producing it. Stopping would also remove one embed per plan revision, and changes what `thoth-embed-safety-tests` expects |
+
+---
+
 ## Eval & benchmark track (E-series)
 
 | ID | Task | Status | Notes |

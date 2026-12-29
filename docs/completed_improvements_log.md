@@ -1,8 +1,34 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-29 (dense retrieval query-embedding reuse)
+Last updated: 2026-12-29 (planner raw-goal embedding reuse)
 
 
+
+## 2026-12-29 — Planner raw-goal embedding reuse when saving the plan
+
+**Status:** Committed locally: engine `basic_agent` `d5cac76` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, CMake registration, this entry, findings). **Not pushed, not deployed.** Engine files: `include/llm_planner.h`, `src/llm_planner.cpp`. Parent files: `tests/planner_goal_embed_reuse_tests.cpp`, its `tests/CMakeLists.txt` block, this entry, and the findings in `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
+
+**Change:** `LLMPlanner::create_plan` embeds the raw goal for strategy and trajectory selection. It now passes that accepted vector, with its source text, to `save_plan`. `save_plan` reuses it only when the vector is nonempty and the source text exactly equals `cleanGoalForStorage(plan.goal)`, which is the text it would otherwise embed. In every other case it embeds as before. The existing `acceptsStoredEmbedding` check still runs on whichever vector is used. `revise_plan` passes no vector and is unchanged.
+
+**Embed requests (healthy path, mock inference):**
+
+| Path | Before | After |
+|---|---|---|
+| `create_plan`, raw-goal embeds, all four exits | 2 | 1 |
+| `revise_plan`, raw-goal embeds | 1 | 1 (unchanged) |
+| Three-step goal through `ExecutiveController` | 8 | 7 |
+
+**Intentional failure-path difference:** The second embed was also an independent chance to fail after the first had succeeded. That chance is gone: once the first vector is accepted, a transient failure at save time can no longer leave the plan row without a vector. The opposite case is preserved. If the first embed fails or is rejected, `save_plan` still makes its own attempt, and if both fail the plan is saved without a vector.
+
+**Verification (2026-12-29, mock inference only; no network, read-only checkout except `build/debug`, private `/tmp`):**
+- `thoth-planner-goal-embed-reuse-tests`: 123 checks passed. Covers the accepted, fallback, core-overflow and undeliverable-continuation exits; stored goal, JSON, status and vector; strict and non-strict first failure, wrong dimension and total failure; strategy, trajectory and plan-reuse selection with trailing whitespace and injected reuse text; revision; and the full goal embed sequence, including the trajectory's structured-goal vector.
+- Negative control: the same test linked with the pre-change planner passes 112 checks and fails exactly the 11 that describe the new behavior (seven raw-embed counts, two full-goal sequences, two second-call-failure checks). Prompt hashes and captured experience selection are identical between the two builds.
+- Full debug build succeeded. Focused suites: **31/31**. Offline `ctest -L '^pr$'`: **145/145**, counting isolation resets and the separately uncommitted `copied_index` test.
+- clang-format 21.1.6 reports no changes needed on the introduced and modified lines.
+
+**Limits:** The text-mismatch guard is not exercised by a test, because every current `create_plan` exit saves the same text it embedded and `save_plan` is private. Reflection and continuation successors go through the same `create_plan`, but their embed counts were not measured. Production latency was not measured. ASan/TSan builds were not run.
+
+**Related findings, not changed here:** the repeated cognitive-state embeddings and the saved-plan vector with no production reader are recorded in `improvements.md` § Embedding information architecture.
 
 ## 2026-12-29 — Dense retrieval query-embedding reuse
 
