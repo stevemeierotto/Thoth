@@ -78,6 +78,46 @@ Before making any changes:
 
 ---
 
+## Open item register — engine correctness and efficiency (2026-12-29)
+
+Index of what is still open after the seven repairs of 2026-12-29 (engine `d5cac76` to `f4d588f`), published in that day's checkpoint. Evidence and options stay in the place named under "Details". Research forks and product gaps are listed elsewhere in this document and in `AGENTS.md`. **None of these is approved for implementation.**
+
+**Confirmed: reproduced, or certain from the code**
+
+| Item | Effect | Next step | Details |
+|------|--------|-----------|---------|
+| Parallel step result accepted after a plan revision | **Reproduced.** A revised step can take the answer to an old step with the same ID | Owner decision: when is old work still valid? | "Embedding information architecture" below |
+| Timed-out work is not cancelled | **Reproduced.** A step timeout is reported only when the work ends. Retired steps and tools also run to their end | Timeout Phase B; not scheduled | `architectural_facts.md` §4 |
+| Scope filter applied after a fixed oversample | Authorized chunks can be crowded out by better-scoring chunks outside the scope. How often is not measured | Deferred | `GRAG.md` §8.10 |
+| UTF-8 repair not deployed | The running Docker image still strips multibyte text, and existing indexes need reindexing | Deployment decision | `GRAG.md` §8.10 |
+
+**Suspected: from code reading, not reproduced**
+
+| Item | Possible effect | Next step | Details |
+|------|-----------------|-----------|---------|
+| Completed steps run again after a plan revision | Repeated work; repeated side effects if tools are allowed in plans | Reproduce, then decide together with parallel steps | "Embedding information architecture" below |
+| Token totals after resuming the held plan | Tokens counted twice | Reproduce | Same section |
+| Late tokens of a retired step | Tokens of old work counted toward the new plan | Handle with the token totals item | `completed_improvements_log.md`, "Cross-plan step result isolation" |
+| Session ID changed before the old loop stops | An old plan saved under, and resumed by, the new session | Reproduce | "Embedding information architecture" below |
+| Memory / controller lock order | Deadlock during a manual `/prune` | Reproduce | "Controller / memory correctness" below |
+| Abort during successor planning | An aborted goal's successor saved as active | Reproduce | Same section |
+
+**Deferred optimizations and cleanup: no known wrong result**
+
+| Item | Condition for taking it up | Details |
+|------|----------------------------|---------|
+| Trajectory embedding computed in dense goals that never use it | Plans of four or more steps become common | "Embedding information architecture" below |
+| Saved-plan vector (`plans.embedding`) without a known reader | Owner decision: keep it for a planned reader, or stop producing it | Same section |
+| Every eligible strategy embedded for each plan | Eligible strategies exist in production and the cost is measured. It would need a cache or a schema change | `completed_improvements_log.md`, "Strategy selection score reuse" |
+| Repeated edge lookups and identical node writes in graph updates | None planned; small local SQLite work | "Embedding information architecture" below |
+| Smaller test, text-handling and observability items of 2026-12-18 | With related work | `completed_improvements_log.md` 2026-12-18, "Deferred / remaining" |
+
+Cognitive-state progress fields and the GRAG directional signal are research questions, not optimizations. They stay closed until there is a new protocol and an owner decision.
+
+**Not checked for any of the seven repairs:** ASan/TSan, production latency, and the Docker database.
+
+---
+
 ## Controller / memory correctness (2026-12-24)
 
 | Item | Status | Notes |

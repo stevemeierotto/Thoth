@@ -1,12 +1,12 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-29 (prefetch lifecycle)
+Last updated: 2026-12-29 (publication checkpoint)
 
 
 
 ## 2026-12-29 — Prefetch lifecycle: one owner per step
 
-**Status:** Committed locally: engine `basic_agent` `f4d588f` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this entry, documentation). **Not pushed, not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`. Parent files: `tests/cross_plan_result_isolation_tests.cpp`, this entry and `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
+**Status:** Included in the 2026-12-29 publication checkpoint with the six repairs below. Engine `basic_agent` `f4d588f` (branch `fix/g1e-trajectory-default`); parent `1878df5` (gitlink, tests, this entry, documentation). **Not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`. Parent files: `tests/cross_plan_result_isolation_tests.cpp`, this entry and `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
 
 **Defects (all reproduced):** A running prefetch was not treated as the owner of its step.
 - Dispatch ignored it, so the same retrieval ran twice whenever the dependency finished first.
@@ -42,7 +42,7 @@ The deadline is needed because a timed-out step still runs to its end, and an em
 
 ## 2026-12-29 — Successor prefetch isolation
 
-**Status:** Committed locally: engine `basic_agent` `06e9dfc` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this entry, documentation). **Not pushed, not deployed.** Engine file: `src/executive_controller.cpp`. Parent files: `tests/cross_plan_result_isolation_tests.cpp`, this entry and `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
+**Status:** Included in the 2026-12-29 publication checkpoint. Engine `basic_agent` `06e9dfc` (branch `fix/g1e-trajectory-default`); parent `96327a7` (gitlink, tests, this entry, documentation). **Not deployed.** Engine file: `src/executive_controller.cpp`. Parent files: `tests/cross_plan_result_isolation_tests.cpp`, this entry and `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
 
 **Defect (reproduced):** A retrieval step can be dispatched while its own prefetch is still running. The step completes from the second retrieval, and the late prefetch result stays cached under its `step_id`. If the plan was then replaced by a reflection or assessment successor with a step of the same ID, that step took the predecessor's evidence and its own query never ran. This happened whether the prefetch finished before, during or after successor planning.
 
@@ -63,7 +63,7 @@ The deadline is needed because a timed-out step still runs to its end, and an em
 
 ## 2026-12-29 — Cross-plan step result isolation
 
-**Status:** Committed locally: engine `basic_agent` `adb5efe` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, CMake registration, this entry, documentation). **Not pushed, not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`, `src/robustness_cases.cpp` (C5-09). Parent files: `tests/cross_plan_result_isolation_tests.cpp`, its `tests/CMakeLists.txt` block, this entry and `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
+**Status:** Included in the 2026-12-29 publication checkpoint. Engine `basic_agent` `adb5efe` (branch `fix/g1e-trajectory-default`); parent `fb89d5f` (gitlink, tests, CMake registration, this entry, documentation). **Not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`, `src/robustness_cases.cpp` (C5-09). Parent files: `tests/cross_plan_result_isolation_tests.cpp`, its `tests/CMakeLists.txt` block, this entry and `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
 
 **Defect (reproduced):** Step results are matched to a plan by `step_id` alone, and independent plans share step IDs. All 96 plans saved in the local workspace use `retrieve-context` and `synthesize`. A new goal started while the previous one was still answering, even after an abort, could finish `COMPLETED` with the previous goal's answer, accepted before its own retrieval began. The wrong answer was stored in its trajectory. Running tools leaked the same way and the new plan's tool never ran. Resuming a different plan on a live controller also took the old plan's prefetched evidence.
 
@@ -88,7 +88,7 @@ The deadline is needed because a timed-out step still runs to its end, and an em
 
 ## 2026-12-29 — Trajectory embedding (T) isolation between goals
 
-**Status:** Committed locally: engine `basic_agent` `331dd37` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, CMake registration, this entry, documentation). **Not pushed, not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`. Parent files: `tests/trajectory_goal_isolation_tests.cpp`, its `tests/CMakeLists.txt` block, this entry, `GRAG.md` and `improvements.md`. No live inference and no GRAG experiment. E3 remains paused; extraction research remains closed.
+**Status:** Included in the 2026-12-29 publication checkpoint. Engine `basic_agent` `331dd37` (branch `fix/g1e-trajectory-default`); parent `9e7cdca` (gitlink, tests, CMake registration, this entry, `GRAG.md` and `improvements.md`). **Not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`. Parent files: `tests/trajectory_goal_isolation_tests.cpp`, its `tests/CMakeLists.txt` block, this entry, `GRAG.md` and `improvements.md`. No live inference and no GRAG experiment. E3 remains paused; extraction research remains closed.
 
 **Defect:** T summarizes one goal's recent steps, but nothing cleared it when the next goal began. Until the new goal's first successful step replaced it, opt-in `goal_directed` retrieval (dispatched or prefetched) was scored with the previous goal's T. Resuming a different plan on a live controller, which the local GUI can do on a session switch, had the same defect.
 
@@ -112,7 +112,7 @@ The deadline is needed because a timed-out step still runs to its end, and an em
 
 ## 2026-12-29 — Strategy selection score reuse
 
-**Status:** Committed locally: engine `basic_agent` `197db3d` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this entry). **Not pushed, not deployed.** Engine file: `src/llm_planner.cpp`. Parent files: `tests/planner_goal_embed_reuse_tests.cpp` and this entry. No live inference, no cache, no schema change. E3 remains paused; extraction research remains closed.
+**Status:** Included in the 2026-12-29 publication checkpoint. Engine `basic_agent` `197db3d` (branch `fix/g1e-trajectory-default`); parent `9131a35` (gitlink, tests, this entry). **Not deployed.** Engine file: `src/llm_planner.cpp`. Parent files: `tests/planner_goal_embed_reuse_tests.cpp` and this entry. No live inference, no cache, no schema change. E3 remains paused; extraction research remains closed.
 
 **Change:** `selectRelevantStrategy` returns the winning goal cosine with the strategy. `create_plan` uses it for the planner prompt, the `STRATEGY_INJECTION` and `PLANNER_CONTEXT_ASSEMBLY` logs, and the experience capture. It no longer embeds the winner a second time to recompute the same score. For *k* eligible strategies, a plan with a winner makes *k* strategy embeds instead of *k* + 1. Plans without a winner are unchanged.
 
@@ -130,7 +130,7 @@ The deadline is needed because a timed-out step still runs to its end, and an em
 
 ## 2026-12-29 — Cognitive-state (C) embedding reuse across steps
 
-**Status:** Committed locally: engine `basic_agent` `ca17c5e` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, CMake registration, this entry, documentation corrections). **Not pushed, not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`. Parent files: `tests/cognitive_state_embed_reuse_tests.cpp`, its `tests/CMakeLists.txt` block, the updated sequence in `tests/planner_goal_embed_reuse_tests.cpp`, this entry, `improvements.md`, `GRAG.md` and `cognate.md`. No live inference. E3 remains paused; extraction research remains closed.
+**Status:** Included in the 2026-12-29 publication checkpoint. Engine `basic_agent` `ca17c5e` (branch `fix/g1e-trajectory-default`); parent `7360c23` (gitlink, tests, CMake registration, this entry, documentation corrections). **Not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`. Parent files: `tests/cognitive_state_embed_reuse_tests.cpp`, its `tests/CMakeLists.txt` block, the updated sequence in `tests/planner_goal_embed_reuse_tests.cpp`, this entry, `improvements.md`, `GRAG.md` and `cognate.md`. No live inference. E3 remains paused; extraction research remains closed.
 
 **Change:** `ExecutiveController` now remembers the text C was embedded from. After a successful step it skips the embed only when that text is unchanged and `acceptsStoredEmbedding` still accepts the vector it holds. When it skips, it still writes C back to the `RAGPipeline` slot, which chat can replace. Plan start and resume always embed G and C as before. The progress fields are still `"none"` and GRAG scoring is unchanged.
 
@@ -156,7 +156,7 @@ The deadline is needed because a timed-out step still runs to its end, and an em
 
 ## 2026-12-29 — Planner raw-goal embedding reuse when saving the plan
 
-**Status:** Committed locally: engine `basic_agent` `d5cac76` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, CMake registration, this entry, findings). **Not pushed, not deployed.** Engine files: `include/llm_planner.h`, `src/llm_planner.cpp`. Parent files: `tests/planner_goal_embed_reuse_tests.cpp`, its `tests/CMakeLists.txt` block, this entry, and the findings in `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
+**Status:** Included in the 2026-12-29 publication checkpoint. Engine `basic_agent` `d5cac76` (branch `fix/g1e-trajectory-default`); parent `424c679` (gitlink, tests, CMake registration, this entry, findings). **Not deployed.** Engine files: `include/llm_planner.h`, `src/llm_planner.cpp`. Parent files: `tests/planner_goal_embed_reuse_tests.cpp`, its `tests/CMakeLists.txt` block, this entry, and the findings in `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
 
 **Change:** `LLMPlanner::create_plan` embeds the raw goal for strategy and trajectory selection. It now passes that accepted vector, with its source text, to `save_plan`. `save_plan` reuses it only when the vector is nonempty and the source text exactly equals `cleanGoalForStorage(plan.goal)`, which is the text it would otherwise embed. In every other case it embeds as before. The existing `acceptsStoredEmbedding` check still runs on whichever vector is used. `revise_plan` passes no vector and is unchanged.
 
