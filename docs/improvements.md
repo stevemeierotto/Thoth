@@ -126,6 +126,8 @@ Cognitive-state progress fields and the GRAG directional signal are research que
 
 **F.3 (2026-12-30):** Provider embedding requests are logged at the `EmbeddingEngine` boundary to sibling `embedding_calls.jsonl`. Generation-call counts stay generation-only. Observed request counts stay distinct from complete totals. The pre-plan goal embedding remains an explicit unowned limitation. F.3 is committed locally. Incremental scoring is not started.
 
+**F.4.1 (2026-12-30):** Measurement integrity is committed locally. The projection surfaces JSONL source availability and malformed skip counts, preserves unowned generation observations, and restricts completeness only for measurements that depend on an affected source. First-record-wins metrics behavior is retained. A clean source does not establish telemetry completeness. F.4.2 remaining generation telemetry and F.4.3 read-only lifecycle assembly are not started. Incremental scoring is not started.
+
 ---
 
 ## Controller / memory correctness (2026-12-24)

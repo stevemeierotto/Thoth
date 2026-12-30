@@ -1,6 +1,6 @@
-# Lifecycle observation projection (F.1 / F.2 / F.3)
+# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1)
 
-**Status:** F.1, F.2, and F.3 implemented and committed locally 2026-12-30. Diagnostic only. Not a scoring change.  
+**Status:** F.1, F.2, F.3, and F.4.1 implemented and committed locally 2026-12-30. Diagnostic only. Not a scoring change.  
 **Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`  
 **Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F
@@ -24,7 +24,7 @@ Joins use existing identifiers:
 - embedding-request `plan_id` / `request_id`
 - retrieval diagnostics `plan_id` when present
 
-Duplicate `metrics_id`, `generation_id`, and `request_id` rows are counted once. Generation-call joins ignore non-`GENERATION_CALL` events so generation counts stay generation-only.
+Duplicate `metrics_id`, `generation_id`, and `request_id` rows are counted once. The first cognitive-metrics row for a `metrics_id` / `plan_id` wins, even if a later duplicate disagrees. Generation-call joins ignore non-`GENERATION_CALL` events so generation counts stay generation-only. Generation rows with an empty `plan_id` stay in `unowned_generation_calls` and are not attached to a plan.
 
 ## Identifier and lineage semantics
 
@@ -110,6 +110,19 @@ Other limits that remain:
 - Cognitive metrics omit Stage 2 axes. The projection joins those axes from trajectory capture.
 - The projection does not grade cognitive correctness.
 
+## F.4.1 measurement integrity
+
+`loadSourcesReadOnly()` records, for each JSONL source, whether the path was provided, whether the file could be opened, how many object rows loaded, and how many malformed lines were skipped. The projection surfaces that status under `sources`. An omitted path is `not_provided`. A provided path that cannot be opened is `unavailable`. An opened empty file is `available` with zero rows.
+
+Completeness restrictions apply only to measurements that depend on the affected source:
+
+- A malformed or unavailable metrics source keeps lifecycle token totals and `computational_measurements` unmeasured. Trajectory execution, Stage 2 axes, and trajectory retrieval delivery stay available when those records are present.
+- A malformed or unavailable generation source keeps lifecycle generation totals unmeasured. Surviving owned generation rows may still produce attempt-level observed counts.
+- A malformed or unavailable embedding source keeps lifecycle observed embedding totals unmeasured. Surviving owned embedding rows may still produce attempt-level observed counts. Complete embedding totals stay unmeasured.
+- A malformed retrieval-diagnostics source is not used to invent delivery counts. Trajectory retrieval delivery remains independently measured.
+
+A clean or available JSONL source does not establish telemetry completeness. Append-failure counters are deferred. Observed generation and embedding counts remain observations, not proven complete totals.
+
 ## Out of scope
 
-F.1, F.2, and F.3 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. Incremental scoring remains unstarted.
+F.1, F.2, F.3, and F.4.1 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. Incremental scoring remains unstarted. Remaining generation-call logging is F.4.2. Read-only lifecycle assembly from memory and default log paths is F.4.3.

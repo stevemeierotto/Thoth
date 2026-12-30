@@ -693,6 +693,297 @@ int main() {
         const auto* attempt = findAttempt(projection, "plan-file");
         expect(attempt != nullptr && attempt->value("duplicate_metrics", false) == true,
                "jsonl: second metrics row for the same id is not a second measurement");
+        expect(projection.at("sources").at("cognitive_metrics").value("skipped_malformed", 0) == 1,
+               "jsonl: malformed skip count is surfaced");
+        expect(projection.at("sources").at("cognitive_metrics").value("availability", "")
+                   == "available",
+               "jsonl: metrics file is available");
+        fs::remove_all(dir);
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-dup", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-dup")));
+        sources.cognitive_metrics.push_back(metricsRow("plan-dup", "completed", 1.0, 5, 270));
+        sources.cognitive_metrics.push_back(metricsRow("plan-dup", "failed", 0.0, 1, 999));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-dup");
+        const auto* life = findLifecycle(projection, "plan-dup");
+        expect(attempt && life, "conflicting duplicate metrics: records present");
+        if (attempt && life) {
+            expect(attempt->value("duplicate_metrics", false) == true,
+                   "conflicting duplicate metrics: later row is recorded as duplicate");
+            expect(attempt->at("metrics_tokens").value("value", 0.0) == 270.0,
+                   "conflicting duplicate metrics: first payload wins");
+            expect(life->at("metrics_tokens").value("value", 0.0) == 270.0,
+                   "conflicting duplicate metrics: lifecycle tokens keep the first payload");
+            expect(attempt->at("execution_success").value("value", false) == true,
+                   "conflicting duplicate metrics: later failed outcome does not replace trajectory");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-unowned-gen", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-unowned-gen")));
+        sources.cognitive_metrics.push_back(
+            metricsRow("plan-unowned-gen", "completed", 1.0, 5, 1200));
+        sources.generation_calls.push_back(
+            generationRow("plan-unowned-gen", "gen-owned", "plan", true, 400));
+        nlohmann::json unowned = generationRow("", "gen-unowned", "plan", true, 50);
+        unowned.erase("plan_id");
+        sources.generation_calls.push_back(unowned);
+        sources.generation_calls.push_back(unowned);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-unowned-gen");
+        expect(attempt != nullptr, "unowned generation: attempt present");
+        expect(projection["attempts"].size() == 1,
+               "unowned generation: empty plan_id does not create an attempt");
+        if (attempt) {
+            expect(attempt->at("generation").at("call_count").value("value", 0) == 1,
+                   "unowned generation: unowned row does not inflate the plan count");
+        }
+        expect(projection.at("unowned_generation_calls").at("observed_call_count").value("value", 0)
+                   == 1,
+               "unowned generation: duplicate unowned generation_id counted once");
+        expect(projection.at("unowned_generation_calls").value("attached_to_active_plan", true)
+                   == false,
+               "unowned generation: row is not attached to the active plan");
+    }
+
+    {
+        const fs::path dir = fs::temp_directory_path() / "thoth-lifecycle-observation-f41";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        const fs::path metrics = dir / "cognitive_metrics.jsonl";
+        const fs::path generation = dir / "generation_calls.jsonl";
+        const fs::path embedding = dir / "embedding_calls.jsonl";
+        const fs::path retrieval = dir / "retrieval.jsonl";
+        const fs::path missing = dir / "missing.jsonl";
+        const fs::path empty_generation = dir / "empty_generation.jsonl";
+        {
+            std::ofstream out(metrics);
+            out << metricsRow("plan-f41", "completed", 1.0, 5, 1200).dump() << "\n";
+        }
+        {
+            std::ofstream out(generation);
+            out << generationRow("plan-f41", "gen-plan", "plan", true, 400).dump() << "\n";
+            out << "{not-json\n";
+        }
+        {
+            std::ofstream out(embedding);
+            out << embeddingRow("plan-f41", "emb-1", 1, true, true, false, 9).dump() << "\n";
+        }
+        {
+            std::ofstream out(empty_generation);
+        }
+        Sources malformed_generation = Thoth::LifecycleObservation::loadSourcesReadOnly(
+            metrics.string(), generation.string(), "",
+            {makeTrajectory("plan-f41", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                            completeCapture("plan-f41"))},
+            embedding.string());
+        const auto malformed_generation_projection = project(malformed_generation);
+        const auto* gen_attempt = findAttempt(malformed_generation_projection, "plan-f41");
+        const auto* gen_life = findLifecycle(malformed_generation_projection, "plan-f41");
+        expect(gen_attempt && gen_life, "malformed generation source: records present");
+        if (gen_attempt && gen_life) {
+            expect(malformed_generation_projection.at("sources")
+                           .at("generation_calls")
+                           .value("skipped_malformed", 0)
+                       == 1,
+                   "malformed generation source: skip count surfaced");
+            expect(gen_attempt->at("generation").at("call_count").value("value", 0) == 1,
+                   "malformed generation source: surviving owned row stays an observed count");
+            expect(gen_life->at("generation_call_count").value("state", "") == kUnmeasured,
+                   "malformed generation source: lifecycle generation total stays unmeasured");
+            expect(gen_attempt->at("execution_success").value("state", "") == kMeasured,
+                   "malformed generation source: trajectory execution remains independently measured");
+            expect(gen_life->at("computational_measurements").value("state", "") == kMeasured,
+                   "malformed generation source: metrics-backed computational measurements stay");
+            expect(gen_life->at("observed_embedding_request_count").value("value", 0) == 1,
+                   "malformed generation source: clean embedding observations stay");
+        }
+
+        {
+            std::ofstream out(metrics);
+            out << metricsRow("plan-f41", "completed", 1.0, 5, 1200).dump() << "\n";
+            out << "{bad-metrics\n";
+        }
+        {
+            std::ofstream out(generation);
+            out << generationRow("plan-f41", "gen-plan", "plan", true, 400).dump() << "\n";
+        }
+        Sources malformed_metrics = Thoth::LifecycleObservation::loadSourcesReadOnly(
+            metrics.string(), generation.string(), "",
+            {makeTrajectory("plan-f41", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                            completeCapture("plan-f41"))},
+            embedding.string());
+        const auto malformed_metrics_projection = project(malformed_metrics);
+        const auto* met_attempt = findAttempt(malformed_metrics_projection, "plan-f41");
+        const auto* met_life = findLifecycle(malformed_metrics_projection, "plan-f41");
+        expect(met_attempt && met_life, "malformed metrics source: records present");
+        if (met_attempt && met_life) {
+            expect(met_life->at("computational_measurements").value("state", "") == kUnmeasured,
+                   "malformed metrics source: computational measurements stay unmeasured");
+            expect(met_life->at("metrics_tokens").value("state", "") == kUnmeasured,
+                   "malformed metrics source: lifecycle tokens stay unmeasured");
+            expect(met_attempt->at("execution_success").value("value", false) == true,
+                   "malformed metrics source: trajectory execution remains measured");
+            expect(met_attempt->at("objective_satisfaction").value("state", "") == kMeasured,
+                   "malformed metrics source: Stage 2 satisfaction remains independently measured");
+            expect(met_attempt->at("retrieval_delivery").value("retrieved_chunk_count_source", "")
+                       == "plan_attempt_records",
+                   "malformed metrics source: trajectory retrieval remains independently measured");
+            expect(met_life->at("retrieved_chunk_count").value("source", "")
+                       == "sum_plan_attempt_retrievals",
+                   "malformed metrics source: lifecycle retrieval falls back to trajectory sums");
+            expect(met_life->at("generation_call_count").value("value", 0) == 1,
+                   "malformed metrics source: clean generation observations stay");
+        }
+
+        {
+            std::ofstream out(retrieval);
+            out << "{bad-retrieval\n";
+        }
+        Sources malformed_retrieval = Thoth::LifecycleObservation::loadSourcesReadOnly(
+            metrics.string(), generation.string(), retrieval.string(),
+            {makeTrajectory("plan-f41", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                            completeCapture("plan-f41"))},
+            embedding.string());
+        const auto malformed_retrieval_projection = project(malformed_retrieval);
+        const auto* ret_attempt = findAttempt(malformed_retrieval_projection, "plan-f41");
+        expect(malformed_retrieval_projection.at("sources")
+                       .at("retrieval_diagnostics")
+                       .value("skipped_malformed", 0)
+                   == 1,
+               "malformed retrieval source: skip count surfaced");
+        expect(ret_attempt != nullptr
+                   && ret_attempt->at("retrieval_delivery").value("retrieved_chunk_count_source", "")
+                          == "plan_attempt_records",
+               "malformed retrieval source: trajectory delivery remains independently measured");
+
+        {
+            std::ofstream out(embedding);
+            out << embeddingRow("plan-f41", "emb-1", 1, true, true, false, 9).dump() << "\n";
+            out << "{bad-embed\n";
+        }
+        {
+            std::ofstream out(metrics);
+            out << metricsRow("plan-f41", "completed", 1.0, 5, 1200).dump() << "\n";
+        }
+        Sources malformed_embedding = Thoth::LifecycleObservation::loadSourcesReadOnly(
+            metrics.string(), generation.string(), "",
+            {makeTrajectory("plan-f41", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                            completeCapture("plan-f41"))},
+            embedding.string());
+        const auto malformed_embedding_projection = project(malformed_embedding);
+        const auto* emb_attempt = findAttempt(malformed_embedding_projection, "plan-f41");
+        const auto* emb_life = findLifecycle(malformed_embedding_projection, "plan-f41");
+        expect(emb_attempt && emb_life, "malformed embedding source: records present");
+        if (emb_attempt && emb_life) {
+            expect(emb_attempt->at("embedding").at("observed_request_count").value("value", 0) == 1,
+                   "malformed embedding source: surviving owned request stays observed");
+            expect(emb_life->at("observed_embedding_request_count").value("state", "")
+                       == kUnmeasured,
+                   "malformed embedding source: lifecycle observed embedding total unmeasured");
+            expect(emb_life->at("complete_embedding_request_count").value("state", "")
+                       == kUnmeasured,
+                   "malformed embedding source: complete embedding total stays unmeasured");
+            expect(emb_life->at("computational_measurements").value("state", "") == kMeasured,
+                   "malformed embedding source: metrics-backed computational measurements stay");
+        }
+
+        Sources omitted = Thoth::LifecycleObservation::loadSourcesReadOnly(
+            metrics.string(), "", "",
+            {makeTrajectory("plan-f41", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                            completeCapture("plan-f41"))});
+        const auto omitted_projection = project(omitted);
+        expect(omitted_projection.at("sources").at("generation_calls").value("availability", "")
+                   == "not_provided",
+               "source availability: omitted generation path is not_provided");
+        expect(omitted_projection.at("sources")
+                       .at("generation_calls")
+                       .value("complete_telemetry_established", true)
+                   == false,
+               "source availability: omitted path does not establish completeness");
+
+        Sources missing_source = Thoth::LifecycleObservation::loadSourcesReadOnly(
+            metrics.string(), missing.string(), "",
+            {makeTrajectory("plan-f41", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                            completeCapture("plan-f41"))},
+            embedding.string());
+        const auto missing_projection = project(missing_source);
+        const auto* missing_life = findLifecycle(missing_projection, "plan-f41");
+        expect(missing_projection.at("sources").at("generation_calls").value("availability", "")
+                   == "unavailable",
+               "source availability: missing generation file is unavailable");
+        expect(missing_life != nullptr
+                   && missing_life->at("generation_call_count").value("state", "") == kUnmeasured,
+               "source availability: unavailable generation source keeps lifecycle counts unmeasured");
+        expect(missing_life != nullptr
+                   && missing_life->at("computational_measurements").value("state", "") == kMeasured,
+               "source availability: unavailable generation does not unmeasure metrics");
+
+        Sources empty_source = Thoth::LifecycleObservation::loadSourcesReadOnly(
+            metrics.string(), empty_generation.string(), "",
+            {makeTrajectory("plan-f41", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                            completeCapture("plan-f41"))},
+            embedding.string());
+        const auto empty_projection = project(empty_source);
+        expect(empty_projection.at("sources").at("generation_calls").value("availability", "")
+                   == "available",
+               "source availability: empty generation file is available");
+        expect(empty_projection.at("sources").at("generation_calls").value("loaded_object_rows", -1)
+                   == 0,
+               "source availability: empty generation file loaded zero rows");
+        expect(empty_projection.at("sources").value("clean_source_establishes_telemetry_completeness",
+                                                    true)
+                   == false,
+               "source availability: a clean source does not establish telemetry completeness");
+
+        {
+            std::ofstream out(generation);
+            out << generationRow("plan-f41", "gen-plan", "plan", true, 400).dump() << "\n";
+        }
+        {
+            std::ofstream out(embedding);
+            out << embeddingRow("plan-f41", "emb-1", 1, true, true, false, 9).dump() << "\n";
+        }
+        Sources clean = Thoth::LifecycleObservation::loadSourcesReadOnly(
+            metrics.string(), generation.string(), missing.string(),
+            {makeTrajectory("plan-f41", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                            completeCapture("plan-f41"))},
+            embedding.string());
+        const auto clean_projection = project(clean);
+        const auto* clean_life = findLifecycle(clean_projection, "plan-f41");
+        expect(clean_projection.at("sources").at("cognitive_metrics").value("availability", "")
+                   == "available",
+               "clean source: metrics file available");
+        expect(clean_projection.at("sources")
+                       .at("cognitive_metrics")
+                       .value("complete_telemetry_established", true)
+                   == false,
+               "clean source: available metrics file does not establish telemetry completeness");
+        expect(clean_life != nullptr
+                   && clean_life->value("telemetry_completeness_established", true) == false,
+               "clean source: lifecycle does not claim telemetry completeness");
+        expect(clean_life != nullptr
+                   && clean_life->at("computational_measurements").value("state", "") == kMeasured,
+               "clean source: complete terminal metrics still support computational measurements");
+        expect(clean_life != nullptr
+                   && clean_life->at("generation_call_count").value("complete_total", true) == false,
+               "clean source: lifecycle generation count is observed, not a complete total");
+        expect(clean_projection.at("sources").at("retrieval_diagnostics").value("availability", "")
+                   == "unavailable",
+               "clean source: missing optional retrieval file is unavailable");
+        const auto* clean_attempt = findAttempt(clean_projection, "plan-f41");
+        expect(clean_attempt != nullptr
+                   && clean_attempt->at("retrieval_delivery").value("retrieved_chunk_count_source", "")
+                          == "plan_attempt_records",
+               "clean source: unavailable retrieval diagnostics do not unmeasure trajectory delivery");
         fs::remove_all(dir);
     }
 

@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-30 (F.3 embedding request telemetry)
+Last updated: 2026-12-30 (F.4.1 measurement integrity)
 
 
+
+## 2026-12-30 — F.4.1 measurement integrity
+
+**Status:** Committed locally: engine `basic_agent` `84474e1` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, extra inference, or runtime-cognition join of diagnostic logs. F.4.2 and F.4.3 are not started.
+
+**Change:** `loadSourcesReadOnly()` now records JSONL source availability, loaded row counts, and malformed skip counts. The projection surfaces that status. Generation rows with an empty `plan_id` stay in an unowned bucket and are not attached to a plan. Completeness restrictions apply only to measurements that depend on an unavailable or malformed source. Independently supported trajectory, Stage 2, and surviving owned-row observations stay available. A clean source does not establish telemetry completeness.
+
+**Duplicate metrics:** First-record-wins is retained. Runtime delivery uses `metrics_id = plan_id` and `appendIfNotDelivered`. No defect was established in which a later metrics row is a correction. Conflicting duplicates keep the first payload and set `duplicate_metrics`.
+
+**Verification (2026-12-30, mock inference only):** Focused `thoth-lifecycle-observation-tests` passed, covering malformed skip counts, omitted/missing/empty sources, source-scoped completeness restrictions, independently supported observations, unowned generation rows, and conflicting duplicate metrics with first-record-wins. Full `build-debug` succeeded. Offline `ctest -L '^pr$' -LE live`: **154/154**, including isolation resets, the F.1/F.3/F.4.1 suites, and the separately uncommitted `copied_index` test. Live tests were excluded.
+
+**Limits:** Append-failure counters and pre-plan goal-embedding identity remain deferred. Remaining unlogged `generateCall` paths are F.4.2. Assembling trajectories and default log paths is F.4.3.
 
 ## 2026-12-30 — F.3 embedding request telemetry
 
