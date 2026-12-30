@@ -4,10 +4,9 @@
  * Thoth — planner raw-goal embedding and strategy score reuse tests.
  *
  * LLMPlanner::create_plan embeds the raw goal once for strategy and trajectory
- * selection, then save_plan reuses that accepted vector for the plan row. An empty
- * or rejected first vector still lets save_plan embed again. Reuse also removes the
- * second call's independent chance to fail after the first one succeeded.
- * revise_plan has no earlier vector and still embeds in save_plan.
+ * selection. save_plan persists the plan row and leaves plans.embedding empty.
+ * A failed or rejected first vector is not retried at save time. revise_plan
+ * does not embed the goal.
  *
  * Strategy selection embeds each eligible strategy once. The prompt, logs, and
  * experience capture report the score the winner was selected on.
@@ -293,6 +292,7 @@ void expectRow(Rig& rig, const Plan& plan, const std::string& name) {
     expect(row->goal == plan.goal, name + ": stored goal text matches the plan");
     expect(row->plan_json == plan.to_json().dump(), name + ": stored plan JSON matches the plan");
     expect(row->status == static_cast<int>(plan.status), name + ": stored status matches the plan");
+    expect(row->embedding.empty(), name + ": plans.embedding left empty");
 }
 
 std::vector<float> storedVector(Rig& rig, const Plan& plan) {
@@ -308,8 +308,6 @@ void testCreatePlanExits(const fs::path& ws) {
     expect(accepted.plan_origin == "model", "accepted: model plan used");
     expectCount(rig.log.rawCount(), 1, "accepted: raw goal embedded once");
     expectRow(rig, accepted, "accepted");
-    expect(sameVec(storedVector(rig, accepted), rig.expected(kGoal)),
-           "accepted: stored vector is the raw-goal vector");
 
     rig.plan_response = "not a plan";
     rig.log.reset();
@@ -318,8 +316,6 @@ void testCreatePlanExits(const fs::path& ws) {
            "fallback: programmatic plan used");
     expectCount(rig.log.rawCount(), 1, "fallback: raw goal embedded once");
     expectRow(rig, fallback, "fallback");
-    expect(sameVec(storedVector(rig, fallback), rig.expected(kGoal)),
-           "fallback: stored vector is the raw-goal vector");
     rig.plan_response = kPlanJson;
 
     // Oversized Rules make the protected core alone exceed the planner budget.
@@ -335,8 +331,6 @@ void testCreatePlanExits(const fs::path& ws) {
            "core overflow: fallback plan without a model call");
     expectCount(rig.log.rawCount(), 1, "core overflow: raw goal embedded once");
     expectRow(rig, overflow, "core overflow");
-    expect(sameVec(storedVector(rig, overflow), rig.expected(kGoal)),
-           "core overflow: stored vector is the raw-goal vector");
 
     // This exit keeps the injected goal on the plan, so the saved goal must be cleaned.
     rig.log.reset();
@@ -346,8 +340,6 @@ void testCreatePlanExits(const fs::path& ws) {
            "undeliverable continuation: planner fails closed");
     expectCount(rig.log.rawCount(), 1, "undeliverable continuation: raw goal embedded once");
     expectRow(rig, undeliverable, "undeliverable continuation");
-    expect(sameVec(storedVector(rig, undeliverable), rig.expected(kGoal)),
-           "undeliverable continuation: stored vector is the cleaned-goal vector");
     fs::remove(tmpl);
 }
 
@@ -364,32 +356,24 @@ void testRetryAndRejection(const fs::path& ws) {
         rig.log.reset();
         rig.log.fail_first = 1;
         const Plan retried = rig.planner->create_plan(kGoal);
-        expectCount(rig.log.rawCount(), 2, mode + " first failure: save_plan embeds again");
+        expectCount(rig.log.rawCount(), 1, mode + " first failure: save_plan does not embed again");
         expectRow(rig, retried, mode + " first failure");
-        expect(sameVec(storedVector(rig, retried), rig.expected(kGoal)),
-               mode + " first failure: retry vector stored");
+        expect(!retried.steps.empty(), mode + " first failure: plan still persisted");
 
         rig.log.reset();
         rig.log.first_dim = 64;
         const Plan mismatched = rig.planner->create_plan(kGoal);
-        expectCount(rig.log.rawCount(), 2, mode + " wrong dimension: save_plan embeds again");
+        expectCount(rig.log.rawCount(), 1, mode + " wrong dimension: save_plan does not embed again");
         expectRow(rig, mismatched, mode + " wrong dimension");
-        expect(sameVec(storedVector(rig, mismatched), rig.expected(kGoal)),
-               mode + " wrong dimension: retry vector stored");
+        expect(rig.rag->engine->acceptsStoredEmbedding(rig.expected(kGoal)),
+               mode + " wrong dimension: healthy 768-d vector still accepted");
 
         rig.log.reset();
-        rig.log.fail_first = 2;
+        rig.log.fail_first = 1;
         const Plan failed = rig.planner->create_plan(kGoal);
-        expectCount(rig.log.rawCount(), 2, mode + " total failure: both attempts made");
-        expectRow(rig, failed, mode + " total failure");
-        expect(storedVector(rig, failed).empty(), mode + " total failure: no vector stored");
-
-        // Intended difference: there is no second call left to fail.
-        rig.log.reset();
-        rig.log.fail_only_call = 2;
-        const Plan kept = rig.planner->create_plan(kGoal);
-        expect(sameVec(storedVector(rig, kept), rig.expected(kGoal)),
-               mode + " second-call failure: accepted vector is still stored");
+        expectCount(rig.log.rawCount(), 1, mode + " failed first embed: one attempt only");
+        expectRow(rig, failed, mode + " failed first embed");
+        expect(storedVector(rig, failed).empty(), mode + " failed first embed: no vector stored");
     }
     unsetenv("THOTH_EMBED_STRICT");
 }
@@ -438,8 +422,6 @@ void testSelection(const fs::path& ws) {
         expect((capture.find("\"plan_reuse_selected\":true") != std::string::npos) == reuse,
                name + ": plan-reuse selection as expected");
         expectRow(rig, plan, name);
-        expect(sameVec(storedVector(rig, plan), rig.expected(source)),
-               name + ": stored vector matches the saved goal");
         std::cout << "OBSERVED " << name
                   << " prompt=" << std::hash<std::string>{}(rig.last_plan_prompt)
                   << " capture=" << capture << "\n";
@@ -448,7 +430,7 @@ void testSelection(const fs::path& ws) {
     check(kGoal + "  \n", kGoal + "  \n", false, "trailing whitespace");
     check(kGoal + "  " + kReuseBlock, kGoal, true, "injected reuse with trailing whitespace");
 
-    // A failed first embed selects nothing, even though the save-time retry succeeds.
+    // A failed first embed selects nothing. save_plan does not retry the embed.
     rig.log.reset();
     rig.log.fail_first = 1;
     const Plan none = rig.planner->create_plan(kGoal);
@@ -456,6 +438,7 @@ void testSelection(const fs::path& ws) {
     expect(capture.find("strategy-near") == std::string::npos &&
                capture.find("trajectory-near") == std::string::npos,
            "failed first embed: no experience selected");
+    expectCount(rig.log.rawCount(), 1, "failed first embed: no save-time retry");
 }
 
 /** Metadata of every app-log row for `event` after byte `from`. */
@@ -598,22 +581,20 @@ void testRevision(const fs::path& ws) {
 
     rig.log.reset();
     const Plan revised = rig.planner->revise_plan(plan, failure);
-    expectCount(rig.log.rawCount(), 1, "revision: raw goal embedded once");
+    expectCount(rig.log.rawCount(), 0, "revision: save_plan does not embed the goal");
     expectRow(rig, revised, "revision");
-    expect(sameVec(storedVector(rig, revised), rig.expected(kGoal)), "revision: vector stored");
 
     rig.log.reset();
     rig.log.fail_first = 1;
     const Plan rejected = rig.planner->revise_plan(plan, failure);
-    expectCount(rig.log.rawCount(), 1, "revision embed failure: no extra attempt");
-    expectRow(rig, rejected, "revision embed failure");
-    expect(storedVector(rig, rejected).empty(), "revision embed failure: no vector stored");
+    expectCount(rig.log.rawCount(), 0, "revision: no embed attempt to fail");
+    expectRow(rig, rejected, "revision without embedding");
 
     rig.plan_response = "not a plan";
     rig.log.reset();
     const Plan kept = rig.planner->revise_plan(plan, failure);
     expect(kept.steps.size() == plan.steps.size(), "kept revision: existing plan returned");
-    expectCount(rig.log.rawCount(), 1, "kept revision: raw goal embedded once");
+    expectCount(rig.log.rawCount(), 0, "kept revision: save_plan does not embed the goal");
 }
 
 void testGoalLifecycle(const fs::path& ws) {

@@ -1,8 +1,25 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-29 (publication checkpoint)
+Last updated: 2026-12-30 (saved-plan embedding computation removed)
 
 
+
+## 2026-12-30 — Saved-plan embedding computation removed
+
+**Status:** Committed locally: engine `basic_agent` `72ea8cf` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No live inference, no production enablement. E3 remains paused; extraction research remains closed.
+
+**Change:** `LLMPlanner::save_plan` no longer embeds the goal or reuses a selection vector. It still writes `plan_id`, goal, `plan_json`, status, score and timestamps. `plans.embedding` is left empty, which `saveCognatePlan` already stores as SQL NULL. The unused `GoalEmbedding` argument and save-time reuse/retry logic were removed. `create_plan` still embeds the raw goal for strategy and trajectory selection. Controller checkpoints, `active_plans` recovery, `past_plans.goal_embedding` reuse and `trajectories.embedding` experience processing are unchanged.
+
+**Embed calls:**
+- `revise_plan`: 1 → 0 goal embeds
+- Failed or rejected first `create_plan` embed: 2 → 1 raw-goal embeds (no save-time retry)
+- Healthy `create_plan`: still 1 raw-goal embed for selection
+
+**Compatibility:** The `plans` table and nullable `embedding` column are unchanged. Repository load/save still round-trips a historical BLOB. No schema migration and no historical data deletion. Existing host rows were already NULL after controller checkpoints.
+
+**Verification (2026-12-30, mock inference only):** `thoth-planner-goal-embed-reuse-tests` (239) and `thoth-embed-safety-tests` (106) passed. Offline `ctest -L '^pr$' -LE live`: **151/151**, counting isolation resets and the separately uncommitted `copied_index` test. A private network namespace was unavailable on this host.
+
+**Limits:** External tools that might read historical `plans.embedding` blobs were not checked. The Docker database was not checked. Production latency was not measured.
 
 ## 2026-12-29 — Prefetch lifecycle: one owner per step
 

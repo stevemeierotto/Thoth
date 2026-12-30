@@ -663,13 +663,19 @@ void testWarmMixedSearchReturnsValidExcludesIncompatible() {
 
 /**
  * Drive LLMPlanner::create_plan → save_plan and load the cognate row immediately.
- * No ExecutiveController, so no executive overwrite of plans.embedding.
+ * Also returns the live goal embedding create_plan still computes for selection.
  */
-Memory::CognatePlanRecord runPlannerSavePlanAndLoad(
+struct CognateSaveProbe {
+    Memory::CognatePlanRecord rec;
+    std::vector<float> live_goal_embedding;
+};
+
+CognateSaveProbe runPlannerSavePlanAndLoad(
     EmbeddingEngine::Method method,
     std::unique_ptr<Thoth::InferenceClient> embedClient,
     const std::string& dbPath,
     const std::string& goal) {
+    CognateSaveProbe probe;
     Config cfg;
     cfg.database_path = dbPath;
     cfg.llm_model = "deterministic-fake";
@@ -686,10 +692,13 @@ Memory::CognatePlanRecord runPlannerSavePlanAndLoad(
     LLMPlanner planner(memory, rag, prompts, &llm);
     const Plan plan = planner.create_plan(goal);
     auto loaded = memory->loadCognatePlan(plan.plan_id);
-    if (!loaded) {
-        return {};
+    if (loaded) {
+        probe.rec = *loaded;
     }
-    return *loaded;
+    if (rag->engine) {
+        probe.live_goal_embedding = rag->engine->embed(goal);
+    }
+    return probe;
 }
 
 void testCognateSavePlanRejectsIncompatibleExternal() {
@@ -705,11 +714,12 @@ void testCognateSavePlanRejectsIncompatibleExternal() {
     }
     const fs::path root = dir;
     const std::string goal = "Investigate cache relay failure and recover the queue.";
-    const auto rec = runPlannerSavePlanAndLoad(
+    const auto probe = runPlannerSavePlanAndLoad(
         EmbeddingEngine::Method::External,
         makeFailingEmbedClient(),
         (root / "memory.db").string(),
         goal);
+    const auto& rec = probe.rec;
 
     expect(!rec.plan_id.empty(), "cognate reject: plan row persisted");
     expect(rec.goal.find("cache relay") != std::string::npos
@@ -718,7 +728,12 @@ void testCognateSavePlanRejectsIncompatibleExternal() {
            "cognate reject: goal text preserved");
     expect(!rec.plan_json.empty(), "cognate reject: plan JSON preserved");
     expect(rec.embedding.empty(),
-           "cognate reject: incompatible External fallback not persisted");
+           "cognate reject: planner leaves plans.embedding empty");
+    EmbeddingEngine externalProbe(EmbeddingEngine::Method::External);
+    expect(!probe.live_goal_embedding.empty(),
+           "cognate reject: non-strict External fallback still returns a vector");
+    expect(!externalProbe.acceptsStoredEmbedding(probe.live_goal_embedding),
+           "cognate reject: External fallback remains incompatible");
 
     restore("THOTH_EMBED_STRICT", savedStrict);
     std::error_code ec;
@@ -738,17 +753,19 @@ void testCognateSavePlanHealthyExternalAndIntentionalTfIdf() {
             return;
         }
         const fs::path root = dir;
-        const auto rec = runPlannerSavePlanAndLoad(
+        const auto probe = runPlannerSavePlanAndLoad(
             EmbeddingEngine::Method::External,
             makeHealthyClient(),
             (root / "memory.db").string(),
             "Investigate cache relay failure and recover the queue.");
+        const auto& rec = probe.rec;
         expect(!rec.plan_id.empty(), "cognate healthy: plan row persisted");
         expect(!rec.plan_json.empty(), "cognate healthy: plan JSON preserved");
-        expect(rec.embedding.size() == 768, "cognate healthy: embedding is 768");
+        expect(rec.embedding.empty(), "cognate healthy: planner leaves plans.embedding empty");
+        expect(probe.live_goal_embedding.size() == 768, "cognate healthy: live goal embedding is 768");
         EmbeddingEngine externalProbe(EmbeddingEngine::Method::External);
-        expect(externalProbe.acceptsStoredEmbedding(rec.embedding),
-               "cognate healthy: embedding accepted for External");
+        expect(externalProbe.acceptsStoredEmbedding(probe.live_goal_embedding),
+               "cognate healthy: live External embedding accepted");
         std::error_code ec;
         fs::remove_all(root, ec);
     }
@@ -762,22 +779,57 @@ void testCognateSavePlanHealthyExternalAndIntentionalTfIdf() {
             return;
         }
         const fs::path root = dir;
-        const auto rec = runPlannerSavePlanAndLoad(
+        const auto probe = runPlannerSavePlanAndLoad(
             EmbeddingEngine::Method::TfIdf,
             nullptr,
             (root / "memory.db").string(),
             "Investigate cache relay failure and recover the queue.");
+        const auto& rec = probe.rec;
         expect(!rec.plan_id.empty(), "cognate TfIdf: plan row persisted");
         expect(!rec.plan_json.empty(), "cognate TfIdf: plan JSON preserved");
+        expect(rec.embedding.empty(), "cognate TfIdf: planner leaves plans.embedding empty");
         EmbeddingEngine tfidfProbe(EmbeddingEngine::Method::TfIdf);
-        expect(tfidfProbe.acceptsStoredEmbedding(rec.embedding),
-               "cognate TfIdf: intentional 10000-d embedding accepted");
-        expect(rec.embedding.size() == 10000, "cognate TfIdf: embedding is 10000");
+        expect(tfidfProbe.acceptsStoredEmbedding(probe.live_goal_embedding),
+               "cognate TfIdf: intentional 10000-d live embedding accepted");
+        expect(probe.live_goal_embedding.size() == 10000, "cognate TfIdf: live embedding is 10000");
         std::error_code ec;
         fs::remove_all(root, ec);
     }
 
     restore("THOTH_EMBED_STRICT", savedStrict);
+}
+
+void testCognateHistoricalEmbeddingBlobStillLoads() {
+    char tmpl[] = "/tmp/thoth-cognate-legacy-XXXXXX";
+    char* dir = ::mkdtemp(tmpl);
+    if (!dir) {
+        expect(false, "mkdtemp for cognate historical blob");
+        return;
+    }
+    const fs::path root = dir;
+    Config cfg;
+    cfg.database_path = (root / "memory.db").string();
+    Memory memory(cfg);
+
+    Memory::CognatePlanRecord rec;
+    rec.plan_id = "legacy-cognate-blob";
+    rec.goal = "Investigate cache relay failure and recover the queue.";
+    rec.plan_json = R"({"plan_id":"legacy-cognate-blob","steps":[]})";
+    rec.status = 0;
+    rec.success_score = 0.0f;
+    rec.embedding = std::vector<float>(768, 0.1f);
+    rec.created_at = 1;
+    rec.updated_at = 1;
+    expect(memory.saveCognatePlan(rec), "historical cognate blob stores");
+
+    const auto loaded = memory.loadCognatePlan(rec.plan_id);
+    expect(loaded.has_value(), "historical cognate row loads");
+    expect(loaded && loaded->plan_json == rec.plan_json, "historical cognate JSON preserved");
+    expect(loaded && loaded->embedding.size() == 768,
+           "historical plans.embedding blob remains readable");
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
 }
 
 
@@ -1006,6 +1058,7 @@ int main() {
     testWarmMixedSearchReturnsValidExcludesIncompatible();
     testCognateSavePlanRejectsIncompatibleExternal();
     testCognateSavePlanHealthyExternalAndIntentionalTfIdf();
+    testCognateHistoricalEmbeddingBlobStillLoads();
     testCompatibilityIdFormatAndExactCompare();
     testEgarSameDimModelMismatchAndLegacyNull();
     testTrajectoryIndexFiltersByCompatId();

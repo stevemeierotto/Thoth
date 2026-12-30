@@ -22,7 +22,7 @@
 - Increase `kDefaultRetrieveLimit` for richer context (prompt size cost).
 
 **Storage:** `SQLiteMemoryRepository::storePastPlan()` → table `past_plans` (embedding v2).  
-**Not used for reuse:** `cognate_plans` (active snapshots / LLMPlanner `save_plan`).
+**Not used for reuse:** `cognate_plans` (active snapshots / LLMPlanner `save_plan`). As of 2026-12-30, `save_plan` no longer writes `plans.embedding`.
 
 ---
 
