@@ -11,6 +11,10 @@
  * A reflection or assessment successor continues the same goal. It inherits the brief,
  * the stored lineage and T, but not a prefetch made for one of its predecessor's steps.
  *
+ * A prefetch is an early attempt at one step. While it runs the step waits for it, up to
+ * the step's own timeout. Only a success stands in for the step, and a plan revision
+ * drops it because the query behind a step id may have changed.
+ *
  * Gates hold steps open, so each case fixes the order it needs.
  *
  * Artifacts go to the CTest isolation root (thoth_isolate_test). Run through CTest.
@@ -31,6 +35,7 @@
 #include "rag.h"
 #include "tools.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -39,6 +44,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -49,6 +55,26 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+
+namespace Thoth {
+
+/** Plants prefetch state that no known path leaves behind, to check the safeguard. */
+struct ExecutiveControllerP0TestAccess {
+    static void plantFinishedPrefetch(ExecutiveController& c, const StepResult& result) {
+        std::lock_guard<std::mutex> lock(c.mutex_);
+        c.prefetch_cache_[result.step_id] = result;
+    }
+    static void plantRunningPrefetch(ExecutiveController& c, const std::string& step_id,
+                                     std::future<StepResult> result) {
+        std::lock_guard<std::mutex> lock(c.mutex_);
+        c.prefetch_futures_.push_back(std::move(result));
+        c.prefetch_step_ids_.push_back(step_id);
+        c.prefetch_deadlines_.push_back(std::chrono::steady_clock::now() +
+                                        std::chrono::seconds(30));
+    }
+};
+
+} // namespace Thoth
 
 namespace {
 
@@ -178,6 +204,8 @@ Gate g_llm_a;
 std::atomic<int> g_tool_a_runs{0};
 std::atomic<int> g_tool_b_runs{0};
 std::atomic<int> g_tool_a_finished{0};
+std::atomic<int> g_embed_a_calls{0};
+std::atomic<int> g_embed_a_failures{0}; // Query A embeds still to fail.
 
 void releaseAll() {
     g_tool_a.release();
@@ -269,6 +297,13 @@ Plan makePlan(const std::string& id, const std::string& goal, std::vector<PlanSt
     return plan;
 }
 
+PlanStep llmStep(const std::string& id, const std::string& task) {
+    PlanStep step = baseStep(id, StepType::LLM, "");
+    step.description = task;
+    step.payload = {{"prompt", task}};
+    return step;
+}
+
 class ScriptPlanner : public IPlanner {
   public:
     std::string id;
@@ -278,6 +313,8 @@ class ScriptPlanner : public IPlanner {
     std::string brief;
     std::string lineage;
     int successors = 0;
+    std::function<Plan(const Plan&)> on_revise;
+    int revisions = 0;
 
     Plan create_plan(const std::string& goal) override {
         return makePlan(id, goal, steps);
@@ -295,7 +332,8 @@ class ScriptPlanner : public IPlanner {
         return create_plan(goal);
     }
     Plan revise_plan(const Plan& existing, const nlohmann::json&) override {
-        return existing;
+        ++revisions;
+        return on_revise ? on_revise(existing) : existing;
     }
 };
 
@@ -350,6 +388,8 @@ struct Rig {
         g_tool_a_runs = 0;
         g_tool_b_runs = 0;
         g_tool_a_finished = 0;
+        g_embed_a_calls = 0;
+        g_embed_a_failures = 0;
         cfg.database_path = (ws / ("rig" + std::to_string(++serial) + ".db")).string();
         cfg.llm_model = "mock";
         memory = std::make_shared<Memory>(cfg);
@@ -360,6 +400,11 @@ struct Rig {
             result.ok = true;
             for (const auto& text : req.inputs) {
                 if (text == kQueryA) {
+                    ++g_embed_a_calls;
+                    if (g_embed_a_failures > 0) {
+                        --g_embed_a_failures;
+                        throw std::runtime_error("probe embedding failure");
+                    }
                     g_embed_a.pass();
                 }
                 result.embeddings.push_back(rawVec(text));
@@ -619,11 +664,11 @@ void testReturnToRetiredPlan(const fs::path& ws) {
 }
 
 enum class Successor { Reflection, Assessment, ReflectionAfterFailedHandoff };
-/** When the predecessor's late prefetch finishes. */
+/** When the predecessor's overdue prefetch finishes. */
 enum class Leftover { BeforePlanning, WhilePlanning, AfterInstall };
 
 /**
- * Plan A dispatches r2 while the prefetch of r2 is still running, so that prefetch
+ * Plan A stops waiting for the prefetch of r2 and runs r2 itself, so that prefetch
  * finishes with no step left to use it. The successor has its own r2 with a new query.
  */
 void testSuccessor(const fs::path& ws, Successor kind, Leftover when) {
@@ -631,7 +676,7 @@ void testSuccessor(const fs::path& ws, Successor kind, Leftover when) {
         std::string(kind == Successor::Reflection   ? "reflection"
                     : kind == Successor::Assessment ? "assessment"
                                                     : "reflection after failed handoff") +
-        " successor, prefetch finishes " +
+        " successor, overdue prefetch finishes " +
         (when == Leftover::BeforePlanning  ? "before planning"
          : when == Leftover::WhilePlanning ? "while planning"
                                            : "after install");
@@ -657,13 +702,15 @@ void testSuccessor(const fs::path& ws, Successor kind, Leftover when) {
     g_tool_b.arm();
     g_last_a.arm();
     g_embed_a.armFirst();
+    PlanStep overdue = retrievalStep("r2", kQueryA, "t1");
+    overdue.failure_policy.timeout_ms = 1000;
     rig.start(
         "plan-A", kGoalA,
-        {toolStep("t1", "owner_A"), retrievalStep("r2", kQueryA, "t1"),
+        {toolStep("t1", "owner_A"), overdue,
          toolStep("a3", assessment ? "owner_A held_last" : "owner_A held_last then_fail", "r2")});
     expect(g_tool_a.waitEntered() && g_embed_a.waitEntered(), name + ": prefetch is running");
     g_tool_a.release();
-    expect(g_last_a.waitEntered(), name + ": plan A dispatched the same retrieval");
+    expect(g_last_a.waitEntered(), name + ": plan A ran the retrieval itself");
     if (when == Leftover::BeforePlanning) {
         g_embed_a.release();
         expect(rig.waitRetrievals(2), name + ": late prefetch finished");
@@ -762,6 +809,259 @@ void testShutdown(const fs::path& ws) {
     expect(g_tool_a_finished == 1, name + ": retired work finished before teardown");
 }
 
+/** Whatever prefetch state a predecessor leaves, its successor starts without it. */
+void testSuccessorSafeguard(const fs::path& ws, bool running) {
+    const std::string name = std::string("successor safeguard, ") +
+                             (running ? "running" : "finished") + " predecessor prefetch";
+    Rig rig(ws);
+    rig.controller->set_max_reflections(1);
+    Thoth::StepResult leftover;
+    leftover.step_id = "r2";
+    leftover.success = true;
+    leftover.data = {{"status", "success"}, {"owner", "RESULT_A"}};
+    std::promise<Thoth::StepResult> late;
+    rig.planner->on_successor = [&] {
+        rig.planner->id = "plan-B";
+        rig.planner->steps = {toolStep("t1", "owner_B"), retrievalStep("r2", kQueryB, "t1")};
+        if (running) {
+            Thoth::ExecutiveControllerP0TestAccess::plantRunningPrefetch(*rig.controller, "r2",
+                                                                         late.get_future());
+        } else {
+            Thoth::ExecutiveControllerP0TestAccess::plantFinishedPrefetch(*rig.controller,
+                                                                          leftover);
+        }
+    };
+    g_tool_b.arm();
+    rig.start("plan-A", kGoalA, {toolStep("t1", "owner_A then_fail")});
+    expect(g_tool_b.waitEntered(), name + ": successor is installed");
+    if (running) {
+        late.set_value(leftover);
+    }
+    pauseMs(200);
+    g_tool_b.release();
+    rig.finish(name);
+    expect(contains(rig.resultOf("r2"), "RESULT_B") && !contains(rig.resultOf("r2"), "RESULT_A"),
+           name + ": step has its own result");
+}
+
+/** The dependency finishes first. The step waits for its prefetch and uses it. */
+void testSlowPrefetch(const fs::path& ws) {
+    const std::string name = "slow prefetch";
+    Rig rig(ws);
+    g_tool_a.arm();
+    g_embed_a.arm();
+    rig.start("plan-A", kGoalA, {toolStep("t1", "owner_A"), retrievalStep("r2", kQueryA, "t1")});
+    expect(g_tool_a.waitEntered() && g_embed_a.waitEntered(), name + ": prefetch is running");
+    g_tool_a.release();
+    pauseMs(400);
+    expect(rig.eventsOf("plan-A") == std::vector<std::string>{"t1:start", "t1:done"},
+           name + ": step waits for its own prefetch");
+    g_embed_a.release();
+    rig.finish(name);
+    expect(contains(rig.resultOf("r2"), "RESULT_A"), name + ": step uses the prefetch");
+    expect(g_embed_a_calls == 1, name + ": retrieval runs once");
+    expect(rig.eventsOf("plan-A") ==
+               std::vector<std::string>{"t1:start", "t1:done", "r2:start", "r2:done"},
+           name + ": step starts and completes once");
+}
+
+enum class FailedPrefetch { Error, Timeout, Hang };
+
+/** A failed prefetch neither fails its step nor is repeated. The step runs once. */
+void testFailedPrefetch(const fs::path& ws, FailedPrefetch how) {
+    const std::string name = std::string("failed prefetch, ") +
+                             (how == FailedPrefetch::Error     ? "error"
+                              : how == FailedPrefetch::Timeout ? "finishes after its timeout"
+                                                               : "never finishes");
+    Rig rig(ws);
+    g_tool_a.arm();
+    if (how == FailedPrefetch::Error) {
+        g_embed_a_failures = 1;
+    } else {
+        g_embed_a.armFirst();
+    }
+    PlanStep retrieval = retrievalStep("r2", kQueryA, "t1");
+    retrieval.failure_policy.timeout_ms = 1000;
+    rig.start("plan-A", kGoalA, {toolStep("t1", "owner_A"), retrieval});
+    expect(g_tool_a.waitEntered() && waitUntil([] { return g_embed_a_calls == 1; }),
+           name + ": prefetch started");
+    pauseMs(1300);
+    if (how == FailedPrefetch::Timeout) {
+        g_embed_a.release();
+        pauseMs(300);
+    }
+    expect(g_embed_a_calls == 1, name + ": not prefetched again while the dependency runs");
+    g_tool_a.release();
+    // A prefetch that never finishes is still held here.
+    rig.finish(name);
+    expect(contains(rig.resultOf("r2"), "RESULT_A"), name + ": step has its result");
+    expect(g_embed_a_calls == 2, name + ": step gets one normal attempt");
+}
+
+/** The normal attempt decides the outcome, and nothing retries after it. */
+void testPrefetchAndStepFail(const fs::path& ws) {
+    const std::string name = "prefetch and step both fail";
+    Rig rig(ws);
+    g_tool_a.arm();
+    g_embed_a_failures = 100;
+    rig.start("plan-A", kGoalA, {toolStep("t1", "owner_A"), retrievalStep("r2", kQueryA, "t1")});
+    expect(g_tool_a.waitEntered() && waitUntil([] { return g_embed_a_calls == 1; }),
+           name + ": prefetch started");
+    pauseMs(300);
+    g_tool_a.release();
+    rig.finish(name, PlanStatus::FAILED);
+    pauseMs(200);
+    expect(g_embed_a_calls == 2, name + ": one prefetch and one normal attempt");
+}
+
+/** One dependency has failed and another still runs. A prefetch could never be used. */
+void testNoPrefetchAfterFailedDependency(const fs::path& ws) {
+    const std::string name = "failed and running dependencies";
+    Rig rig(ws);
+    g_tool_b.arm();
+    PlanStep retrieval = retrievalStep("r2", kQueryA);
+    retrieval.depends_on = {"t1", "t2"};
+    rig.start("plan-A", kGoalA,
+              {toolStep("t1", "owner_A then_fail"), toolStep("t2", "owner_B", "t1"), retrieval});
+    expect(g_tool_b.waitEntered(), name + ": one failed, one running");
+    pauseMs(800);
+    expect(g_embed_a_calls == 0, name + ": no prefetch is started");
+    g_tool_b.release();
+    rig.finish(name, PlanStatus::FAILED);
+    expect(g_embed_a_calls == 1 && contains(rig.resultOf("r2"), "RESULT_A"),
+           name + ": step runs once");
+}
+
+/** A retrieval step that names a tool runs it, so it must wait for its dependency. */
+void testToolRetrieval(const fs::path& ws, bool dependency_fails) {
+    const std::string name = std::string("retrieval naming a tool, dependency ") +
+                             (dependency_fails ? "fails" : "succeeds");
+    Rig rig(ws);
+    g_llm_a.arm();
+    g_tool_a.arm();
+    PlanStep named = retrievalStep("r2", kQueryB, "t1");
+    named.payload["tool"] = "web_scrape";
+    named.payload["note"] = "owner_B";
+    PlanStep first = llmStep("t1", "answer owner_A");
+    if (dependency_fails) {
+        first = toolStep("t1", "owner_A then_fail");
+        first.failure_policy.abort_on_failure = true;
+    }
+    rig.start("plan-A", kGoalA, {first, named});
+    expect(dependency_fails ? g_tool_a.waitEntered() : g_llm_a.waitEntered(),
+           name + ": dependency is running");
+    pauseMs(300);
+    expect(g_tool_b_runs == 0, name + ": tool does not run early");
+    g_llm_a.release();
+    g_tool_a.release();
+    rig.finish(name, dependency_fails ? PlanStatus::FAILED : PlanStatus::COMPLETED);
+    pauseMs(300);
+    expect(g_tool_b_runs == (dependency_fails ? 0 : 1), name + ": tool runs only when due, once");
+}
+
+/** r2 in the revised plan holds only what its own query found. */
+void expectRevised(Rig& rig, const std::string& name) {
+    expect(rig.planner->revisions == 1, name + ": plan was revised once");
+    expect(contains(rig.resultOf("r2"), "RESULT_B") && !contains(rig.resultOf("r2"), "RESULT_A"),
+           name + ": revised step has its own result");
+}
+
+/** The failed dependency triggers a revision while the prefetch is still running. */
+void testRevisionAfterFailedDependency(const fs::path& ws) {
+    const std::string name = "revision after failed dependency, running prefetch";
+    Rig rig(ws);
+    g_tool_a.arm();
+    g_tool_b.arm();
+    g_embed_a.arm();
+    rig.planner->on_revise = [](const Plan& existing) {
+        Plan plan = existing;
+        plan.steps = {toolStep("b1", "owner_B"), retrievalStep("r2", kQueryB, "b1")};
+        return plan;
+    };
+    PlanStep first = toolStep("t1", "owner_A then_fail");
+    first.failure_policy.revise_plan_on_failure = true;
+    rig.start("plan-A", kGoalA, {first, retrievalStep("r2", kQueryA, "t1")});
+    expect(g_tool_a.waitEntered() && g_embed_a.waitEntered(), name + ": prefetch is running");
+    g_tool_a.release();
+    expect(g_tool_b.waitEntered(), name + ": revised plan is running");
+    g_embed_a.release();
+    pauseMs(300);
+    g_tool_b.release();
+    rig.finish(name);
+    expectRevised(rig, name);
+}
+
+/** r2 waited for its slow prefetch, then a later step failed and r2 was revised. */
+void testRevisionAfterSlowPrefetch(const fs::path& ws) {
+    const std::string name = "revision after slow prefetch";
+    Rig rig(ws);
+    g_tool_a.arm();
+    g_embed_a.arm();
+    rig.planner->on_revise = [](const Plan& existing) {
+        Plan plan = existing;
+        plan.steps = {toolStep("b1", "owner_B"), retrievalStep("r2", kQueryB, "b1")};
+        return plan;
+    };
+    PlanStep last = toolStep("f3", "owner_A then_fail", "r2");
+    last.failure_policy.revise_plan_on_failure = true;
+    rig.start("plan-A", kGoalA,
+              {toolStep("t1", "owner_A"), retrievalStep("r2", kQueryA, "t1"), last});
+    expect(g_tool_a.waitEntered() && g_embed_a.waitEntered(), name + ": prefetch is running");
+    g_tool_a.release();
+    pauseMs(300);
+    g_embed_a.release();
+    rig.finish(name);
+    expectRevised(rig, name);
+    expect(g_embed_a_calls == 1, name + ": first query ran once");
+}
+
+/**
+ * A parallel step fails while r2's prefetch is finished and its dependency still runs.
+ * The prefetch is dropped even when r2 is unchanged. The running dependency is kept.
+ */
+void testRevisionWithFinishedPrefetch(const fs::path& ws, bool changed) {
+    const std::string name =
+        std::string("revision with finished prefetch, step ") + (changed ? "changed" : "unchanged");
+    Rig rig(ws);
+    g_llm_a.arm();
+    g_tool_a.arm();
+    rig.planner->on_revise = [changed](const Plan& existing) {
+        Plan plan = existing;
+        for (PlanStep& step : plan.steps) {
+            if (step.step_id == "p") {
+                step = toolStep("p2", "owner_B");
+            } else if (step.step_id == "r2" && changed) {
+                step = retrievalStep("r2", kQueryB, "l1");
+            }
+        }
+        return plan;
+    };
+    PlanStep failing = toolStep("p", "owner_A then_fail");
+    failing.failure_policy.revise_plan_on_failure = true;
+    rig.start("plan-A", kGoalA,
+              {llmStep("l1", "answer owner_A"), retrievalStep("r2", kQueryA, "l1"), failing});
+    expect(g_llm_a.waitEntered() && g_tool_a.waitEntered() && rig.waitRetrievals(1),
+           name + ": prefetch finished");
+    pauseMs(200);
+    // The revision waits for the LLM lock, so l1 is still in flight when p fails.
+    g_tool_a.release();
+    expect(waitUntil([] { return g_tool_a_finished == 1; }), name + ": parallel step failed");
+    pauseMs(300);
+    g_llm_a.release();
+    rig.finish(name);
+    if (changed) {
+        expectRevised(rig, name);
+    } else {
+        expect(rig.planner->revisions == 1 && contains(rig.resultOf("r2"), "RESULT_A"),
+               name + ": step has its own result");
+        expect(g_embed_a_calls == 2, name + ": retrieval is repeated once");
+    }
+    const auto events = rig.eventsOf("plan-A");
+    expect(std::count(events.begin(), events.end(), "l1:start") == 1 &&
+               contains(rig.resultOf("l1"), "RESULT_A"),
+           name + ": running step delivers its result without a second run");
+}
+
 } // namespace
 
 int main() {
@@ -790,6 +1090,21 @@ int main() {
             testSuccessor(ws, kind, when);
         }
     }
+    testSuccessorSafeguard(ws, false);
+    testSuccessorSafeguard(ws, true);
+    testSlowPrefetch(ws);
+    for (const FailedPrefetch how :
+         {FailedPrefetch::Error, FailedPrefetch::Timeout, FailedPrefetch::Hang}) {
+        testFailedPrefetch(ws, how);
+    }
+    testPrefetchAndStepFail(ws);
+    testNoPrefetchAfterFailedDependency(ws);
+    testToolRetrieval(ws, false);
+    testToolRetrieval(ws, true);
+    testRevisionAfterFailedDependency(ws);
+    testRevisionAfterSlowPrefetch(ws);
+    testRevisionWithFinishedPrefetch(ws, true);
+    testRevisionWithFinishedPrefetch(ws, false);
     testShutdown(ws);
     if (g_failures > 0) {
         std::cerr << g_failures << " cross-plan isolation assertion(s) failed\n";

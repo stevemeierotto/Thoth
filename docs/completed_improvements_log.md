@@ -1,8 +1,44 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-29 (successor prefetch isolation)
+Last updated: 2026-12-29 (prefetch lifecycle)
 
 
+
+## 2026-12-29 — Prefetch lifecycle: one owner per step
+
+**Status:** Committed locally: engine `basic_agent` `f4d588f` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this entry, documentation). **Not pushed, not deployed.** Engine files: `include/executive_controller.h`, `src/executive_controller.cpp`. Parent files: `tests/cross_plan_result_isolation_tests.cpp`, this entry and `improvements.md`. No live inference. E3 remains paused; extraction research remains closed.
+
+**Defects (all reproduced):** A running prefetch was not treated as the owner of its step.
+- Dispatch ignored it, so the same retrieval ran twice whenever the dependency finished first.
+- Plan revision did not clear it, so a revised step with the same ID could take evidence found by the old query. This also happened without a duplicate dispatch.
+- A failed or timed-out prefetch failed its step without a normal attempt.
+- With one dependency failed and another still running, a prefetch was started, dropped and started again until the running one finished.
+- A `RETRIEVAL` step whose payload names a tool was prefetched, so the tool could run before its dependency, twice, or although the dependency failed. The planner's validator rejects such steps by default; hand-built and resumed plans can contain them.
+
+**Change:**
+1. **Dispatch:** a step whose prefetch is running waits for it, using the existing `stepIsInFlight` check. The wait ends at the step's own timeout, counted from the start of the prefetch. An overdue prefetch is retired and counts as failed.
+2. **Revision:** running and finished prefetches are retired when the revised plan is installed. Dispatched steps are not touched.
+3. **Failure:** only a successful prefetch stands in for its step. After a failed one the step is dispatched once, with its usual `max_retries`. It is not prefetched again in the same plan.
+4. **Eligibility:** only steps that pass the existing `isOrdinaryReadOnlyRetrieval` check are prefetched, and none with an already failed dependency.
+
+The deadline is needed because a timed-out step still runs to its end, and an embedding request can take up to 600 s against a default step timeout of 30 s.
+
+**Successor cleanup** is kept as a safeguard. No known path now leaves prefetch state for a successor.
+
+**Intentional behaviour changes:** If a prefetch is slow and then times out, its step can take up to about twice its timeout before the normal attempt's own overrun. A revision may repeat one retrieval that was still valid. A failed prefetch adds one more execution of its step.
+
+**Verification (2026-12-29, mock inference only; no network, read-only checkout except `build/debug`, private `/tmp`; tests labelled `live` excluded):**
+- `thoth-cross-plan-result-isolation-tests`: 307 checks passed, repeatedly. New cases cover a slow prefetch; a prefetch that errors, finishes late or never finishes; a prefetch and step that both fail; failed and running dependencies; retrievals that name a tool; and revision with a running, slow or finished prefetch.
+- The nine successor cases no longer rely on the duplicate dispatch. The predecessor's prefetch is now overdue, and finishes before planning, while planning or after the successor is installed. All ownership and inheritance checks are kept. Two more cases plant leftover prefetch state to test the safeguard directly.
+- Negative control: with the previous controller (`06e9dfc`) the same test passes 288 checks and fails 19, covering every defect above.
+- Mutants: removing the successor cleanup, the deadline, the block on repeated prefetch, the revision cleanup or the failed-dependency check each fails the tests written for it.
+- Full debug build succeeded. Focused suites, including `thoth-core-tests`: **51/51**. Offline `ctest -L '^pr$' -LE live`: **151/151**. Both count isolation resets; the PR set also includes the separately uncommitted `copied_index` test. Two whitespace-only format fixes followed; the isolation test, `robustness-suite` and `reflection-ab-benchmark` were rebuilt and passed again.
+
+**Outstanding risks, unchanged by design (see `improvements.md`, "Embedding information architecture"):**
+- **Parallel steps during a revision:** a step still running when the plan is revised can deliver its old result to a revised step with the same ID.
+- **Completed steps after a revision:** a revised plan starts with every step pending, so a completed step that the model lists again runs again, including a tool step.
+
+**Limits:** None of the 96 plans saved in the local workspace has a retrieval that could be prefetched, or has revision on failure enabled. The Docker database was not checked. Production latency was not measured. ASan/TSan builds were not run.
 
 ## 2026-12-29 — Successor prefetch isolation
 
@@ -21,7 +57,7 @@ Last updated: 2026-12-29 (successor prefetch isolation)
 - Full debug build succeeded. Focused suites: **50/50**. Offline `ctest -L '^pr$' -LE live`: **151/151**. Both count isolation resets; the PR set also includes the separately uncommitted `copied_index` test.
 - clang-format 21.1.6 reports no changes needed on the introduced and modified lines.
 
-**Not changed:** The duplicate retrieval itself still happens. Plan revision can consume the same kind of leftover prefetch, including without parallel steps (reproduced in a scratch probe, 3 of 3 runs). Parallel revision and late token attribution are as before. See `improvements.md`, "Embedding information architecture".
+**Not changed:** The duplicate retrieval itself still happens. Plan revision can consume the same kind of leftover prefetch, including without parallel steps (reproduced in a scratch probe, 3 of 3 runs). Parallel revision and late token attribution are as before. See `improvements.md`, "Embedding information architecture". The duplicate retrieval and the revision leftover were repaired later the same day; see "Prefetch lifecycle" above.
 
 **Limits:** Whether past runs or the Docker database contain affected successors was not checked. ASan/TSan builds were not run.
 
