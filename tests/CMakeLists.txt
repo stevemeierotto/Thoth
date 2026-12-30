@@ -1258,3 +1258,18 @@ set_tests_properties(thoth-lifecycle-observation-tests PROPERTIES
     TIMEOUT 60
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
+
+# F.3 embedding request telemetry at the EmbeddingEngine provider boundary.
+add_executable(thoth-embedding-request-telemetry-tests embedding_request_telemetry_tests.cpp)
+target_include_directories(thoth-embedding-request-telemetry-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-embedding-request-telemetry-tests PRIVATE basic_agent sqlite3 Threads::Threads)
+add_test(NAME thoth-embedding-request-telemetry-tests COMMAND thoth-embedding-request-telemetry-tests)
+set_tests_properties(thoth-embedding-request-telemetry-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 90
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-embedding-request-telemetry-tests)

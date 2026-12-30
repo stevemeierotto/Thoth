@@ -1,8 +1,8 @@
-# Lifecycle observation projection (F.1 / F.2)
+# Lifecycle observation projection (F.1 / F.2 / F.3)
 
-**Status:** F.1 and F.2 implemented and committed locally 2026-12-30. Diagnostic only. Not a scoring change.  
+**Status:** F.1, F.2, and F.3 implemented and committed locally 2026-12-30. Diagnostic only. Not a scoring change.  
 **Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`  
-**Tests:** `tests/lifecycle_observation_tests.cpp`  
+**Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F
 
 This projection reads records the runtime already writes. It does not create a persistent store. Runtime cognition does not join these logs and does not depend on the projection.
@@ -21,9 +21,10 @@ Joins use existing identifiers:
 - trajectory `plan_initial.plan_id`, otherwise `traj-<plan_id>`
 - cognitive metrics `plan_id` / `metrics_id`
 - generation-call `plan_id` / `generation_id`
+- embedding-request `plan_id` / `request_id`
 - retrieval diagnostics `plan_id` when present
 
-Duplicate `metrics_id` and `generation_id` rows are counted once.
+Duplicate `metrics_id`, `generation_id`, and `request_id` rows are counted once. Generation-call joins ignore non-`GENERATION_CALL` events so generation counts stay generation-only.
 
 ## Identifier and lineage semantics
 
@@ -86,10 +87,24 @@ The projection keeps these observations separate:
 
 An in-memory merge recorded on a generation row is not durable evaluation. If the later save fails, capture stays unevaluated and satisfaction stays unknown until a durable retry. Duplicate `generation_id` rows are counted once. Budget rejection and cancellation before inference write no generation row. Missing `experience_eval` telemetry remains unmeasured.
 
+## F.3 embedding request telemetry
+
+Provider embedding requests are logged at the shared `EmbeddingEngine` boundary after each actual `InferenceClient::embed` call. Rows go to a sibling append-only file, `embedding_calls.jsonl` (`THOTH_EMBEDDING_CALLS_LOG` override). They are not written to `generation_calls.jsonl`. Harvest readers that treat every generation-call JSONL row as a generation call therefore keep historical generation-only counts. Sealed research artifacts were not modified.
+
+Each row records `request_id`, `input_count`, `provider_ok`, `elapsed_ms`, `output_usable`, `fallback_used`, and available `plan_id` / `session_id` / `task_id`. Source text and vectors are not stored. A G+C batch is one request with `input_count=2`. Reuse that skips `embed()` writes no row. Local TfIdf work is not a provider request.
+
+Provider success and usable output stay separate. A successful provider response with the wrong dimension is `provider_ok=true` and `output_usable=false`. Non-strict TfIdf fallback is recorded on that same request.
+
+Ownership is copied onto the thread that performs the embed. `WorkflowEngine::executeStep` installs the dispatched `plan_id`, `session_id`, and `task_id`. Worker threads do not inherit the launching thread-local stack and do not read the currently active plan. Resume installs the resumed plan id before resume embeddings. `create_plan` assigns `plan_id` before the planner raw-goal embed. `execute_goal` still embeds the structured goal before `create_plan`; that request keeps session/task metadata and an empty `plan_id`. The projection records those unowned rows separately and does not attach them to the later plan.
+
+The projection reports observed unique request counts from owned rows. Complete totals stay unmeasured because log completeness is not established. Summed request `elapsed_ms` is not wall-clock time. Missing embedding telemetry stays unmeasured. Log append failures are swallowed and do not change embedding results, fallback, or asynchronous ownership.
+
 Other limits that remain:
 
 - Historical goals without `experience_eval` rows stay unmeasured for evaluation-call tokens and latency.
-- Embedding calls have no per-goal append log.
+- Historical goals without `embedding_calls.jsonl` rows stay unmeasured for embedding requests.
+- The pre-plan structured-goal embed at `execute_goal` remains unowned.
+- Client-unavailable fallback that never reaches `InferenceClient::embed` writes no provider-request row.
 - `provider_usage = unavailable` and metric `total_tokens = 0` are unmeasured cost, not proven zero work.
 - `chunks_retrieved` is delivery volume, not corpus coverage.
 - Cognitive metrics omit Stage 2 axes. The projection joins those axes from trajectory capture.
@@ -97,4 +112,4 @@ Other limits that remain:
 
 ## Out of scope
 
-F.1 and F.2 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. F.3 and later scoring remain unstarted.
+F.1, F.2, and F.3 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. Incremental scoring remains unstarted.

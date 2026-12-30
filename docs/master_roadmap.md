@@ -11,18 +11,18 @@ This document sequences architectural work. Item-level tickets, open findings, a
 
 | Item | Pin |
 |---|---|
-| Local parent HEAD | F.2 parent commit on `main` |
-| Local engine HEAD | `924db93` on `fix/g1e-trajectory-default` |
+| Local parent HEAD | F.3 parent commit on `main` |
+| Local engine HEAD | `2369949` on `fix/g1e-trajectory-default` |
 | Last publication checkpoint | 2026-12-29 parent `b5e3264` / engine `f4d588f` |
 | Historical certified product baseline | `e5d5e24` |
 
-The 2026-12-30 commits, including F.1 and F.2, are local and unpushed. Docker deployment of those commits is pending. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) remains pending Docker deployment and reindexing. See `AGENTS.md` and the log.
+The 2026-12-30 commits, including F.1, F.2, and F.3, are local and unpushed. Docker deployment of those commits is pending. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) remains pending Docker deployment and reindexing. See `AGENTS.md` and the log.
 
 ## Development sequence
 
 **A → F measurement → evidence-driven B/C/D improvements → F scoring → E/G → H integration.**
 
-Section A’s initial pass is complete. F lifecycle measurement has started with the F.1 read-only projection and F.2 evaluation telemetry. B, C, and D improvements after that pass wait on those observations. F incremental scoring waits until observations are reliable. E and G follow scoring. H integrates the loop.
+Section A’s initial pass is complete. F lifecycle measurement has started with the F.1 read-only projection, F.2 evaluation telemetry, and F.3 embedding-request telemetry. B, C, and D improvements after that pass wait on those observations. F incremental scoring waits until observations are reliable. E and G follow scoring. H integrates the loop.
 
 **I** (production security, reliability, and deployment) and **K** (scientific validation and documentation) continue throughout.
 
@@ -95,7 +95,7 @@ Architecture: [`cognate.md`](cognate.md), [`memory_architecture.md`](memory_arch
 
 ## F — Lifecycle measurement and incremental scoring
 
-**Status:** F.1 read-only diagnostic projection and F.2 evaluation telemetry are committed locally. Incremental scoring is later still.
+**Status:** F.1 read-only diagnostic projection, F.2 evaluation telemetry, and F.3 embedding-request telemetry are committed locally. Incremental scoring is later still.
 
 These are two distinct stages.
 
@@ -107,7 +107,7 @@ Measurement records what already happens: generation and embedding calls, step o
 
 Existing mechanical scores, Stage 2 evaluation, and retrieval scoring stay as they are during measurement.
 
-F.1 consolidates existing trajectory, cognitive-metrics, generation-call, and retrieval-diagnostic records into plan-attempt and goal-lifecycle observations. Complete lineage does not override `metrics_partial` or imply complete computational measurements. Missing extraction records stay unmeasured unless the records show that extraction was disabled. F.2 records Stage 2 and CM-1 `experience_eval` calls on the existing generation-call log and keeps the latest call outcome distinct from durable evaluation. Details: [`lifecycle_observation.md`](lifecycle_observation.md).
+F.1 consolidates existing trajectory, cognitive-metrics, generation-call, and retrieval-diagnostic records into plan-attempt and goal-lifecycle observations. Complete lineage does not override `metrics_partial` or imply complete computational measurements. Missing extraction records stay unmeasured unless the records show that extraction was disabled. F.2 records Stage 2 and CM-1 `experience_eval` calls on the existing generation-call log and keeps the latest call outcome distinct from durable evaluation. F.3 records provider embedding requests on a sibling append-only log and projects observed request counts separately from complete totals. The pre-plan goal embedding remains unowned. Details: [`lifecycle_observation.md`](lifecycle_observation.md).
 
 ### F scoring
 

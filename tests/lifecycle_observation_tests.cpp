@@ -190,6 +190,29 @@ nlohmann::json evalGenerationRow(const std::string& plan_id,
     return row;
 }
 
+nlohmann::json embeddingRow(const std::string& plan_id,
+                            const std::string& request_id,
+                            int input_count,
+                            bool provider_ok,
+                            bool output_usable,
+                            bool fallback_used,
+                            int elapsed_ms) {
+    nlohmann::json row = {
+        {"event", "EMBEDDING_REQUEST"},
+        {"request_id", request_id},
+        {"input_count", input_count},
+        {"provider_ok", provider_ok},
+        {"output_usable", output_usable},
+        {"fallback_used", fallback_used},
+        {"elapsed_ms", elapsed_ms},
+        {"method", "External"},
+    };
+    if (!plan_id.empty()) {
+        row["plan_id"] = plan_id;
+    }
+    return row;
+}
+
 nlohmann::json generationRow(const std::string& plan_id,
                              const std::string& generation_id,
                              const std::string& call_type,
@@ -671,6 +694,89 @@ int main() {
         expect(attempt != nullptr && attempt->value("duplicate_metrics", false) == true,
                "jsonl: second metrics row for the same id is not a second measurement");
         fs::remove_all(dir);
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-embed", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-embed")));
+        sources.cognitive_metrics.push_back(metricsRow("plan-embed", "completed", 1.0, 5, 1200));
+        sources.generation_calls.push_back(
+            generationRow("plan-embed", "gen-plan", "plan", true, 400));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-embed");
+        expect(attempt != nullptr, "missing embed: attempt present");
+        if (attempt) {
+            expect(attempt->at("embedding").at("observed_request_count").value("state", "")
+                       == kUnmeasured,
+                   "missing embed: observed count unmeasured");
+            expect(attempt->at("embedding").at("complete_request_count").value("state", "")
+                       == kUnmeasured,
+                   "missing embed: complete total unmeasured");
+            expect(attempt->at("generation").at("call_count").value("value", 0) == 1,
+                   "missing embed: generation count unchanged");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-embed", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-embed")));
+        sources.generation_calls.push_back(
+            generationRow("plan-embed", "gen-plan", "plan", true, 400));
+        sources.generation_calls.push_back(
+            embeddingRow("plan-embed", "emb-should-not-count", 1, true, true, false, 12));
+        sources.embedding_calls.push_back(
+            embeddingRow("plan-embed", "emb-1", 2, true, true, false, 15));
+        sources.embedding_calls.push_back(
+            embeddingRow("plan-embed", "emb-1", 2, true, true, false, 15));
+        sources.embedding_calls.push_back(
+            embeddingRow("plan-embed", "emb-2", 1, false, false, true, 8));
+        sources.embedding_calls.push_back(
+            embeddingRow("", "emb-unowned", 1, true, true, false, 4));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-embed");
+        const auto* life = findLifecycle(projection, "plan-embed");
+        expect(attempt != nullptr && life != nullptr, "embed telemetry: records present");
+        if (attempt && life) {
+            expect(attempt->at("generation").at("call_count").value("value", 0) == 1,
+                   "embed telemetry: mixed embedding row does not inflate generation count");
+            expect(attempt->at("embedding").at("observed_request_count").value("value", 0) == 2,
+                   "embed telemetry: duplicate request_id counted once");
+            expect(attempt->at("embedding").at("complete_request_count").value("state", "")
+                       == kUnmeasured,
+                   "embed telemetry: complete total stays unmeasured");
+            expect(attempt->at("embedding").value("observed_counts_are_complete_totals", true)
+                       == false,
+                   "embed telemetry: observed counts are not complete totals");
+            expect(attempt->at("embedding").at("observed_sum_elapsed_ms").value("value", 0.0)
+                       == 23.0,
+                   "embed telemetry: summed request duration recorded");
+            expect(attempt->at("embedding").at("wall_clock_ms").value("state", "") == kUnmeasured,
+                   "embed telemetry: summed duration is not wall-clock time");
+            expect(attempt->at("embedding").at("observed_fallback_count").value("value", 0) == 1,
+                   "embed telemetry: fallback counted");
+            expect(attempt->at("embedding").at("observed_unusable_output_count").value("value", 0)
+                       == 1,
+                   "embed telemetry: unusable output counted separately from provider success");
+            expect(life->at("observed_embedding_request_count").value("value", 0) == 2,
+                   "embed telemetry: lifecycle observed count");
+            expect(life->at("complete_embedding_request_count").value("state", "") == kUnmeasured,
+                   "embed telemetry: lifecycle complete total unmeasured");
+        }
+        expect(projection.at("unowned_embedding_requests").at("observed_request_count")
+                       .value("value", 0)
+                   == 1,
+               "embed telemetry: unowned pre-plan row stays unowned");
+        expect(projection.at("unowned_embedding_requests").value("attached_to_active_plan", true)
+                   == false,
+               "embed telemetry: unowned row is not attached to the active plan");
+        expect(projection.at("measurement_limitations").dump().find(
+                   "pre_plan_goal_embedding_unowned")
+                   != std::string::npos,
+               "embed telemetry: pre-plan unowned limitation is explicit");
     }
 
     if (g_failures > 0) {

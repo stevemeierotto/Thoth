@@ -122,7 +122,9 @@ Cognitive-state progress fields and the GRAG directional signal are research que
 
 **F.1 (2026-12-30):** Read-only lifecycle observation projection is implemented locally. It does not change scores, prompts, or runtime cognition. See [`lifecycle_observation.md`](lifecycle_observation.md).
 
-**F.2 (2026-12-30):** Stage 2 and CM-1 `experience_eval` calls are now appended to the existing generation-call log and consumed by the F.1 projection. Durable evaluation remains a capture join. Missing telemetry stays unmeasured. Embedding-call logs remain absent. F.2 is committed locally. F.3 embedding and computational-cost measurement is not started.
+**F.2 (2026-12-30):** Stage 2 and CM-1 `experience_eval` calls are now appended to the existing generation-call log and consumed by the F.1 projection. Durable evaluation remains a capture join. Missing telemetry stays unmeasured. F.2 is committed locally.
+
+**F.3 (2026-12-30):** Provider embedding requests are logged at the `EmbeddingEngine` boundary to sibling `embedding_calls.jsonl`. Generation-call counts stay generation-only. Observed request counts stay distinct from complete totals. The pre-plan goal embedding remains an explicit unowned limitation. F.3 is committed locally. Incremental scoring is not started.
 
 ---
 

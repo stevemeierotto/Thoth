@@ -1,8 +1,22 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-30 (F.2 Stage 2 inference telemetry)
+Last updated: 2026-12-30 (F.3 embedding request telemetry)
 
 
+
+## 2026-12-30 — F.3 embedding request telemetry
+
+**Status:** Committed locally: engine `basic_agent` `2369949` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, extra embedding, retrieval, or runtime-cognition join of diagnostic logs. Incremental scoring is not started.
+
+**Change:** Each actual External `InferenceClient::embed` call now appends one `EMBEDDING_REQUEST` row with unique `request_id`, `input_count`, `provider_ok`, `elapsed_ms`, `output_usable`, `fallback_used`, and available ownership metadata. Provider success stays distinct from usable output. Telemetry write failures are swallowed and do not change embedding results or fallback. Rows go to sibling `embedding_calls.jsonl` rather than `generation_calls.jsonl`, because active harvest readers count every generation-call JSONL row as a generation call. Sealed research artifacts were not modified.
+
+**Ownership:** `EmbeddingOwnerScope` is copied onto worker threads. `WorkflowEngine::executeStep` uses the dispatched `plan_id`. Late prefetch or async retrieval keeps that dispatched id and is not attributed to the currently active plan. Resume installs the resumed plan id before resume embeddings. The structured-goal embed at `execute_goal` happens before `create_plan` and remains unowned.
+
+**Projection:** F.1 now consumes owned embedding rows. Duplicate `request_id` values are counted once. Observed request counts are distinct from complete totals, which stay unmeasured. Summed request durations are not reported as wall-clock time. Unowned rows are not attached to a plan. Missing embedding telemetry stays unmeasured.
+
+**Verification (2026-12-30, mock inference only):** Focused `thoth-embedding-request-telemetry-tests` and `thoth-lifecycle-observation-tests` passed, covering batching, reuse, provider failure, fallback, dimension mismatch, telemetry-write failure, async ownership, prefetch dispatch ownership, resume, deduplication, and unowned pre-plan rows. Full `build-debug` succeeded. Offline `ctest -L '^pr$' -LE live`: **154/154**, including isolation resets, the F.1/F.3 suites, and the separately uncommitted `copied_index` test. Live tests were excluded.
+
+**Limits:** See [`lifecycle_observation.md`](lifecycle_observation.md). Historical goals without embedding rows stay unmeasured. The pre-plan goal embedding remains unowned. Complete embedding totals stay unmeasured. Client-unavailable fallback that never reaches the provider writes no request row.
 
 ## 2026-12-30 — F.2 Stage 2 and CM-1 evaluation telemetry
 
