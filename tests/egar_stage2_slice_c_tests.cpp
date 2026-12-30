@@ -490,7 +490,6 @@ void testDefaultOffNoContinuation() {
     LLMInterface llm(LLMBackend::Ollama, &config);
     Thoth::RobustnessMockResponses::push(
         stage2EvalJson("negative", "yes", "retrieve missing evidence"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     CountingEpisodeChannel channel;
     std::atomic<int> completed{0};
@@ -535,13 +534,11 @@ void testActionableContinuationPreservesGoalAndSuppressesPrematureCompletion() {
     planner->plan_template.steps = {toolStep("ok-2", "s2c_ok")};
 
     LLMInterface llm(LLMBackend::Ollama, &config);
-    // First attempt Stage 2 actionable; successor Stage 2 satisfied; skeletons.
+    // First attempt Stage 2 actionable; successor Stage 2 satisfied.
     Thoth::RobustnessMockResponses::push(
         stage2EvalJson("negative", "yes", "retrieve missing citations"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
     Thoth::RobustnessMockResponses::push(
         stage2EvalJson("positive", "no", ""));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     CountingEpisodeChannel channel;
     std::atomic<int> completed{0};
@@ -597,7 +594,6 @@ void testUnresolvedOnlyAndInfeasibleDoNotContinue() {
     LLMInterface llm(LLMBackend::Ollama, &config);
     Thoth::RobustnessMockResponses::push(
         stage2EvalJson("negative", "yes", "", "still open"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     CountingEpisodeChannel channel;
     Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
@@ -634,7 +630,6 @@ void testUnresolvedOnlyAndInfeasibleDoNotContinue() {
     Thoth::RobustnessMockResponses::push(
         stage2EvalJson("negative", "yes", "run_tests the suite", "unmet", "tool",
                        "run_tests"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
     Thoth::ExecutiveController ctrl2(planner2, tools2, nullptr, memory2);
     ctrl2.set_config(&config2);
     ctrl2.set_max_reflections(2);
@@ -740,7 +735,6 @@ void testBudgetExhaustionAndSuccessorFailClean() {
     LLMInterface llm(LLMBackend::Ollama, &config);
     Thoth::RobustnessMockResponses::push(
         stage2EvalJson("negative", "yes", "retrieve more context"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     std::atomic<int> completed{0};
     std::atomic<int> failed{0};
@@ -819,7 +813,6 @@ void testRecoveryPreservesBudgetAndNoDuplicateSuccessor() {
 
     LLMInterface llm(LLMBackend::Ollama, &config);
     Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no", ""));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
     ctrl.set_config(&config);
@@ -929,8 +922,7 @@ void testHandoffPersistFailureRetainsLatchBothSides() {
 
         LLMInterface llm(LLMBackend::Ollama, &config);
         Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no", ""));
-        Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
-
+    
         memory->failNextContinuationHandoffBeforeStoreForTests();
         Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
         ctrl.set_config(&config);
@@ -957,8 +949,7 @@ void testHandoffPersistFailureRetainsLatchBothSides() {
 
         // Resume retry without inject: succeeds once; budget still 1.
         Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no", ""));
-        Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
-        Thoth::ExecutiveController ctrl2(planner, tools, nullptr, memory);
+            Thoth::ExecutiveController ctrl2(planner, tools, nullptr, memory);
         ctrl2.set_config(&config);
         ctrl2.set_session_id("s2c-hbefore");
         ctrl2.set_max_reflections(2);
@@ -1009,8 +1000,7 @@ void testHandoffPersistFailureRetainsLatchBothSides() {
 
         LLMInterface llm(LLMBackend::Ollama, &config);
         Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no", ""));
-        Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
-
+    
         memory->failNextContinuationHandoffAfterSuccessorStoreForTests();
         Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
         ctrl.set_config(&config);
@@ -1036,8 +1026,7 @@ void testHandoffPersistFailureRetainsLatchBothSides() {
         expect(stored->plan_id == "p-s2c-hafter", "hafter: session active plan is predecessor");
 
         Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no", ""));
-        Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
-        Thoth::ExecutiveController ctrl2(planner, tools, nullptr, memory);
+            Thoth::ExecutiveController ctrl2(planner, tools, nullptr, memory);
         ctrl2.set_config(&config);
         ctrl2.set_session_id("s2c-hafter");
         ctrl2.set_max_reflections(2);
@@ -1331,18 +1320,15 @@ void testFinalCycleBriefViaPlannerInferenceAndBudget() {
     const std::string action3 = "retrieve west-sector device inventory again";
 
     // Attempt1 Stage2 → continuation1; attempt2 Stage2 → continuation2;
-    // attempt3 Stage2 actionable but budget exhausted; skeletons between.
+    // attempt3 Stage2 actionable but budget exhausted.
     Thoth::RobustnessMockResponses::push(
         stage2EvalJson("negative", "yes", action1));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
     Thoth::RobustnessMockResponses::push(kScriptedPlanJson);  // LLMPlanner succ1
     Thoth::RobustnessMockResponses::push(
         stage2EvalJson("negative", "yes", action2));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
     Thoth::RobustnessMockResponses::push(kScriptedPlanJson);  // LLMPlanner succ2
     Thoth::RobustnessMockResponses::push(
         stage2EvalJson("negative", "yes", action3));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     CountingEpisodeChannel channel;
     std::atomic<int> completed{0};
@@ -1491,7 +1477,6 @@ void testFinalCycleRestartRecoveryDeliversDurableBrief() {
 
     Thoth::RobustnessMockResponses::push(kScriptedPlanJson);
     Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no", ""));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     Thoth::ExecutiveController ctrl(planner, tools, rag, memory);
     ctrl.set_config(&config);

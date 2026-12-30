@@ -75,12 +75,14 @@ struct EnvGuard {
     const char* prev_logs = nullptr;
     const char* prev_mock = nullptr;
     const char* prev_method = nullptr;
+    const char* prev_skel = nullptr;
     std::string root;
     explicit EnvGuard(const std::string& name) {
         prev_workspace = std::getenv("THOTH_WORKSPACE_PATH");
         prev_logs = std::getenv("THOTH_LOGS_PATH");
         prev_mock = std::getenv("THOTH_MOCK_LLM");
         prev_method = std::getenv("THOTH_METHODOLOGY_EXTRACTION");
+        prev_skel = std::getenv("THOTH_SKELETON_EXTRACTION");
         const fs::path case_root = resolveStage32ArtifactBase() / name;
         root = case_root.string();
         fs::remove_all(case_root);
@@ -90,6 +92,7 @@ struct EnvGuard {
         setenv("THOTH_LOGS_PATH", (case_root / "logs").string().c_str(), 1);
         setenv("THOTH_MOCK_LLM", "true", 1);
         unsetenv("THOTH_METHODOLOGY_EXTRACTION");
+        unsetenv("THOTH_SKELETON_EXTRACTION");
         Thoth::RobustnessMockResponses::reset();
         Thoth::GenerationBudget::resetForTests();
     }
@@ -100,6 +103,7 @@ struct EnvGuard {
         restore("THOTH_LOGS_PATH", prev_logs);
         restore("THOTH_MOCK_LLM", prev_mock);
         restore("THOTH_METHODOLOGY_EXTRACTION", prev_method);
+        restore("THOTH_SKELETON_EXTRACTION", prev_skel);
     }
     static void restore(const char* key, const char* value) {
         if (value) setenv(key, value, 1);
@@ -218,12 +222,24 @@ bool runPlan(const std::shared_ptr<Memory>& memory,
             try {
                 const auto traj =
                     Thoth::Trajectory::from_json(nlohmann::json::parse(row->trajectory_json));
-                if (!traj.capture_present || !traj.capture.contains("reasoning_skeletons")) {
-                    return false;
+                const auto* ev = evalOf(traj);
+                if (llm && !ev) return false;
+                if (llm && ev) {
+                    const bool stage2 =
+                        Thoth::ExperienceEvaluation::historyHasEvidenceKey(
+                            *ev, "autonomous_infer:" + traj_id + ":0")
+                        || Thoth::ExperienceEvaluation::historyHasEvidenceKey(
+                            *ev, "autonomous_infer_failed:" + traj_id + ":0");
+                    if (!stage2) return false;
                 }
-                if (!Thoth::ExperienceSkeleton::skeletonExtractionAlreadyAttempted(traj.capture,
-                                                                                   traj_id)) {
-                    return false;
+                if (config.enable_skeleton_extraction) {
+                    if (!traj.capture_present || !traj.capture.contains("reasoning_skeletons")) {
+                        return false;
+                    }
+                    if (!Thoth::ExperienceSkeleton::skeletonExtractionAlreadyAttempted(traj.capture,
+                                                                                       traj_id)) {
+                        return false;
+                    }
                 }
                 if (wait_for_methodology) {
                     return Thoth::ExperienceMethodology::methodologyExtractionAlreadyAttempted(
@@ -673,6 +689,39 @@ void testFlagOffMakesNoMethodologyCall() {
     EnvGuard env("off");
     Config config;
     expect(!config.enable_methodology_extraction, "off: default flag OFF");
+    expect(!config.enable_skeleton_extraction, "off: skeleton default flag OFF");
+    config.database_path = env.root + "/workspace/memory.db";
+    auto memory = std::make_shared<Memory>(config);
+    LLMInterface llm(LLMBackend::Ollama, &config);
+
+    Thoth::RobustnessMockResponses::push(
+        "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+        "\"rationale\":\"ok\"},"
+        "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+        "\"rationale\":\"partial\"}}");
+
+    expect(runPlan(memory, config, "p-off", "s32-off", true, &llm, false), "off: traj");
+    auto traj = loadTraj(*memory, "traj-p-off");
+    expect(traj.has_value(), "off: parse");
+    if (!traj) return;
+    expect(!traj->capture.contains("methodologies"), "off: no methodologies key written");
+    expect(!Thoth::ExperienceMethodology::methodologyExtractionAlreadyAttempted(traj->capture,
+                                                                                "traj-p-off"),
+           "off: no methodology history key");
+    expect(!traj->capture.contains("reasoning_skeletons"),
+           "off: default-off skeleton extraction writes no skeletons key");
+    expect(!Thoth::ExperienceSkeleton::skeletonExtractionAlreadyAttempted(traj->capture,
+                                                                          "traj-p-off"),
+           "off: no skeleton success or failure marker");
+    expect(evalOf(*traj) && (*evalOf(*traj))["outcome_quality"].value("polarity", "") == "positive",
+           "off: Stage2 intact");
+}
+
+void testSkeletonOptInIndependentOfMethodologyFlag() {
+    EnvGuard env("skel");
+    Config config;
+    expect(!config.enable_methodology_extraction, "skel: methodology remains OFF");
+    config.enable_skeleton_extraction = true;
     config.database_path = env.root + "/workspace/memory.db";
     auto memory = std::make_shared<Memory>(config);
     LLMInterface llm(LLMBackend::Ollama, &config);
@@ -687,18 +736,14 @@ void testFlagOffMakesNoMethodologyCall() {
         "\"supporting_evidence\":[{\"type\":\"step_id\",\"id\":\"ok-1\"}],"
         "\"uncertainty\":\"medium\"}]}");
 
-    expect(runPlan(memory, config, "p-off", "s32-off", true, &llm, false), "off: traj");
-    auto traj = loadTraj(*memory, "traj-p-off");
-    expect(traj.has_value(), "off: parse");
+    expect(runPlan(memory, config, "p-skel", "s32-skel", true, &llm, false), "skel: traj");
+    auto traj = loadTraj(*memory, "traj-p-skel");
+    expect(traj.has_value(), "skel: parse");
     if (!traj) return;
-    expect(!traj->capture.contains("methodologies"), "off: no methodologies key written");
-    expect(!Thoth::ExperienceMethodology::methodologyExtractionAlreadyAttempted(traj->capture,
-                                                                                "traj-p-off"),
-           "off: no methodology history key");
     expect(skelOf(*traj) && (*skelOf(*traj)).value("status", "") == "provisional",
-           "off: skeleton still extracted");
-    expect(evalOf(*traj) && (*evalOf(*traj))["outcome_quality"].value("polarity", "") == "positive",
-           "off: Stage2 intact");
+           "skel: opt-in still extracts skeleton");
+    expect(!traj->capture.contains("methodologies"),
+           "skel: methodology stays off while skeleton is on");
 }
 
 void testFlagOnPersistsWithoutAlteringPriorCapture() {
@@ -706,7 +751,58 @@ void testFlagOnPersistsWithoutAlteringPriorCapture() {
     setenv("THOTH_METHODOLOGY_EXTRACTION", "1", 1);
     Config config;
     expect(config.enable_methodology_extraction, "on: env enables flag");
+    expect(!config.enable_skeleton_extraction, "on: skeleton remains default OFF");
     expect(config.max_tokens == 512, "on: shared max_tokens still 512");
+    config.database_path = env.root + "/workspace/memory.db";
+    auto memory = std::make_shared<Memory>(config);
+    LLMInterface llm(LLMBackend::Ollama, &config);
+
+    Thoth::RobustnessMockResponses::push(
+        "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+        "\"rationale\":\"ok\"},"
+        "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+        "\"rationale\":\"partial\"}}");
+    Thoth::RobustnessMockResponses::push(
+        "{\"methodologies\":[{\"name\":\"observe-after-tool\","
+        "\"procedure\":\"run the tool, then inspect status\","
+        "\"applicability_conditions\":[\"tool available\"],"
+        "\"supporting_evidence\":[{\"type\":\"step_id\",\"id\":\"ok-1\"}],"
+        "\"uncertainty\":\"medium\"}]}");
+
+    expect(runPlan(memory, config, "p-on", "s32-on", true, &llm, true), "on: traj");
+    auto traj = loadTraj(*memory, "traj-p-on");
+    expect(traj.has_value(), "on: parse");
+    if (!traj) return;
+    const auto* ev = evalOf(*traj);
+    const auto* methods = methodsOf(*traj);
+    expect(ev && (*ev)["outcome_quality"].value("polarity", "") == "positive",
+           "on: Stage2 outcome intact");
+    expect(ev && (*ev)["learning_value"].value("polarity", "") == "mixed",
+           "on: Stage2 learning intact");
+    expect(!traj->capture.contains("reasoning_skeletons"),
+           "on: methodology does not require or write skeletons");
+    expect(!Thoth::ExperienceSkeleton::skeletonExtractionAlreadyAttempted(traj->capture,
+                                                                          "traj-p-on"),
+           "on: no skeleton success or failure marker");
+    expect(methods && (*methods).value("status", "") == "provisional", "on: methodologies provisional");
+    expect(methods && (*methods)["verified"] == false, "on: methodologies unverified");
+    expect(methods && (*methods)["methods"].is_array() && (*methods)["methods"].size() == 1,
+           "on: one method persisted");
+    expect(methods && (*methods)["methods"][0].value("name", "") == "observe-after-tool",
+           "on: method name persisted");
+    expect(methods && (*methods)["methods"][0]["verified"] == false, "on: method unverified");
+    expect(historyHas(traj->capture,
+                      Thoth::ExperienceMethodology::methodologyExtractKey("traj-p-on")),
+           "on: success history key recorded");
+    expect(traj->capture.contains("mechanical_completion"), "on: Stage1 mechanical survives");
+}
+
+void testFlagOnPreservesExistingSkeletonWhenBothEnabled() {
+    EnvGuard env("both");
+    setenv("THOTH_METHODOLOGY_EXTRACTION", "1", 1);
+    Config config;
+    expect(config.enable_methodology_extraction, "both: methodology env enables flag");
+    config.enable_skeleton_extraction = true;
     config.database_path = env.root + "/workspace/memory.db";
     auto memory = std::make_shared<Memory>(config);
     LLMInterface llm(LLMBackend::Ollama, &config);
@@ -728,33 +824,19 @@ void testFlagOnPersistsWithoutAlteringPriorCapture() {
         "\"supporting_evidence\":[{\"type\":\"step_id\",\"id\":\"ok-1\"}],"
         "\"uncertainty\":\"medium\"}]}");
 
-    expect(runPlan(memory, config, "p-on", "s32-on", true, &llm, true), "on: traj");
-    auto traj = loadTraj(*memory, "traj-p-on");
-    expect(traj.has_value(), "on: parse");
+    expect(runPlan(memory, config, "p-both", "s32-both", true, &llm, true), "both: traj");
+    auto traj = loadTraj(*memory, "traj-p-both");
+    expect(traj.has_value(), "both: parse");
     if (!traj) return;
-    const auto* ev = evalOf(*traj);
     const auto* rs = skelOf(*traj);
     const auto* methods = methodsOf(*traj);
-    expect(ev && (*ev)["outcome_quality"].value("polarity", "") == "positive",
-           "on: Stage2 outcome intact");
-    expect(ev && (*ev)["learning_value"].value("polarity", "") == "mixed",
-           "on: Stage2 learning intact");
-    expect(rs && (*rs).value("status", "") == "provisional", "on: skeleton provisional");
+    expect(rs && (*rs).value("status", "") == "provisional", "both: skeleton provisional");
     expect(rs && (*rs)["skeletons"].is_array() && (*rs)["skeletons"].size() == 1,
-           "on: skeleton unchanged");
+           "both: skeleton unchanged");
     expect(rs && (*rs)["skeletons"][0]["structure"]["kind"] == "open-method-v1",
-           "on: skeleton structure preserved");
-    expect(methods && (*methods).value("status", "") == "provisional", "on: methodologies provisional");
-    expect(methods && (*methods)["verified"] == false, "on: methodologies unverified");
+           "both: skeleton structure preserved");
     expect(methods && (*methods)["methods"].is_array() && (*methods)["methods"].size() == 1,
-           "on: one method persisted");
-    expect(methods && (*methods)["methods"][0].value("name", "") == "observe-after-tool",
-           "on: method name persisted");
-    expect(methods && (*methods)["methods"][0]["verified"] == false, "on: method unverified");
-    expect(historyHas(traj->capture,
-                      Thoth::ExperienceMethodology::methodologyExtractKey("traj-p-on")),
-           "on: success history key recorded");
-    expect(traj->capture.contains("mechanical_completion"), "on: Stage1 mechanical survives");
+           "both: one method persisted");
 }
 
 } // namespace
@@ -769,7 +851,9 @@ int main() {
     testIsolatedGenerationCeiling();
     testInterruptedSaveRecovers();
     testFlagOffMakesNoMethodologyCall();
+    testSkeletonOptInIndependentOfMethodologyFlag();
     testFlagOnPersistsWithoutAlteringPriorCapture();
+    testFlagOnPreservesExistingSkeletonWhenBothEnabled();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " Stage 3.2 methodology assertion(s) failed\n";

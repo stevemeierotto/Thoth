@@ -339,7 +339,6 @@ void pushTerminalMocks(int extra_assess = 0) {
             assessJson("yes", "", "none"));
     }
     Thoth::RobustnessMockResponses::push(stage2Positive());
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 }
 
 int recoveryCountFromPlanJson(const nlohmann::json& plan_json) {
@@ -982,7 +981,6 @@ void testFixedEvidenceScopeAndSliceCBlocked() {
     Thoth::RobustnessMockResponses::push(
         assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
     Thoth::RobustnessMockResponses::push(stage2ActionableRetrieval());
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
     ctrl.set_config(&rt->config);
@@ -1414,11 +1412,9 @@ void testSliceCSuccessorResetsRecoveryCount() {
     Thoth::RobustnessMockResponses::push(
         assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
     Thoth::RobustnessMockResponses::push(stage2ActionableRetrieval());
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
     Thoth::RobustnessMockResponses::push(
         assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
     Thoth::RobustnessMockResponses::push(stage2Positive());
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     std::atomic<int> created{0};
     std::atomic<int> successor_handoff_count{-1};
@@ -1475,7 +1471,6 @@ void testMechanicalReflectionSuccessorResetsRecoveryCount() {
     Thoth::RobustnessMockResponses::push(
         assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
     Thoth::RobustnessMockResponses::push(stage2Positive());
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
     Thoth::RobustnessMockResponses::push(
         assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
     pushTerminalMocks();

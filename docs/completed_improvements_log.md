@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-30 (saved-plan embedding computation removed)
+Last updated: 2026-12-30 (default-off reasoning skeleton extraction)
 
 
+
+## 2026-12-30 — Default-off reasoning skeleton extraction
+
+**Status:** Committed locally: engine `basic_agent` `98bf482` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No live inference, no production enablement. E3 remains paused; extraction research remains closed.
+
+**Change:** Stage 3.1 skeleton extraction is now default-off, using the same configuration pattern as methodology extraction. `Config::enable_skeleton_extraction` defaults false; env `THOTH_SKELETON_EXTRACTION=1` opts in; `config.json` can set `enable_skeleton_extraction`. When the flag is off, post-disposition enrichment omits the `experience_skeleton` generateCall and does not write `capture.reasoning_skeletons` or a `skeleton_extract` / `skeleton_extract_failed` marker. Explicit opt-in retains the previous extraction, sanitizer, persistence, and interrupt-recovery behavior.
+
+**Preserved:** Stage 1 capture, Stage 2 evaluation, CM1 learning reevaluation, independent Stage 3.2 methodology extraction, historical skeleton readability, and offline research harnesses that call the skeleton prompt builders directly. Methodology extraction still does not read or rewrite skeletons.
+
+**Verification (2026-12-30, mock inference only):** `thoth-egar-stage3-skeleton-tests` (148) and `thoth-egar-stage32-methodology-tests` (114) passed, together with Stage 2, Slice B/C, gap-recovery, fixed-plan, cross-plan isolation, and robustness suites. Offline `ctest -L '^pr$' -LE live`: **151/151**, counting isolation resets and the separately uncommitted `copied_index` test. A private network namespace was unavailable on this host.
+
+**Limits:** Extraction research stays closed. Semantic skeleton fidelity remains unproven. Docker deployment is pending.
 
 ## 2026-12-30 — Saved-plan embedding computation removed
 

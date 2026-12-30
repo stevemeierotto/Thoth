@@ -409,7 +409,6 @@ bool testFixedPlanSpineCompletion() {
         "\"rationale\":\"reusable bootloader pattern\"}}";
     Thoth::RobustnessMockResponses::push(synthesis, "stop");
     Thoth::RobustnessMockResponses::push(eval_json);
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     auto controller = std::make_unique<Thoth::ExecutiveController>(
         planner, registry, rag, memory);

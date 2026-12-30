@@ -303,6 +303,8 @@ Canonical record: [`EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md`](EGAR_S31_S32_
 
 This closeout does not change promotion rules, strategy injection, Stage 3.2 default-off behavior, historical skeleton readability, or certified E2 Phase E. Remaining EGAR measurement work that does not depend on methodology extraction includes E3 SCR, B1 freeze, and C6.4 longitudinal observation.
 
+**Default change (2026-12-30):** Stage 3.1 skeleton extraction is now also default-off (`Config::enable_skeleton_extraction`; env `THOTH_SKELETON_EXTRACTION=1`). Disabled runs omit the `experience_skeleton` generateCall and do not record a success or failure marker. Stage 1 capture, Stage 2 evaluation, CM1 reevaluation, independent methodology extraction, and historical skeleton readability are unchanged. Extraction research remains closed. See `completed_improvements_log.md`.
+
 ---
 
 # Conclusion

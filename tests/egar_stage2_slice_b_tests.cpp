@@ -239,7 +239,6 @@ void testMechanicalCompletionIgnoresNegativeGoalSatisfaction() {
 
     LLMInterface llm(LLMBackend::Ollama, &config);
     Thoth::RobustnessMockResponses::push(stage2EvalJson("negative", "yes"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
     ctrl.set_config(&config);
@@ -285,7 +284,6 @@ void testProductiveYesDoesNotTriggerReflection() {
 
     LLMInterface llm(LLMBackend::Ollama, &config);
     Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "yes"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
     ctrl.set_config(&config);
@@ -463,7 +461,6 @@ void testDuplicateTerminalPublicationPreventedOnResume() {
 
     LLMInterface llm(LLMBackend::Ollama, &config);
     Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
     ctrl.set_config(&config);
@@ -542,7 +539,6 @@ void testResumeRetriesUnsavedThenDoesNotRepeatDurable() {
 
     LLMInterface llm(LLMBackend::Ollama, &config);
     Thoth::RobustnessMockResponses::push(stage2EvalJson("mixed", "unclear"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     auto tools = std::make_shared<ToolRegistry>();
     auto planner = std::make_shared<ScriptPlanner>();
@@ -774,7 +770,6 @@ void testMarkerPersistFailureRetainsWithoutBlocking() {
 
     LLMInterface llm(LLMBackend::Ollama, &config);
     // Stage 2 already durable; Stage 3.1 may run after publish.
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
 
     auto tools = std::make_shared<ToolRegistry>();
     auto planner = std::make_shared<ScriptPlanner>();
@@ -813,7 +808,6 @@ void testMarkerPersistFailureRetainsWithoutBlocking() {
     next.steps = {toolStep("ok-1", "s2b_ok")};
     planner->plan = next;
     Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no"));
-    Thoth::RobustnessMockResponses::push("{\"reasoning_skeletons\":[]}");
     ctrl.execute_goal(next.goal);
     expect(waitFor([&]() {
                return !ctrl.is_running()

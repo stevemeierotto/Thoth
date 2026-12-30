@@ -49,11 +49,13 @@ struct EnvGuard {
     const char* prev_workspace = nullptr;
     const char* prev_logs = nullptr;
     const char* prev_mock = nullptr;
+    const char* prev_skel = nullptr;
     std::string root;
     explicit EnvGuard(const std::string& name) {
         prev_workspace = std::getenv("THOTH_WORKSPACE_PATH");
         prev_logs = std::getenv("THOTH_LOGS_PATH");
         prev_mock = std::getenv("THOTH_MOCK_LLM");
+        prev_skel = std::getenv("THOTH_SKELETON_EXTRACTION");
         root = "/tmp/thoth-egar-s3-" + name;
         fs::remove_all(root);
         fs::create_directories(root + "/workspace");
@@ -61,6 +63,7 @@ struct EnvGuard {
         setenv("THOTH_WORKSPACE_PATH", (root + "/workspace").c_str(), 1);
         setenv("THOTH_LOGS_PATH", (root + "/logs").c_str(), 1);
         setenv("THOTH_MOCK_LLM", "true", 1);
+        unsetenv("THOTH_SKELETON_EXTRACTION");
         Thoth::RobustnessMockResponses::reset();
     }
     ~EnvGuard() {
@@ -68,6 +71,7 @@ struct EnvGuard {
         restore("THOTH_WORKSPACE_PATH", prev_workspace);
         restore("THOTH_LOGS_PATH", prev_logs);
         restore("THOTH_MOCK_LLM", prev_mock);
+        restore("THOTH_SKELETON_EXTRACTION", prev_skel);
     }
     static void restore(const char* key, const char* value) {
         if (value) setenv(key, value, 1);
@@ -147,7 +151,8 @@ bool runPlan(const std::shared_ptr<Memory>& memory,
              const std::string& plan_id,
              const std::string& session,
              bool tool_ok,
-             LLMInterface* llm) {
+             LLMInterface* llm,
+             bool wait_for_skeleton = true) {
     auto tools = std::make_shared<ToolRegistry>();
     tools->registerTool(std::make_unique<StatusTool>(tool_ok ? "s3_ok" : "s3_fail", tool_ok));
     Plan plan;
@@ -175,6 +180,17 @@ bool runPlan(const std::shared_ptr<Memory>& memory,
             try {
                 const auto traj =
                     Thoth::Trajectory::from_json(nlohmann::json::parse(row->trajectory_json));
+                if (llm) {
+                    const auto* ev = evalOf(traj);
+                    if (!ev) return false;
+                    const bool stage2 =
+                        Thoth::ExperienceEvaluation::historyHasEvidenceKey(
+                            *ev, "autonomous_infer:" + traj_id + ":0")
+                        || Thoth::ExperienceEvaluation::historyHasEvidenceKey(
+                            *ev, "autonomous_infer_failed:" + traj_id + ":0");
+                    if (!stage2) return false;
+                }
+                if (!wait_for_skeleton) return true;
                 if (!traj.capture_present || !traj.capture.contains("reasoning_skeletons")) {
                     return false;
                 }
@@ -241,9 +257,45 @@ void testUnitSanitizeAndEmpty() {
            "unit: idempotent second apply");
 }
 
+void testDefaultOffOmitsSkeletonExtraction() {
+    EnvGuard env("off");
+    Config config;
+    expect(!config.enable_skeleton_extraction, "off: default flag OFF");
+    config.database_path = env.root + "/workspace/memory.db";
+    auto memory = std::make_shared<Memory>(config);
+    LLMInterface llm(LLMBackend::Ollama, &config);
+
+    Thoth::RobustnessMockResponses::push(
+        "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+        "\"rationale\":\"ok\"},"
+        "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+        "\"rationale\":\"partial\"}}");
+
+    expect(runPlan(memory, config, "p-off", "s3-off", true, &llm, false), "off: traj");
+    auto traj = loadTraj(*memory, "traj-p-off");
+    expect(traj.has_value(), "off: parse");
+    if (!traj) return;
+    expect(traj->capture.contains("mechanical_completion"), "off: Stage1 mechanical survives");
+    const auto* ev = evalOf(*traj);
+    expect(ev && (*ev)["outcome_quality"].value("polarity", "") == "positive",
+           "off: Stage2 outcome intact");
+    expect(!traj->capture.contains("reasoning_skeletons"), "off: no skeletons key written");
+    expect(!Thoth::ExperienceSkeleton::skeletonExtractionAlreadyAttempted(traj->capture,
+                                                                          "traj-p-off"),
+           "off: no skeleton success or failure marker");
+}
+
+void testEnvEnablesSkeletonExtraction() {
+    EnvGuard env("env");
+    setenv("THOTH_SKELETON_EXTRACTION", "1", 1);
+    Config config;
+    expect(config.enable_skeleton_extraction, "env: THOTH_SKELETON_EXTRACTION enables flag");
+}
+
 void testStage2AxesPreservedWithSeparateSkeletonCall() {
     EnvGuard env("axes");
     Config config;
+    config.enable_skeleton_extraction = true;
     config.database_path = env.root + "/workspace/memory.db";
     auto memory = std::make_shared<Memory>(config);
     LLMInterface llm(LLMBackend::Ollama, &config);
@@ -283,6 +335,7 @@ void testStage2AxesPreservedWithSeparateSkeletonCall() {
 void testUnsuccessfulEpisodeEligible() {
     EnvGuard env("fail");
     Config config;
+    config.enable_skeleton_extraction = true;
     config.database_path = env.root + "/workspace/memory.db";
     auto memory = std::make_shared<Memory>(config);
     LLMInterface llm(LLMBackend::Ollama, &config);
@@ -1012,6 +1065,8 @@ void testStructureEvidenceIdPersistenceBoundary() {
 
 int main() {
     testUnitSanitizeAndEmpty();
+    testDefaultOffOmitsSkeletonExtraction();
+    testEnvEnablesSkeletonExtraction();
     testStage2AxesPreservedWithSeparateSkeletonCall();
     testUnsuccessfulEpisodeEligible();
     testInterruptedExtractionRecoversIndependently();

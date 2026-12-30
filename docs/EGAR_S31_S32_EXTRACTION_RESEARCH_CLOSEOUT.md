@@ -125,3 +125,7 @@ B1 freeze remains the publication objective. Neither E3 nor B1 is started by thi
 ## Not authorized
 
 No further extraction experiment, prompt revision, budget change, synthesis-contract change, Stage 3.2 enablement, Gate 1, promotion, injection, transfer testing, production change, or commit.
+
+## Addendum (2026-12-30)
+
+Default Stage 3.1 extraction is now off (`Config::enable_skeleton_extraction=false`; env `THOTH_SKELETON_EXTRACTION=1`). This is an operational default change. It does not reopen extraction research, alter the sanitizer, or delete historical `capture.reasoning_skeletons`. Disabled runs omit the generateCall and do not record extraction success or failure. Stage 3.2 remains independently default-off.
