@@ -120,7 +120,9 @@ Cognitive-state progress fields and the GRAG directional signal are research que
 
 **Not checked for any of the seven repairs:** ASan/TSan, production latency, and the Docker database.
 
-**F.1 (2026-12-30):** Read-only lifecycle observation projection is implemented locally. It does not change scores, prompts, or runtime cognition. Remaining measurement gaps, including `experience_eval` omission from `generation_calls.jsonl` and absent embedding-call logs, stay measurement work. See [`lifecycle_observation.md`](lifecycle_observation.md). F.2 is not started.
+**F.1 (2026-12-30):** Read-only lifecycle observation projection is implemented locally. It does not change scores, prompts, or runtime cognition. See [`lifecycle_observation.md`](lifecycle_observation.md).
+
+**F.2 (2026-12-30):** Stage 2 and CM-1 `experience_eval` calls are now appended to the existing generation-call log and consumed by the F.1 projection. Durable evaluation remains a capture join. Missing telemetry stays unmeasured. Embedding-call logs remain absent. F.2 is committed locally. F.3 embedding and computational-cost measurement is not started.
 
 ---
 

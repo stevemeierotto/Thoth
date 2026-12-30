@@ -1,6 +1,6 @@
-# Lifecycle observation projection (F.1)
+# Lifecycle observation projection (F.1 / F.2)
 
-**Status:** Implemented locally 2026-12-30. Diagnostic only. Not a scoring change.  
+**Status:** F.1 and F.2 implemented and committed locally 2026-12-30. Diagnostic only. Not a scoring change.  
 **Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`  
 **Tests:** `tests/lifecycle_observation_tests.cpp`  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F
@@ -72,9 +72,23 @@ Missing information is not classified `inapplicable` without supporting evidence
 - A historical skeleton or methodology object is `measured`, including `extract_failed`.
 - Synthesis delivery fields are `unmeasured` when trajectory steps are missing. They are `inapplicable` only when recorded steps show that no LLM step ran.
 
+## F.2 evaluation telemetry
+
+Stage 2 autonomous evaluation and CM-1 learning reevaluation now write `experience_eval` rows to the existing generation-call log after each actual `generateCall`. Both keep `call_type=experience_eval`. `step_ids` distinguishes Stage 2 (`autonomous_infer:<traj_id>:0`) from CM-1 (`feedback:` / `label:` keys). Historical rows without `step_ids` still count as evaluation calls when present.
+
+The projection keeps these observations separate:
+
+| Observation | Source |
+|---|---|
+| Latest Stage 2 generation outcome | Latest matching generation-call row: `provider_ok`, `parse_ok`, `validation_ok`, `finish_reason`, `failure_class` |
+| Durable Stage 2 evaluation | Trajectory capture `autonomous_infer` / `autonomous_infer_failed` keys |
+| Objective satisfaction and learning value | Durable Stage 2 axes |
+
+An in-memory merge recorded on a generation row is not durable evaluation. If the later save fails, capture stays unevaluated and satisfaction stays unknown until a durable retry. Duplicate `generation_id` rows are counted once. Budget rejection and cancellation before inference write no generation row. Missing `experience_eval` telemetry remains unmeasured.
+
 Other limits that remain:
 
-- Default `generation_calls.jsonl` still omits `experience_eval`. Stage 2 status is read from trajectory capture. Evaluation-call tokens and latency stay unmeasured unless those rows exist.
+- Historical goals without `experience_eval` rows stay unmeasured for evaluation-call tokens and latency.
 - Embedding calls have no per-goal append log.
 - `provider_usage = unavailable` and metric `total_tokens = 0` are unmeasured cost, not proven zero work.
 - `chunks_retrieved` is delivery volume, not corpus coverage.
@@ -83,4 +97,4 @@ Other limits that remain:
 
 ## Out of scope
 
-F.1 does not change mechanical scores, Stage 2 evaluation, retrieval ranking, prompts, or inference. F.2 and later scoring remain unstarted.
+F.1 and F.2 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. F.3 and later scoring remain unstarted.

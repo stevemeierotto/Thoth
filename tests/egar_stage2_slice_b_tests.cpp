@@ -10,6 +10,7 @@
 #include "episode_events.h"
 #include "executive_controller.h"
 #include "experience_evaluation.h"
+#include "generation_call_log.h"
 #include "iplanner.h"
 #include "itool.h"
 #include "llm_interface.h"
@@ -25,12 +26,14 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -144,6 +147,24 @@ std::optional<Thoth::Trajectory> loadTraj(Memory& memory, const std::string& id)
 const nlohmann::json* evalOf(const Thoth::Trajectory& t) {
     if (!t.capture_present || !t.capture.contains("evaluation")) return nullptr;
     return &t.capture["evaluation"];
+}
+
+std::vector<nlohmann::json> evalRowsForPlan(const std::string& plan_id) {
+    std::vector<nlohmann::json> out;
+    std::ifstream in(Thoth::GenerationCallLog::logFilePath());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        try {
+            const auto row = nlohmann::json::parse(line);
+            if (row.value("call_type", "") == "experience_eval"
+                && row.value("plan_id", "") == plan_id) {
+                out.push_back(row);
+            }
+        } catch (...) {
+        }
+    }
+    return out;
 }
 
 bool historyHas(const nlohmann::json& ev, const std::string& key) {
@@ -345,6 +366,14 @@ void testPersistFailureLeavesRetryableUnsavedAssessment() {
            "savefail: no durable success key after failed save");
     expect(ev && !historyHas(*ev, "autonomous_infer_failed:traj-p-s2b-savefail:0"),
            "savefail: no durable failed key after failed save");
+    {
+        const auto rows = evalRowsForPlan("p-s2b-savefail");
+        expect(rows.size() == 1, "savefail: generation call logged despite failed save");
+        if (!rows.empty()) {
+            expect(rows[0].value("validation_ok", false) == true,
+                   "savefail: in-memory merge recorded on the generation row");
+        }
+    }
 
     Thoth::RobustnessMockResponses::push(stage2EvalJson("negative", "no"));
     auto second = ExecutiveControllerSliceBTestAccess::ensureStage2(ctrl);
@@ -355,6 +384,14 @@ void testPersistFailureLeavesRetryableUnsavedAssessment() {
     ev = traj ? evalOf(*traj) : nullptr;
     expect(ev && historyHas(*ev, "autonomous_infer:traj-p-s2b-savefail:0"),
            "savefail: durable success key after retry");
+    {
+        const auto rows = evalRowsForPlan("p-s2b-savefail");
+        expect(rows.size() == 2, "savefail: retry is a second generation call");
+        if (rows.size() == 2) {
+            expect(rows[0].value("generation_id", "") != rows[1].value("generation_id", "x"),
+                   "savefail: retry uses a new generation_id");
+        }
+    }
 
     auto third = ExecutiveControllerSliceBTestAccess::ensureStage2(ctrl);
     expect(third.already_durable && !third.inference_attempted,
@@ -818,6 +855,99 @@ void testMarkerPersistFailureRetainsWithoutBlocking() {
            "marker-fail: subsequent goal is the new plan (no re-exec of retained)");
 }
 
+void testBudgetRejectionAndCancelBeforeInferAreNotGenerationCalls() {
+    {
+        EnvGuard env("budget-skip");
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        config.synthesis_max_context_chars = 64;
+        auto memory = std::make_shared<Memory>(config);
+        const std::string plan_id = "p-s2b-budget";
+        const std::string traj_id = "traj-" + plan_id;
+        auto traj_json = seedMechanicalCompletedTraj(traj_id, std::string(400, 'g'), false);
+        Memory::CognateTrajectoryRecord row;
+        row.trajectory_id = traj_id;
+        row.goal = std::string(400, 'g');
+        row.trajectory_json = traj_json.dump();
+        row.success_score = 1.0f;
+        row.plan_origin = "model";
+        expect(memory->saveTrajectory(row), "budget-skip: seed traj");
+
+        Plan plan;
+        plan.plan_id = plan_id;
+        plan.goal = row.goal;
+        auto tools = std::make_shared<ToolRegistry>();
+        auto planner = std::make_shared<ScriptPlanner>();
+        Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
+        ctrl.set_config(&config);
+        ctrl.set_session_id("s2b-budget");
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        ctrl.set_llm_interface(&llm);
+        ExecutiveControllerSliceBTestAccess::setPlan(ctrl, plan);
+        Thoth::Trajectory current;
+        current.trajectory_id = traj_id;
+        ExecutiveControllerSliceBTestAccess::setTrajectory(ctrl, current);
+        Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no"));
+        const auto result = ExecutiveControllerSliceBTestAccess::ensureStage2(ctrl);
+        expect(result.inference_attempted, "budget-skip: infer path entered");
+        expect(Thoth::RobustnessMockResponses::size() == 1,
+               "budget-skip: mock response unused");
+        expect(evalRowsForPlan(plan_id).empty(),
+               "budget-skip: no generation row for budget rejection");
+        auto loaded = loadTraj(*memory, traj_id);
+        const auto* ev = loaded ? evalOf(*loaded) : nullptr;
+        expect(ev && historyHas(*ev, "autonomous_infer_failed:" + traj_id + ":0"),
+               "budget-skip: durable failed infer stamp");
+        Thoth::RobustnessMockResponses::reset();
+    }
+
+    {
+        EnvGuard env("cancel-skip");
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        const std::string plan_id = "p-s2b-cancel";
+        const std::string traj_id = "traj-" + plan_id;
+        auto traj_json = seedMechanicalCompletedTraj(traj_id, "cancel before infer", false);
+        Memory::CognateTrajectoryRecord row;
+        row.trajectory_id = traj_id;
+        row.goal = "cancel before infer";
+        row.trajectory_json = traj_json.dump();
+        row.success_score = 1.0f;
+        row.plan_origin = "model";
+        expect(memory->saveTrajectory(row), "cancel-skip: seed traj");
+
+        Plan plan;
+        plan.plan_id = plan_id;
+        plan.goal = row.goal;
+        auto tools = std::make_shared<ToolRegistry>();
+        auto planner = std::make_shared<ScriptPlanner>();
+        Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
+        ctrl.set_config(&config);
+        ctrl.set_session_id("s2b-cancel");
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        ctrl.set_llm_interface(&llm);
+        ExecutiveControllerSliceBTestAccess::setPlan(ctrl, plan);
+        Thoth::Trajectory current;
+        current.trajectory_id = traj_id;
+        ExecutiveControllerSliceBTestAccess::setTrajectory(ctrl, current);
+        ctrl.abort("cancel before stage2");
+        Thoth::RobustnessMockResponses::push(stage2EvalJson("positive", "no"));
+        const auto result = ExecutiveControllerSliceBTestAccess::ensureStage2(ctrl);
+        expect(result.inference_attempted, "cancel-skip: boundary entered");
+        expect(Thoth::RobustnessMockResponses::size() == 1,
+               "cancel-skip: mock response unused");
+        expect(evalRowsForPlan(plan_id).empty(),
+               "cancel-skip: no generation row before inference");
+        auto loaded = loadTraj(*memory, traj_id);
+        const auto* ev = loaded ? evalOf(*loaded) : nullptr;
+        expect(ev && !historyHas(*ev, "autonomous_infer:" + traj_id + ":0")
+                   && !historyHas(*ev, "autonomous_infer_failed:" + traj_id + ":0"),
+               "cancel-skip: no durable infer stamp");
+        Thoth::RobustnessMockResponses::reset();
+    }
+}
+
 void testPublishOnceHonorsPersistFailureReturn() {
     EnvGuard env("pub-once");
     Config config;
@@ -857,6 +987,7 @@ int main() {
     testMechanicalCompletionIgnoresNegativeGoalSatisfaction();
     testProductiveYesDoesNotTriggerReflection();
     testPersistFailureLeavesRetryableUnsavedAssessment();
+    testBudgetRejectionAndCancelBeforeInferAreNotGenerationCalls();
     testStaleCheckpointDoesNotOverwriteDurableStage2();
     testDuplicateTerminalPublicationPreventedOnResume();
     testResumeRetriesUnsavedThenDoesNotRepeatDurable();

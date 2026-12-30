@@ -1,8 +1,22 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-30 (F.1 lifecycle observation projection)
+Last updated: 2026-12-30 (F.2 Stage 2 inference telemetry)
 
 
+
+## 2026-12-30 — F.2 Stage 2 and CM-1 evaluation telemetry
+
+**Status:** Committed locally: engine `basic_agent` `924db93` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, extra inference, or runtime-cognition join of diagnostic logs. F.3 embedding and computational-cost measurement is not started.
+
+**Change:** Stage 2 autonomous evaluation and CM-1 learning reevaluation now append existing `GenerationCallLog` rows after each actual `experience_eval` `generateCall`. Both callers keep `call_type=experience_eval`. Role is distinguished with existing `step_ids`: Stage 2 records `autonomous_infer:<traj_id>:0`; CM-1 records the CM-1 evidence key. Parse classification reuses `parseEvaluationModelJson()`, the same outermost-object parse used by `applyAutonomousInferResult()` and `applyLearningReevalResult()`. Provider, parse, validation, finish-reason, and durable persistence outcomes stay separate. A length-limited response that still applies remains accepted. Budget rejection and cancellation before inference write no generation row. Log append failures are swallowed and do not change evaluation or retry.
+
+**Persistence:** A generation row is call telemetry. Stage 2 assessment remains available only after `saveTrajectoryEvaluationJson` succeeds. A failed save still leaves no durable infer key, so recovery retries once and logs a second `generation_id`. CM-1 failed save remains recoverable and does not roll back durable CM-1 evidence.
+
+**Projection:** F.1 now consumes those rows. Duplicate `generation_id` values are still counted once. Latest Stage 2 generation outcome is distinct from durable capture status. An in-memory merge without a durable infer key does not become merged evaluation. Missing telemetry remains unmeasured.
+
+**Verification (2026-12-30, mock inference only):** Focused `thoth-egar-stage2-evaluation-tests`, `thoth-egar-stage2-slice-b-tests`, and `thoth-lifecycle-observation-tests` passed, covering successful evaluation, provider failure, malformed output, schema failure, persistence failure, reevaluation, length-limited acceptance, budget rejection, and cancellation before inference. Full `build-debug` succeeded. Offline `ctest -L '^pr$' -LE live`: **152/152**, including isolation resets, the F.1/F.2 suites, and the separately uncommitted `copied_index` test. Live tests were excluded. A private network namespace was unavailable on this host.
+
+**Limits:** See [`lifecycle_observation.md`](lifecycle_observation.md). Historical goals without `experience_eval` rows stay unmeasured. Embedding calls remain unlogged per goal. F.3 embedding and computational-cost measurement is not started.
 
 ## 2026-12-30 — F.1 read-only lifecycle observation projection
 

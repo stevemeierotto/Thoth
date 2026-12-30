@@ -159,6 +159,37 @@ nlohmann::json metricsRow(const std::string& plan_id,
     };
 }
 
+nlohmann::json evalGenerationRow(const std::string& plan_id,
+                                 const std::string& generation_id,
+                                 const std::string& evidence_id,
+                                 bool provider_ok,
+                                 bool parse_ok,
+                                 bool validation_ok,
+                                 const std::string& failure_class,
+                                 const std::string& finish_reason) {
+    nlohmann::json row = {
+        {"event", "GENERATION_CALL"},
+        {"plan_id", plan_id},
+        {"generation_id", generation_id},
+        {"call_type", "experience_eval"},
+        {"provider_ok", provider_ok},
+        {"provider_usage", "reported"},
+        {"total_tokens", 40},
+        {"prompt_tokens", 20},
+        {"completion_tokens", 20},
+        {"parse_ok", parse_ok},
+        {"validation_ok", validation_ok},
+        {"failure_class", failure_class},
+        {"finish_reason", finish_reason},
+        {"step_ids", nlohmann::json::array({evidence_id})},
+    };
+    if (!provider_ok) {
+        row.erase("parse_ok");
+        row.erase("validation_ok");
+    }
+    return row;
+}
+
 nlohmann::json generationRow(const std::string& plan_id,
                              const std::string& generation_id,
                              const std::string& call_type,
@@ -291,6 +322,11 @@ int main() {
                    "missing join: metrics tokens unmeasured");
             expect(attempt->at("generation").at("call_count").value("state", "") == kUnmeasured,
                    "missing join: generation calls unmeasured");
+            expect(attempt->at("generation").at("experience_eval_calls").value("state", "")
+                       == kUnmeasured,
+                   "missing join: experience_eval telemetry stays unmeasured");
+            expect(attempt->at("stage2").at("latest_generation").value("state", "") == kUnmeasured,
+                   "missing join: latest Stage 2 generation outcome unmeasured");
             expect(attempt->at("objective_satisfaction").value("state", "") == kUnknown,
                    "missing join: failed Stage 2 leaves satisfaction unknown");
             expect(attempt->at("learning_value").value("state", "") == kUnknown,
@@ -519,6 +555,95 @@ int main() {
                    "unknown satisfaction: zero metric tokens are unmeasured");
             expect(attempt->at("generation").at("tokens").value("state", "") == kUnmeasured,
                    "unknown satisfaction: unavailable provider usage is unmeasured");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-eval", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-eval")));
+        sources.cognitive_metrics.push_back(metricsRow("plan-eval", "completed", 1.0, 5, 1200));
+        sources.generation_calls.push_back(
+            generationRow("plan-eval", "gen-plan", "plan", true, 400));
+        sources.generation_calls.push_back(evalGenerationRow(
+            "plan-eval", "gen-eval", "autonomous_infer:traj-plan-eval:0", true, true, true, "none",
+            "stop"));
+        sources.generation_calls.push_back(evalGenerationRow(
+            "plan-eval", "gen-eval", "autonomous_infer:traj-plan-eval:0", true, true, true, "none",
+            "stop"));
+        sources.generation_calls.push_back(evalGenerationRow(
+            "plan-eval", "gen-reeval", "feedback:fb-1", true, true, true, "none", "stop"));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-eval");
+        expect(attempt != nullptr, "eval telemetry: attempt present");
+        if (attempt) {
+            expect(attempt->at("generation").at("call_count").value("value", 0) == 3,
+                   "eval telemetry: duplicate generation_id counted once");
+            expect(attempt->at("generation").at("experience_eval_calls").value("value", 0) == 2,
+                   "eval telemetry: Stage 2 and CM-1 rows both counted");
+            expect(attempt->at("generation").at("stage2_eval_calls").value("value", 0) == 1,
+                   "eval telemetry: Stage 2 role counted separately");
+            expect(attempt->at("generation").at("learning_reeval_calls").value("value", 0) == 1,
+                   "eval telemetry: CM-1 reevaluation counted separately");
+            expect(attempt->at("stage2").at("latest_generation").at("validation_ok").value("value",
+                                                                                          false)
+                       == true,
+                   "eval telemetry: latest Stage 2 validation projected");
+            expect(attempt->at("stage2").at("infer").value("outcome", "") == "merged",
+                   "eval telemetry: durable evaluation still comes from capture");
+            expect(attempt->at("objective_satisfaction").value("polarity", "") == "negative",
+                   "eval telemetry: generation success does not rewrite satisfaction");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-unsaved", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           unevaluatedCapture("plan-unsaved", false)));
+        sources.generation_calls.push_back(evalGenerationRow(
+            "plan-unsaved", "gen-unsaved", "autonomous_infer:traj-plan-unsaved:0", true, true, true,
+            "none", "stop"));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-unsaved");
+        expect(attempt != nullptr, "unsaved merge: attempt present");
+        if (attempt) {
+            expect(attempt->at("stage2").at("latest_generation").at("in_memory_merge").get<bool>()
+                       == true,
+                   "unsaved merge: generation row records in-memory merge");
+            expect(attempt->at("stage2").at("durable_evaluation").value("state", "") == kUnmeasured,
+                   "unsaved merge: durable evaluation stays unmeasured");
+            expect(attempt->at("stage2").at("infer").value("outcome", "") == "unevaluated",
+                   "unsaved merge: capture remains unevaluated");
+            expect(attempt->at("objective_satisfaction").value("state", "") == kUnknown,
+                   "unsaved merge: satisfaction stays unknown");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-retry", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-retry")));
+        sources.generation_calls.push_back(evalGenerationRow(
+            "plan-retry", "gen-retry-1", "autonomous_infer:traj-plan-retry:0", true, true, true,
+            "none", "stop"));
+        sources.generation_calls.push_back(evalGenerationRow(
+            "plan-retry", "gen-retry-2", "autonomous_infer:traj-plan-retry:0", false, false, false,
+            "provider", ""));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-retry");
+        expect(attempt != nullptr, "retry: attempt present");
+        if (attempt) {
+            expect(attempt->at("generation").at("stage2_eval_calls").value("value", 0) == 2,
+                   "retry: both Stage 2 generation calls counted");
+            expect(attempt->at("stage2").at("latest_generation").at("provider_ok").value("value",
+                                                                                        true)
+                       == false,
+                   "retry: latest generation outcome is the later provider failure");
+            expect(attempt->at("stage2").at("infer").value("outcome", "") == "merged",
+                   "retry: durable evaluation remains the saved merge");
         }
     }
 

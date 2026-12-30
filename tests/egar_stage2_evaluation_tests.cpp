@@ -12,6 +12,7 @@
 #include "executive_controller.h"
 #include "experience_capture.h"
 #include "experience_evaluation.h"
+#include "generation_call_log.h"
 #include "itool.h"
 #include "llm_interface.h"
 #include "memory.h"
@@ -23,6 +24,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -136,6 +138,39 @@ std::optional<Thoth::Trajectory> loadTraj(Memory& memory, const std::string& id)
 const nlohmann::json* evalOf(const Thoth::Trajectory& t) {
     if (!t.capture_present || !t.capture.contains("evaluation")) return nullptr;
     return &t.capture["evaluation"];
+}
+
+std::vector<nlohmann::json> readGenerationLog() {
+    std::vector<nlohmann::json> rows;
+    std::ifstream in(Thoth::GenerationCallLog::logFilePath());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        try {
+            rows.push_back(nlohmann::json::parse(line));
+        } catch (...) {
+        }
+    }
+    return rows;
+}
+
+std::vector<nlohmann::json> evalRowsForPlan(const std::string& plan_id) {
+    std::vector<nlohmann::json> out;
+    for (const auto& row : readGenerationLog()) {
+        if (row.value("call_type", "") == "experience_eval"
+            && row.value("plan_id", "") == plan_id) {
+            out.push_back(row);
+        }
+    }
+    return out;
+}
+
+bool stepIdsContain(const nlohmann::json& row, const std::string& value) {
+    if (!row.contains("step_ids") || !row["step_ids"].is_array()) return false;
+    for (const auto& id : row["step_ids"]) {
+        if (id.is_string() && id.get<std::string>() == value) return true;
+    }
+    return false;
 }
 
 void seedAnswer(Memory& memory, const std::string& plan_id, const std::string& answer_text) {
@@ -292,6 +327,139 @@ void testAutonomousInferAndFailClosed() {
         if (h.value("trigger", "") == "autonomous_infer_failed") saw_failed = true;
     }
     expect(saw_failed, "fail: autonomous_infer_failed history note");
+}
+
+void testEvaluationCallTelemetry() {
+    const std::string good =
+        "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+        "\"rationale\":\"artifact ok\"},"
+        "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+        "\"rationale\":\"limited\"},"
+        "\"goal_satisfaction\":{\"polarity\":\"negative\",\"confidence\":\"medium\","
+        "\"rationale\":\"unmet\"}}";
+
+    {
+        EnvGuard env("tel-ok");
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(good);
+        expect(runSuccessfulPlan(memory, config, "p-tel-ok", "s2-tel-ok", &llm),
+               "tel-ok: traj durable");
+        const auto rows = evalRowsForPlan("p-tel-ok");
+        expect(rows.size() == 1, "tel-ok: one Stage 2 generation row");
+        if (!rows.empty()) {
+            expect(rows[0].value("provider_ok", false) == true, "tel-ok: provider_ok");
+            expect(rows[0].value("parse_ok", false) == true, "tel-ok: parse_ok");
+            expect(rows[0].value("validation_ok", false) == true, "tel-ok: validation_ok");
+            expect(rows[0].value("failure_class", "") == "none", "tel-ok: failure_class none");
+            expect(stepIdsContain(rows[0], "autonomous_infer:traj-p-tel-ok:0"),
+                   "tel-ok: Stage 2 role in step_ids");
+            expect(!rows[0].contains("prompt") && !rows[0].contains("completion"),
+                   "tel-ok: log stores no prompt or completion text");
+        }
+        auto traj = loadTraj(*memory, "traj-p-tel-ok");
+        const auto* ev = traj ? evalOf(*traj) : nullptr;
+        expect(ev && Thoth::ExperienceEvaluation::historyHasEvidenceKey(
+                         *ev, "autonomous_infer:traj-p-tel-ok:0"),
+               "tel-ok: durable merge");
+    }
+
+    {
+        EnvGuard env("tel-prov");
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::pushFailure("connection reset by peer");
+        expect(runSuccessfulPlan(memory, config, "p-tel-prov", "s2-tel-prov", &llm),
+               "tel-prov: traj durable");
+        const auto rows = evalRowsForPlan("p-tel-prov");
+        expect(rows.size() == 1, "tel-prov: one generation row");
+        if (!rows.empty()) {
+            expect(rows[0].value("provider_ok", true) == false, "tel-prov: provider_ok false");
+            expect(rows[0].value("failure_class", "") == "provider",
+                   "tel-prov: failure_class provider");
+            expect(!rows[0].contains("parse_ok"), "tel-prov: parse not attempted");
+        }
+        auto traj = loadTraj(*memory, "traj-p-tel-prov");
+        const auto* ev = traj ? evalOf(*traj) : nullptr;
+        expect(ev && (*ev)["goal_satisfaction"].value("status", "") == "unevaluated",
+               "tel-prov: axes stay unknown");
+        expect(ev && Thoth::ExperienceEvaluation::historyHasEvidenceKey(
+                         *ev, "autonomous_infer_failed:traj-p-tel-prov:0"),
+               "tel-prov: durable failed infer");
+    }
+
+    {
+        EnvGuard env("tel-parse");
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push("not-json-at-all");
+        expect(runSuccessfulPlan(memory, config, "p-tel-parse", "s2-tel-parse", &llm),
+               "tel-parse: traj durable");
+        const auto rows = evalRowsForPlan("p-tel-parse");
+        expect(rows.size() == 1, "tel-parse: one generation row");
+        if (!rows.empty()) {
+            expect(rows[0].value("provider_ok", false) == true, "tel-parse: provider succeeded");
+            expect(rows[0].value("parse_ok", true) == false, "tel-parse: parse_ok false");
+            expect(rows[0].value("validation_ok", true) == false, "tel-parse: validation_ok false");
+            expect(rows[0].value("failure_class", "") == "parse", "tel-parse: failure_class parse");
+        }
+        auto traj = loadTraj(*memory, "traj-p-tel-parse");
+        const auto* ev = traj ? evalOf(*traj) : nullptr;
+        expect(ev && (*ev)["learning_value"].value("status", "") == "unevaluated",
+               "tel-parse: axes stay unevaluated");
+    }
+
+    {
+        EnvGuard env("tel-schema");
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push("{\"note\":\"no usable axis\"}");
+        expect(runSuccessfulPlan(memory, config, "p-tel-schema", "s2-tel-schema", &llm),
+               "tel-schema: traj durable");
+        const auto rows = evalRowsForPlan("p-tel-schema");
+        expect(rows.size() == 1, "tel-schema: one generation row");
+        if (!rows.empty()) {
+            expect(rows[0].value("parse_ok", false) == true, "tel-schema: JSON object parsed");
+            expect(rows[0].value("validation_ok", true) == false,
+                   "tel-schema: validation_ok false");
+            expect(rows[0].value("failure_class", "") == "schema",
+                   "tel-schema: failure_class schema");
+        }
+    }
+
+    {
+        EnvGuard env("tel-length");
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(good, "length");
+        expect(runSuccessfulPlan(memory, config, "p-tel-length", "s2-tel-length", &llm),
+               "tel-length: traj durable");
+        const auto rows = evalRowsForPlan("p-tel-length");
+        expect(rows.size() == 1, "tel-length: one generation row");
+        if (!rows.empty()) {
+            expect(rows[0].value("finish_reason", "") == "length",
+                   "tel-length: finish_reason recorded");
+            expect(rows[0].value("validation_ok", false) == true,
+                   "tel-length: accepted length-limited response still validates");
+            expect(rows[0].value("failure_class", "") == "none",
+                   "tel-length: accepted length response is not a failure");
+        }
+        auto traj = loadTraj(*memory, "traj-p-tel-length");
+        const auto* ev = traj ? evalOf(*traj) : nullptr;
+        expect(ev && Thoth::ExperienceEvaluation::historyHasEvidenceKey(
+                         *ev, "autonomous_infer:traj-p-tel-length:0"),
+               "tel-length: durable merge preserved");
+    }
 }
 
 void testGoalSatisfactionIndependentJudgments() {
@@ -891,6 +1059,19 @@ void testLearningReevalIdempotentAndFailSafe() {
            "reeval: autonomous_reeval_failed recorded");
     expect(ev && (*ev)["learning_value"].value("status", "") == "unevaluated",
            "reeval: learning stays unevaluated after fail");
+    {
+        const auto rows = evalRowsForPlan("p-reeval");
+        bool saw_reeval = false;
+        for (const auto& row : rows) {
+            if (stepIdsContain(row, fb_key)) {
+                saw_reeval = true;
+                expect(row.value("parse_ok", true) == false, "reeval: malformed reeval parse_ok false");
+                expect(row.value("failure_class", "") == "parse",
+                       "reeval: malformed reeval classified as parse");
+            }
+        }
+        expect(saw_reeval, "reeval: CM-1 reevaluation generation row recorded");
+    }
 
     // Failed marker makes needs-reeval false (idempotent — no redundant inference).
     expect(!Thoth::ExperienceEvaluation::cm1EvidenceNeedsLearningReeval(*ev, fb_key),
@@ -937,6 +1118,19 @@ void testLearningReevalIdempotentAndFailSafe() {
            "reeval-ok: learning from autonomous reeval");
     expect(ev && (*ev)["learning_value"].value("verified", true) == false,
            "reeval-ok: reeval never verified");
+    {
+        const auto rows = evalRowsForPlan("p-rok");
+        bool saw_ok = false;
+        for (const auto& row : rows) {
+            if (stepIdsContain(row, key2)) {
+                saw_ok = true;
+                expect(row.value("validation_ok", false) == true,
+                       "reeval-ok: reeval validation_ok");
+                expect(row.value("failure_class", "") == "none", "reeval-ok: failure_class none");
+            }
+        }
+        expect(saw_ok, "reeval-ok: CM-1 reevaluation generation row recorded");
+    }
     expect(ev
                && Thoth::ExperienceEvaluation::historyHasEvidenceKey(
                    *ev, Thoth::ExperienceEvaluation::reevalEvidenceKeyForCm1(key2)),
@@ -1046,6 +1240,18 @@ void testInterruptedReevaluationRecovery() {
            "int: failed marker not durable after failed save");
     expect(ev && Thoth::ExperienceEvaluation::cm1EvidenceNeedsLearningReeval(*ev, fb_key),
            "int: still needs reeval (recoverable)");
+    {
+        const auto rows = evalRowsForPlan("p-int");
+        bool saw_call = false;
+        for (const auto& row : rows) {
+            if (stepIdsContain(row, fb_key) && row.value("validation_ok", false) == true) {
+                saw_call = true;
+            }
+        }
+        expect(saw_call, "int: in-memory reeval merge is logged before failed save");
+        expect(ev && (*ev)["learning_value"].value("status", "") == "unevaluated",
+               "int: logged merge is not durable evaluation");
+    }
 
     Thoth::RobustnessMockResponses::push(
         "{\"learning_value\":{\"polarity\":\"positive\",\"confidence\":\"high\","
@@ -1071,6 +1277,7 @@ int main() {
     testVerifiedConflictPreservesBoth();
     testUnevaluatedInitNoLlm();
     testAutonomousInferAndFailClosed();
+    testEvaluationCallTelemetry();
     testGoalSatisfactionIndependentJudgments();
     testMisplacedGoalProgressCannotAffirmContinuation();
     testCm1AtomicIdempotentReconcile();
