@@ -1,0 +1,557 @@
+/*
+ * Copyright (c) 2026 Steve Meierotto
+ *
+ * Thoth — F.1 read-only lifecycle observation projection tests
+ *
+ * Licensed under the MIT License (see LICENSE in project root)
+ */
+
+#include "json.hpp"
+#include "lifecycle_observation.h"
+#include "plan.h"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_failures = 0;
+
+void expect(bool cond, const std::string& name) {
+    if (!cond) {
+        std::cerr << "FAIL: " << name << "\n";
+        ++g_failures;
+    } else {
+        std::cout << "PASS: " << name << "\n";
+    }
+}
+
+nlohmann::json axis(const std::string& status, const std::string& polarity) {
+    return {
+        {"status", status},
+        {"polarity", polarity},
+        {"confidence", status == "unevaluated" ? "none" : "medium"},
+        {"verified", false},
+    };
+}
+
+nlohmann::json evaluationEnvelope(const std::string& traj_id,
+                                  const std::string& infer,
+                                  const nlohmann::json& outcome,
+                                  const nlohmann::json& learning,
+                                  const nlohmann::json& goal) {
+    nlohmann::json history = nlohmann::json::array();
+    history.push_back({{"evidence_key", "history_store:" + traj_id}, {"trigger", "history_store"}});
+    if (infer == "merged") {
+        history.push_back({{"evidence_key", "autonomous_infer:" + traj_id + ":0"},
+                           {"trigger", "autonomous_infer"}});
+    } else if (infer == "failed") {
+        history.push_back({{"evidence_key", "autonomous_infer_failed:" + traj_id + ":0"},
+                           {"trigger", "autonomous_infer_failed"}});
+    }
+    return {
+        {"outcome_quality", outcome},
+        {"learning_value", learning},
+        {"goal_satisfaction", goal},
+        {"history", history},
+    };
+}
+
+nlohmann::json retrievalStep(int chunks) {
+    return {
+        {"step_id", "retrieve-context"},
+        {"type", static_cast<int>(StepType::RETRIEVAL)},
+        {"error", ""},
+        {"result", {{"status", "success"}, {"retrieved_chunk_count", chunks}}},
+    };
+}
+
+nlohmann::json synthesisStep(int included, bool truncated) {
+    nlohmann::json evidence = nlohmann::json::array();
+    for (int i = 0; i < included; ++i) {
+        evidence.push_back({{"sha256", "hash-" + std::to_string(i)}});
+    }
+    return {
+        {"step_id", "synthesize"},
+        {"type", static_cast<int>(StepType::LLM)},
+        {"error", ""},
+        {"result",
+         {{"status", "success"},
+          {"included_evidence", evidence},
+          {"synthesis_context_truncated", truncated},
+          {"synthesis_output_incomplete", false}}},
+    };
+}
+
+nlohmann::json makeTrajectory(const std::string& plan_id,
+                              int final_status,
+                              double score,
+                              const nlohmann::json& capture,
+                              int retrieved = 5,
+                              int included = 3) {
+    const std::string traj_id = "traj-" + plan_id;
+    nlohmann::json traj = {
+        {"trajectory_id", traj_id},
+        {"goal", "Summarize GRAG"},
+        {"plan_initial", {{"plan_id", plan_id}, {"goal", "Summarize GRAG"}}},
+        {"steps", nlohmann::json::array({retrievalStep(retrieved), synthesisStep(included, false)})},
+        {"final_status", final_status},
+        {"success_score", score},
+        {"capture", capture},
+    };
+    return traj;
+}
+
+nlohmann::json completeCapture(const std::string& plan_id,
+                               const std::string& predecessor_plan = "") {
+    const std::string traj_id = "traj-" + plan_id;
+    nlohmann::json capture = {
+        {"mechanical_completion",
+         {{"kind", "mechanical"},
+          {"final_status", static_cast<int>(PlanStatus::COMPLETED)},
+          {"success_score", 1.0}}},
+        {"evaluation",
+         evaluationEnvelope(traj_id, "merged", axis("evaluated", "positive"),
+                            axis("evaluated", "mixed"), axis("evaluated", "negative"))},
+    };
+    if (!predecessor_plan.empty()) {
+        capture["predecessor_plan_id"] = predecessor_plan;
+        capture["predecessor_trajectory_id"] = "traj-" + predecessor_plan;
+    }
+    return capture;
+}
+
+nlohmann::json unevaluatedCapture(const std::string& plan_id, bool infer_failed) {
+    const std::string traj_id = "traj-" + plan_id;
+    return {
+        {"mechanical_completion",
+         {{"kind", "mechanical"},
+          {"final_status", static_cast<int>(PlanStatus::COMPLETED)},
+          {"success_score", 1.0}}},
+        {"evaluation",
+         evaluationEnvelope(traj_id, infer_failed ? "failed" : "", axis("unevaluated", "unknown"),
+                            axis("unevaluated", "unknown"), axis("unevaluated", "unknown"))},
+    };
+}
+
+nlohmann::json metricsRow(const std::string& plan_id,
+                          const std::string& outcome,
+                          double score,
+                          int retrieved,
+                          int tokens,
+                          bool partial = false) {
+    return {
+        {"event", "GOAL_COGNITIVE_METRICS"},
+        {"metrics_id", plan_id},
+        {"plan_id", plan_id},
+        {"outcome", outcome},
+        {"final_success_score", score},
+        {"retrieved_chunk_count", retrieved},
+        {"total_tokens", tokens},
+        {"metrics_partial", partial},
+        {"synthesis_output_incomplete", false},
+        {"synthesis_context_truncated", false},
+    };
+}
+
+nlohmann::json generationRow(const std::string& plan_id,
+                             const std::string& generation_id,
+                             const std::string& call_type,
+                             bool usage_reported,
+                             int tokens) {
+    nlohmann::json row = {
+        {"event", "GENERATION_CALL"},
+        {"plan_id", plan_id},
+        {"generation_id", generation_id},
+        {"call_type", call_type},
+        {"provider_ok", true},
+        {"provider_usage", usage_reported ? "reported" : "unavailable"},
+    };
+    if (usage_reported) {
+        row["total_tokens"] = tokens;
+        row["prompt_tokens"] = tokens / 2;
+        row["completion_tokens"] = tokens - tokens / 2;
+    }
+    return row;
+}
+
+const nlohmann::json* findAttempt(const nlohmann::json& projection, const std::string& plan_id) {
+    for (const auto& attempt : projection["attempts"]) {
+        if (attempt.value("plan_id", "") == plan_id) return &attempt;
+    }
+    return nullptr;
+}
+
+const nlohmann::json* findLifecycle(const nlohmann::json& projection, const std::string& root) {
+    for (const auto& life : projection["lifecycles"]) {
+        if (life.value("root_plan_id", "") == root) return &life;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+int main() {
+    using Thoth::LifecycleObservation::Sources;
+    using Thoth::LifecycleObservation::kInapplicable;
+    using Thoth::LifecycleObservation::kMeasured;
+    using Thoth::LifecycleObservation::kUnknown;
+    using Thoth::LifecycleObservation::kUnmeasured;
+    using Thoth::LifecycleObservation::project;
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-complete", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-complete")));
+        sources.cognitive_metrics.push_back(metricsRow("plan-complete", "completed", 1.0, 5, 1200));
+        sources.generation_calls.push_back(
+            generationRow("plan-complete", "gen-plan", "plan", true, 400));
+        sources.generation_calls.push_back(
+            generationRow("plan-complete", "gen-syn", "synthesis", true, 800));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-complete");
+        const auto* life = findLifecycle(projection, "plan-complete");
+        expect(projection.value("runtime_cognition_depends_on_projection", true) == false,
+               "complete: projection is diagnostic only");
+        expect(attempt != nullptr, "complete: attempt present");
+        expect(life != nullptr, "complete: lifecycle present");
+        if (attempt && life) {
+            expect(attempt->at("execution_success").value("state", "") == kMeasured
+                       && attempt->at("execution_success").value("value", false) == true,
+                   "complete: execution success measured from plan completion");
+            expect(attempt->at("objective_satisfaction").value("state", "") == kMeasured
+                       && attempt->at("objective_satisfaction").value("polarity", "") == "negative",
+                   "complete: objective satisfaction stays a separate Stage 2 axis");
+            expect(attempt->at("learning_value").value("state", "") == kMeasured
+                       && attempt->at("learning_value").value("polarity", "") == "mixed",
+                   "complete: learning value stays a separate Stage 2 axis");
+            expect(attempt->at("stage2").at("outcome_quality").value("polarity", "") == "positive",
+                   "complete: positive outcome quality does not rewrite goal satisfaction");
+            expect(attempt->at("retrieval_delivery").at("included_evidence_count").value("value", 0)
+                       == 3,
+                   "complete: included evidence counted from synthesis result");
+            expect(attempt->at("skeleton_extraction").value("state", "") == kUnmeasured,
+                   "complete: absent skeleton record stays unmeasured");
+            expect(attempt->at("methodology_extraction").value("state", "") == kUnmeasured,
+                   "complete: absent methodology record stays unmeasured");
+            expect(life->at("attempt_count") == 1, "complete: single-attempt lifecycle");
+            expect(life->at("retrieved_chunk_count").value("value", 0) == 5,
+                   "complete: lifecycle retrieval uses terminal metrics once");
+            expect(life->value("lineage_complete", false) == true,
+                   "complete: single-attempt lineage is complete");
+            expect(life->at("computational_measurements").value("state", "") == kMeasured,
+                   "complete: computational measurements require complete terminal metrics");
+        }
+    }
+
+    {
+        Sources sources;
+        auto traj = makeTrajectory("plan-incomplete", static_cast<int>(PlanStatus::ACTIVE), 0.0,
+                                   unevaluatedCapture("plan-incomplete", false));
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-incomplete");
+        expect(attempt != nullptr, "incomplete: attempt present");
+        if (attempt) {
+            expect(attempt->at("execution_success").value("state", "") == kUnmeasured,
+                   "incomplete: active plan execution is unmeasured");
+            expect(!attempt->at("execution_success").contains("value")
+                       || attempt->at("execution_success").value("state", "") != kMeasured,
+                   "incomplete: unmeasured execution is not coerced to failure");
+            expect(attempt->at("objective_satisfaction").value("state", "") == kUnknown,
+                   "incomplete: unevaluated goal satisfaction stays unknown");
+            expect(attempt->at("learning_value").value("state", "") == kUnknown,
+                   "incomplete: unevaluated learning value stays unknown");
+            expect(attempt->at("joins").at("missing").dump().find("cognitive_metrics")
+                       != std::string::npos,
+                   "incomplete: missing metrics join is recorded");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-missing-join", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           unevaluatedCapture("plan-missing-join", true)));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-missing-join");
+        const auto* life = findLifecycle(projection, "plan-missing-join");
+        expect(attempt != nullptr && life != nullptr, "missing join: records present");
+        if (attempt && life) {
+            expect(attempt->at("execution_success").value("state", "") == kMeasured
+                       && attempt->at("execution_success").value("value", false) == true,
+                   "missing join: execution success still readable from trajectory");
+            expect(attempt->at("metrics_tokens").value("state", "") == kUnmeasured,
+                   "missing join: metrics tokens unmeasured");
+            expect(attempt->at("generation").at("call_count").value("state", "") == kUnmeasured,
+                   "missing join: generation calls unmeasured");
+            expect(attempt->at("objective_satisfaction").value("state", "") == kUnknown,
+                   "missing join: failed Stage 2 leaves satisfaction unknown");
+            expect(attempt->at("learning_value").value("state", "") == kUnknown,
+                   "missing join: failed Stage 2 leaves learning value unknown");
+            expect(attempt->at("stage2").at("infer").value("outcome", "")
+                       == "autonomous_infer_failed",
+                   "missing join: infer failure is recorded without becoming execution failure");
+            expect(life->at("metrics_tokens").value("state", "") == kUnmeasured,
+                   "missing join: lifecycle tokens unmeasured");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-root", static_cast<int>(PlanStatus::FAILED), 0.0,
+                           completeCapture("plan-root"), 5, 2));
+        sources.trajectories.push_back(
+            makeTrajectory("plan-succ", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-succ", "plan-root"), 5, 3));
+        sources.cognitive_metrics.push_back(metricsRow("plan-succ", "completed", 1.0, 10, 2500));
+        sources.generation_calls.push_back(generationRow("plan-root", "gen-root-plan", "plan", true, 300));
+        sources.generation_calls.push_back(
+            generationRow("plan-root", "gen-root-syn", "synthesis", true, 400));
+        sources.generation_calls.push_back(
+            generationRow("plan-succ", "gen-succ-plan", "plan", true, 350));
+        sources.generation_calls.push_back(
+            generationRow("plan-succ", "gen-succ-syn", "synthesis", true, 450));
+        const auto projection = project(sources);
+        const auto* root = findAttempt(projection, "plan-root");
+        const auto* succ = findAttempt(projection, "plan-succ");
+        const auto* life = findLifecycle(projection, "plan-root");
+        expect(root && succ && life, "lineage: predecessor and successor projected");
+        if (root && succ && life) {
+            expect(root->at("execution_success").value("value", true) == false,
+                   "lineage: predecessor execution failure stays on the attempt");
+            expect(succ->at("predecessor_plan_id") == "plan-root",
+                   "lineage: successor keeps predecessor_plan_id");
+            expect(life->value("attempt_count", 0) == 2, "lineage: one lifecycle with two attempts");
+            expect(life->value("terminal_plan_id", "") == "plan-succ",
+                   "lineage: terminal plan is the successor");
+            expect(life->at("execution_success").value("value", false) == true,
+                   "lineage: lifecycle execution comes from the terminal attempt");
+            expect(life->at("retrieved_chunk_count").value("value", 0) == 10,
+                   "lineage: terminal metrics retrieval is counted once");
+            expect(life->at("retrieved_chunk_count").value("source", "")
+                       == "terminal_cognitive_metrics",
+                   "lineage: lifecycle retrieval does not add attempt totals to metrics");
+            expect(life->at("generation_call_count").value("value", 0) == 4,
+                   "lineage: generation calls sum unique ids across the chain");
+            expect(life->at("metrics_tokens").value("value", 0) == 2500,
+                   "lineage: metrics tokens counted once from the terminal row");
+            expect(findLifecycle(projection, "plan-succ") == nullptr,
+                   "lineage: successor is not a second goal lifecycle");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-partial-root", static_cast<int>(PlanStatus::FAILED), 0.0,
+                           completeCapture("plan-partial-root"), 5, 2));
+        sources.trajectories.push_back(
+            makeTrajectory("plan-partial-succ", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-partial-succ", "plan-partial-root"), 5, 3));
+        sources.cognitive_metrics.push_back(
+            metricsRow("plan-partial-succ", "completed", 1.0, 10, 2500, true));
+        const auto projection = project(sources);
+        const auto* life = findLifecycle(projection, "plan-partial-root");
+        expect(life != nullptr, "partial metrics: lifecycle present");
+        if (life) {
+            expect(life->value("lineage_complete", false) == true,
+                   "partial metrics: complete lineage is recorded separately");
+            expect(life->value("metrics_partial", false) == true,
+                   "partial metrics: terminal metrics_partial is preserved");
+            expect(life->at("retrieved_chunk_count").value("state", "") == kUnmeasured,
+                   "partial metrics: complete lineage does not complete retrieval totals");
+            expect(life->at("metrics_tokens").value("state", "") == kUnmeasured,
+                   "partial metrics: complete lineage does not complete token totals");
+            expect(life->at("computational_measurements").value("state", "") == kUnmeasured,
+                   "partial metrics: computational measurements stay unmeasured");
+            expect(life->value("lineage_complete_implies_complete_computational_measurements", true)
+                       == false,
+                   "partial metrics: lineage completeness is not computational completeness");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-skel-absent", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-skel-absent")));
+        auto disabled = completeCapture("plan-skel-disabled");
+        disabled["skeleton_extraction"] = {{"enabled", false}, {"status", "disabled"}};
+        disabled["methodology_extraction"] = {{"enabled", false}, {"status", "disabled"}};
+        sources.trajectories.push_back(
+            makeTrajectory("plan-skel-disabled", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           disabled));
+        auto historical = completeCapture("plan-skel-historical");
+        historical["reasoning_skeletons"] = {{"status", "extract_failed"}};
+        sources.trajectories.push_back(
+            makeTrajectory("plan-skel-historical", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           historical));
+        nlohmann::json metrics_only = metricsRow("plan-no-traj", "completed", 1.0, 4, 100);
+        sources.cognitive_metrics.push_back(metrics_only);
+        const auto projection = project(sources);
+        const auto* absent = findAttempt(projection, "plan-skel-absent");
+        const auto* disabled_attempt = findAttempt(projection, "plan-skel-disabled");
+        const auto* historical_attempt = findAttempt(projection, "plan-skel-historical");
+        const auto* no_traj = findAttempt(projection, "plan-no-traj");
+        expect(absent && disabled_attempt && historical_attempt && no_traj,
+               "extraction: classification fixtures present");
+        if (absent && disabled_attempt && historical_attempt && no_traj) {
+            expect(absent->at("skeleton_extraction").value("state", "") == kUnmeasured,
+                   "extraction: absent historical skeleton is unmeasured");
+            expect(disabled_attempt->at("skeleton_extraction").value("state", "") == kInapplicable,
+                   "extraction: disabled skeleton evidence is inapplicable");
+            expect(disabled_attempt->at("methodology_extraction").value("state", "") == kInapplicable,
+                   "extraction: disabled methodology evidence is inapplicable");
+            expect(historical_attempt->at("skeleton_extraction").value("state", "") == kMeasured
+                       && historical_attempt->at("skeleton_extraction").value("status", "")
+                              == "extract_failed",
+                   "extraction: historical skeleton record is measured");
+            expect(no_traj->at("skeleton_extraction").value("state", "") == kUnmeasured,
+                   "extraction: missing trajectory does not make extraction inapplicable");
+            expect(no_traj->at("retrieval_delivery").at("included_evidence_count").value("state", "")
+                       == kUnmeasured,
+                   "extraction: missing trajectory steps leave synthesis delivery unmeasured");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = {
+            {"trajectory_id", "traj-plan-retrieval-only"},
+            {"plan_initial", {{"plan_id", "plan-retrieval-only"}}},
+            {"steps", nlohmann::json::array({retrievalStep(2)})},
+            {"final_status", static_cast<int>(PlanStatus::COMPLETED)},
+            {"success_score", 1.0},
+            {"capture", completeCapture("plan-retrieval-only")},
+        };
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-retrieval-only");
+        expect(attempt != nullptr, "retrieval-only: attempt present");
+        if (attempt) {
+            expect(attempt->at("retrieval_delivery").at("included_evidence_count").value("state", "")
+                       == kInapplicable,
+                   "retrieval-only: recorded steps with no LLM make synthesis inapplicable");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-rev", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-rev")));
+        sources.generation_calls.push_back(generationRow("plan-rev", "gen-p", "plan", true, 100));
+        sources.generation_calls.push_back(
+            generationRow("plan-rev", "gen-r", "revision", true, 80));
+        sources.generation_calls.push_back(
+            generationRow("plan-rev", "gen-r", "revision", true, 80));
+        sources.generation_calls.push_back(generationRow("plan-rev", "gen-s", "synthesis", true, 90));
+        sources.cognitive_metrics.push_back(metricsRow("plan-rev", "completed", 1.0, 5, 270));
+        sources.cognitive_metrics.push_back(metricsRow("plan-rev", "completed", 1.0, 5, 270));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-rev");
+        const auto* life = findLifecycle(projection, "plan-rev");
+        expect(attempt && life, "revision/resume: records present");
+        if (attempt && life) {
+            expect(projection["attempts"].size() == 1, "revision: one plan attempt");
+            expect(attempt->at("generation").at("call_count").value("value", 0) == 3,
+                   "revision: duplicate generation_id is not double counted");
+            expect(attempt->at("generation").at("revision_call_count").value("value", 0) == 1,
+                   "revision: revision stays inside the same plan_id");
+            expect(attempt->value("duplicate_metrics", false) == true,
+                   "resume: duplicate metrics_id is recorded");
+            expect(life->at("metrics_tokens").value("value", 0) == 270,
+                   "resume: duplicate metrics tokens counted once");
+            expect(life->value("attempt_count", 0) == 1,
+                   "resume: same plan_id remains one lifecycle attempt");
+        }
+    }
+
+    {
+        Sources sources;
+        auto succ = makeTrajectory("plan-orphan", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                   completeCapture("plan-orphan", "plan-missing-pred"));
+        sources.trajectories.push_back(succ);
+        sources.cognitive_metrics.push_back(metricsRow("plan-orphan", "completed", 1.0, 9, 500));
+        const auto projection = project(sources);
+        const auto* life = findLifecycle(projection, "plan-orphan");
+        expect(life != nullptr, "missing predecessor: lifecycle present");
+        if (life) {
+            expect(life->value("lineage_complete", true) == false,
+                   "missing predecessor: lineage marked incomplete");
+            expect(life->value("lineage_issue", "") == "missing_predecessor",
+                   "missing predecessor: issue recorded");
+            expect(life->at("retrieved_chunk_count").value("state", "") == kUnmeasured,
+                   "missing predecessor: lifecycle retrieval not invented from partial lineage");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-score", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           unevaluatedCapture("plan-score", false)));
+        sources.cognitive_metrics.push_back(metricsRow("plan-score", "completed", 1.0, 5, 0));
+        sources.generation_calls.push_back(
+            generationRow("plan-score", "gen-u", "synthesis", false, 0));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-score");
+        expect(attempt != nullptr, "unknown satisfaction: attempt present");
+        if (attempt) {
+            expect(attempt->at("execution_success").value("value", false) == true,
+                   "unknown satisfaction: mechanical completion remains execution success");
+            expect(attempt->at("execution_success").at("mechanical_success_score").value("value", 0.0)
+                       == 1.0,
+                   "unknown satisfaction: success_score 1.0 is execution health");
+            expect(attempt->at("objective_satisfaction").value("state", "") == kUnknown,
+                   "unknown satisfaction: unevaluated goal satisfaction is unknown");
+            expect(attempt->at("learning_value").value("state", "") == kUnknown,
+                   "unknown satisfaction: unevaluated learning value is unknown");
+            expect(attempt->at("metrics_tokens").value("state", "") == kUnmeasured,
+                   "unknown satisfaction: zero metric tokens are unmeasured");
+            expect(attempt->at("generation").at("tokens").value("state", "") == kUnmeasured,
+                   "unknown satisfaction: unavailable provider usage is unmeasured");
+        }
+    }
+
+    {
+        const fs::path dir = fs::temp_directory_path() / "thoth-lifecycle-observation-f1";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        const fs::path metrics = dir / "cognitive_metrics.jsonl";
+        {
+            std::ofstream out(metrics);
+            out << metricsRow("plan-file", "completed", 1.0, 5, 111).dump() << "\n";
+            out << "{not-json\n";
+            out << metricsRow("plan-file", "failed", 0.0, 1, 1).dump() << "\n";
+        }
+        int skipped = 0;
+        const auto rows = Thoth::LifecycleObservation::loadJsonlReadOnly(metrics.string(), &skipped);
+        expect(rows.size() == 2, "jsonl: valid objects loaded read-only");
+        expect(skipped == 1, "jsonl: malformed line skipped");
+        Sources sources = Thoth::LifecycleObservation::loadSourcesReadOnly(
+            metrics.string(), "", "",
+            {makeTrajectory("plan-file", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                            completeCapture("plan-file"))});
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-file");
+        expect(attempt != nullptr && attempt->value("duplicate_metrics", false) == true,
+               "jsonl: second metrics row for the same id is not a second measurement");
+        fs::remove_all(dir);
+    }
+
+    if (g_failures > 0) {
+        std::cerr << g_failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "All lifecycle observation tests passed\n";
+    return 0;
+}

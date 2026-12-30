@@ -1,8 +1,22 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-30 (master roadmap documentation split)
+Last updated: 2026-12-30 (F.1 lifecycle observation projection)
 
 
+
+## 2026-12-30 — F.1 read-only lifecycle observation projection
+
+**Status:** Committed locally: engine `basic_agent` `1c8ba83` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, inference, or runtime-cognition changes. F.2 is not started.
+
+**Change:** Added `LifecycleObservation::project()`, a diagnostic join of existing trajectory capture, cognitive metrics, generation-call rows, and optional retrieval diagnostics. The projection reports plan-attempt and goal-lifecycle observations separately. Revisions and resume keep one `plan_id`. Reflection and Slice C successors are new attempts linked by predecessor ids. Duplicate metrics and generation ids are counted once. Terminal metrics retrieval and tokens are counted once and are not added to predecessor attempt totals.
+
+**Judgments:** Execution success, objective satisfaction, and learning value stay separate. Unknown, unmeasured, and inapplicable states are preserved and are not treated as failures.
+
+**Classification repairs during verification:** Complete lineage no longer overrides `metrics_partial` or implies complete computational measurements. Absent historical skeleton or methodology records stay unmeasured. Inapplicable extraction requires supporting disabled evidence on the record. Missing trajectory steps leave synthesis delivery unmeasured.
+
+**Verification:** `thoth-lifecycle-observation-tests` covers complete and incomplete records, missing joins, lineage, revision/resume deduplication, partial metrics, and extraction classification. Full `build-debug` succeeded. Offline `ctest -L '^pr$' -LE live`: **152/152**, including isolation resets, the F.1 suite, and the separately uncommitted `copied_index` test. Live tests were excluded.
+
+**Limits:** See [`lifecycle_observation.md`](lifecycle_observation.md). Default generation-call logs still omit `experience_eval`. Embedding calls remain unlogged per goal.
 
 ## 2026-12-30 — Master roadmap documentation split
 
@@ -12,7 +26,7 @@ Last updated: 2026-12-30 (master roadmap documentation split)
 
 **Section A:** Initial pass recorded complete. Representative three-step embedding calls 10 → 4. Representative default 2-step generation calls 4 → 3. Evidence stays in the 2026-12-29 and 2026-12-30 entries below.
 
-**Section F:** Lifecycle measurement is distinguished from later incremental scoring. Measurement has not started.
+**Section F:** Lifecycle measurement is distinguished from later incremental scoring. F.1 later added a read-only observation projection; see the 2026-12-30 F.1 entry.
 
 **Section G:** Reusable reasoning transfer remains the architectural objective. Skeleton and methodology extraction stay research mechanisms. Extraction research remains closed pending an explicit resume decision.
 

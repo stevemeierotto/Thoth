@@ -22,7 +22,7 @@ The 2026-12-30 commits are local and unpushed. Docker deployment of those commit
 
 **A → F measurement → evidence-driven B/C/D improvements → F scoring → E/G → H integration.**
 
-Section A’s initial pass is complete. The next architectural step is **F lifecycle measurement**. B, C, and D improvements after that pass wait on those observations. F incremental scoring waits until observations are reliable. E and G follow scoring. H integrates the loop.
+Section A’s initial pass is complete. F lifecycle measurement has started with the F.1 read-only projection. B, C, and D improvements after that pass wait on those observations. F incremental scoring waits until observations are reliable. E and G follow scoring. H integrates the loop.
 
 **I** (production security, reliability, and deployment) and **K** (scientific validation and documentation) continue throughout.
 
@@ -95,7 +95,7 @@ Architecture: [`cognate.md`](cognate.md), [`memory_architecture.md`](memory_arch
 
 ## F — Lifecycle measurement and incremental scoring
 
-**Status:** Next in sequence. Measurement has not started. Incremental scoring is later still.
+**Status:** F.1 read-only diagnostic projection is implemented locally. Incremental scoring is later still.
 
 These are two distinct stages.
 
@@ -106,6 +106,8 @@ Establish reliable observations of the live lifecycle before changing rewards, p
 Measurement records what already happens: generation and embedding calls, step outcomes, retrieval delivery, truncation, evaluation capture, and persistence. It does not introduce a new reward, a new penalty, or a new ranking formula.
 
 Existing mechanical scores, Stage 2 evaluation, and retrieval scoring stay as they are during measurement.
+
+F.1 consolidates existing trajectory, cognitive-metrics, generation-call, and retrieval-diagnostic records into plan-attempt and goal-lifecycle observations. Complete lineage does not override `metrics_partial` or imply complete computational measurements. Missing extraction records stay unmeasured unless the records show that extraction was disabled. Details: [`lifecycle_observation.md`](lifecycle_observation.md).
 
 ### F scoring
 

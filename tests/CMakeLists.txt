@@ -1244,3 +1244,17 @@ set_tests_properties(thoth-in-plan-information-gap-recovery-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 thoth_isolate_test(thoth-in-plan-information-gap-recovery-tests)
+
+# F.1 read-only lifecycle observation projection. No runtime cognition dependency.
+add_executable(thoth-lifecycle-observation-tests lifecycle_observation_tests.cpp)
+target_include_directories(thoth-lifecycle-observation-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-lifecycle-observation-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-lifecycle-observation-tests COMMAND thoth-lifecycle-observation-tests)
+set_tests_properties(thoth-lifecycle-observation-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
