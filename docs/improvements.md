@@ -1,24 +1,28 @@
-# Thoth Improvements Roadmap
+# Thoth Improvements Register
 
 **Version:** 2.0
-**Status:** Authoritative — Single Source of Truth for All Upcoming Work
+**Status:** Authoritative detailed open-work register  
+**Architectural sequence:** [`master_roadmap.md`](master_roadmap.md)  
+**Historical record:** [`completed_improvements_log.md`](completed_improvements_log.md)
+
+This file holds item-level upcoming work, open findings, and deferred optimizations. Architectural sequencing A–L lives in `master_roadmap.md`. Completed repairs live in `completed_improvements_log.md`.
 
 ---
 
 ## Rules for This Document
 
 1. Completed work must be moved to `docs/completed_improvements_log.md`.
-2. Architecture specifications live in: `PLAN.md`, `GRAG.md`, `NODE.md`, `cognate.md`.
+2. Architecture specifications live in: `PLAN.md`, `GRAG.md`, `NODE.md`, `cognate.md`. Architectural sequencing lives in `master_roadmap.md`.
 3. Implementation status lives in: `GRAG.md` (spec + audit), `completed_improvements_log.md`, `architectural_facts.md`, and `benchmark_results.md`. Before implementing any work that touches GRAG or ExecutiveController, read both the relevant spec AND the relevant status file. Status takes precedence on what already exists — do not re-implement or regress completed work.
-4. Roadmap items must not contradict architecture documents.
-5. This roadmap progresses: core infrastructure → observability → capabilities → memory → research.
+4. Register items must not contradict architecture documents or `master_roadmap.md`.
+5. This register keeps the historical phase order: core infrastructure → observability → capabilities → memory → research. Current development sequence is in `master_roadmap.md`.
 6. **Gemini must pause for confirmation between every step and every phase.**
 
 ---
 
 ## How to Use This Document (For Gemini)
 
-You are implementing the Thoth improvement roadmap.
+You are implementing items from the Thoth open-work register. Architectural sequence is in `master_roadmap.md`.
 
 Before making any changes:
 - Read `AGENTS.md` in full.

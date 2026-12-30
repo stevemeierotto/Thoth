@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-30 (default-off reasoning skeleton extraction)
+Last updated: 2026-12-30 (master roadmap documentation split)
 
 
+
+## 2026-12-30 — Master roadmap documentation split
+
+**Status:** Documentation only. Included in the 2026-12-30 documentation commit. No code, tests, or deployment.
+
+**Change:** Created `docs/master_roadmap.md` as the architectural development roadmap with sections A–L. `docs/improvements.md` remains the detailed open-work register. This log remains the historical record. `AGENTS.md` now points to those three roles and records the current local baseline: parent `3a501ff`, engine `98bf482`. `docs/cursor_list.md` is unchanged.
+
+**Section A:** Initial pass recorded complete. Representative three-step embedding calls 10 → 4. Representative default 2-step generation calls 4 → 3. Evidence stays in the 2026-12-29 and 2026-12-30 entries below.
+
+**Section F:** Lifecycle measurement is distinguished from later incremental scoring. Measurement has not started.
+
+**Section G:** Reusable reasoning transfer remains the architectural objective. Skeleton and methodology extraction stay research mechanisms. Extraction research remains closed pending an explicit resume decision.
 
 ## 2026-12-30 — Default-off reasoning skeleton extraction
 

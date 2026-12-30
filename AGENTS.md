@@ -4,9 +4,9 @@
 
 This document describes the architecture, conventions, and critical rules for this project. Following these guidelines ensures changes integrate cleanly and preserve the system's design integrity.
 
-**Last Updated**: 2026-12-18 (dense deployment + 2048-token embed capacity; PR-gate isolation, TC-03, fail-closed robustness mocks, UTF-8 preservation; rest of status line below is from 2026-09-27)
+**Last Updated**: 2026-12-30 (master roadmap A–L; Section A initial pass complete; local parent `3a501ff` / engine `98bf482`)
 
-**Status**: Current — product baseline `e5d5e24`. E2 Phases A–E, M1–M4, G1e production weight, C6 Phase 3 machinery, **C6.4 v1.0 locked 2026-09-27 (Phase 1 done; Phase 3 identity done; Phase 4 successor episodic on `c6/phase-4`; Phase 5 window attribution on `c6/phase-5`; Phase 6 analysis on `c6/phase-6`; Phase 7 plan event order on `c6/phase-7`; none merged; no official window)**, ALP-A–F, **ALP1 CERTIFIED — 2026-09-27**, G2b superseded/closed, R6 closed, CSG-B, and the shipped Decision Tape are in the status section below. Lock-time protocol text stays historical.
+**Status**: Current local baseline — parent `3a501ff`, engine `98bf482`. Last publication checkpoint 2026-12-29 parent `b5e3264` / engine `f4d588f`. Historical certified product baseline `e5d5e24`. Architectural sequence: `docs/master_roadmap.md`. Section A initial pass is complete. Next architectural step is F lifecycle measurement; it has not started. Extraction research remains closed. E2 Phases A–E, M1–M4, G1e production weight, C6 Phase 3 machinery, **C6.4 v1.0 locked 2026-09-27 (Phase 1 done; Phase 3 identity done; Phase 4 successor episodic on `c6/phase-4`; Phase 5 window attribution on `c6/phase-5`; Phase 6 analysis on `c6/phase-6`; Phase 7 plan event order on `c6/phase-7`; none merged; no official window)**, ALP-A–F, **ALP1 CERTIFIED — 2026-09-27**, G2b superseded/closed, R6 closed, CSG-B, and the shipped Decision Tape are in the status section below. Lock-time protocol text stays historical.
 
 ---
 
@@ -258,7 +258,8 @@ Thoth/
 │   ├── unit_tests.cpp
 │   └── CMakeLists.txt
 └── docs/                         # Documentation and improvement tracking
-    ├── improvements.md
+    ├── master_roadmap.md         # Architectural development sequence A–L
+    ├── improvements.md           # Detailed open-work register
     └── completed_improvements_log.md
 ```
 
@@ -546,7 +547,8 @@ The GUI depends on this interface. Breaking changes require coordinated updates 
 
 ### 🚫 DO NOT delete or overwrite files in `docs/`
 
-- `docs/improvements.md` — Active improvement plans
+- `docs/master_roadmap.md` — Architectural development roadmap
+- `docs/improvements.md` — Detailed open-work register
 - `docs/completed_improvements_log.md` — Historical record
 
 These files track project progress. Append to them; do not overwrite.
@@ -569,7 +571,7 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 
 1. Read this document in full
 2. Review `docs/completed_improvements_log.md` to understand what's already implemented
-3. Review `docs/improvements.md` for planned work
+3. Review `docs/master_roadmap.md` for architectural sequence, then `docs/improvements.md` for planned work
 4. Check `docs/architectural_facts.md` for implementation status and known issues
 5. Review relevant architecture docs (`GRAG.md`, `TOOLS.md`, `PLAN.md`) if touching those systems
 6. Check `logs/decision_trace.jsonl` to understand the request pipeline
@@ -623,7 +625,8 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 
 ### Tracking & Logs
 
-- **Active Roadmap**: `docs/improvements.md` — Current improvement phases
+- **Architectural Roadmap**: `docs/master_roadmap.md` — Development sequence A–L
+- **Open-Work Register**: `docs/improvements.md` — Detailed upcoming work, findings, and deferred items
 - **Completed Work**: `docs/completed_improvements_log.md` — **Authoritative source of truth for completed features**
 - **Benchmark Results**: `docs/benchmark_results.md` — Auto-archived performance metrics
 - **Pipeline Trace**: `logs/decision_trace.jsonl` — Agent behavior & state transitions (managed by `DecisionTraceLogger`)
@@ -665,6 +668,7 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 - **Dense query-only retrieval default (deployed, 2026-12-18).** Retrieval without an explicit `retrieval_mode` ranks by query cosine only. `goal_directed` (GRAG) and `requirement_directed` are explicit opt-ins. Engine `3dfb6eb` / parent `19500d8` deployed to the Docker Engine image; production embedding capacity increased to 2048 tokens (`1c0c1ee`, `-c 2048 -b 2048 -ub 2048`) and verified. Live Stage 0 / Stage E results are accepted as sanitized-evidence baselines. Rank-stage scoring is A0-equivalent; whole retrieval is not (`docs/GRAG.md` §8.10). GRAG research is paused; sealed Panel F results (P1 and P2 FAIL) are preserved.
 - **2026-12-18 test & UTF-8 repairs (committed locally, not pushed).** Seven-runner PR-gate workspace isolation and fail-closed reset (`8e30ec5`), TC-03 dense retrieval contract + docs (`8117043`), fail-closed C5 robustness harness with scripted `experience_eval`/`experience_skeleton` mocks and negative-control proof (engine `7706b21` / parent `17fb07e`), and UTF-8 evidence preservation with malformed-byte replacement (engine `75cc951` / parent `d5d48d2`). Offline PR gate passed **127/127** (including the separately uncommitted `copied_index` test) under read-only host protection and a private network namespace. See `docs/completed_improvements_log.md`.
 - Goal banner **Run**: explicit start or restart of an executive plan for the displayed session goal. **Send** stays chat-only
+- **Section A initial pass (2026-12-30, committed locally, not pushed).** Efficiency repairs reduced representative three-step embedding calls from 10 to 4 and representative default 2-step generation calls from 4 to 3. Local heads: parent `3a501ff`, engine `98bf482`. Details: `docs/master_roadmap.md` §A and `docs/completed_improvements_log.md` 2026-12-29/30. Next architectural step is F lifecycle measurement; it has not started.
 - GUI restoration **R6 CLOSED** 2026-09-27. R6-04 Plan Execution goal restore was the remaining live check (`docs/GUI_RESTORATION_PROTOCOL.md` § Phase R6 Closeout). Optional R3 and R4 GUI sign-off remain open. The R6 closeout did not itself certify ALP1. ALP1 was certified later on 2026-09-27.
 
 ### 🔬 Prototype / Partial
@@ -706,9 +710,10 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 If you're unsure about any architectural decision or coding convention:
 
 1. Refer to `docs/completed_improvements_log.md` for what's actually implemented
-2. Check `docs/architectural_facts.md` for implementation status and known issues
-3. Review relevant architecture docs (`GRAG.md`, `TOOLS.md`, `PLAN.md`)
-4. Refer to existing implementations in `external/basic_agent/src/` for patterns and precedents
+2. Check `docs/master_roadmap.md` for architectural sequence and `docs/improvements.md` for open work
+3. Check `docs/architectural_facts.md` for implementation status and known issues
+4. Review relevant architecture docs (`GRAG.md`, `TOOLS.md`, `PLAN.md`)
+5. Refer to existing implementations in `external/basic_agent/src/` for patterns and precedents
 
 The codebase is the source of truth, but `docs/completed_improvements_log.md` is the authoritative record of completed work.
 
