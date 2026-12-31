@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (architectural M0–M9 sequence and M0 security register; documentation only)
+Last updated: 2026-12-31 (M0.2 loopback-only Engine host publishing)
 
 
+
+## 2026-12-31 — M0.2 loopback-only Engine host publishing
+
+**Status:** Configuration repair verified. Committed locally. Not pushed. Not deployed. Containers were not started. Firewall and router settings were unchanged. Live containment and connectivity verification pending M0.6. Cognitive scoring contract remains undecided.
+
+**Owner decision:** Thoth operates locally on Anubis. Direct remote Engine API access is not required. Future authenticated school LAN access is a separate architectural requirement and is outside M0.
+
+**Change:** `docker-compose.yml` now publishes the Engine as `127.0.0.1:${THOTH_ENGINE_PUBLISH_PORT:-8090}:8090`. Isolated C6/EGAR stacks and TOKEN-CHAR inherit that mapping through `THOTH_ENGINE_PUBLISH_PORT`. Container bind remains `THOTH_ENGINE_BIND=0.0.0.0`. Internal Docker DNS, existing llama/P100 loopback publishes, port-number overrides, and local GUI/`curl` access on `127.0.0.1` are preserved. `scripts/test_compose_loopback_publish.py` checks resolved Compose configs for DEV, C6, EGAR, TOKEN-CHAR, CI, P100, and a port override without starting containers.
+
+**Verification:** `python3 scripts/test_compose_loopback_publish.py` passed. CTest `thoth-compose-loopback-publish` passed. Resolved configs for DEV, C6, EGAR, TOKEN-CHAR, CI, and P100 published the Engine on `127.0.0.1` and kept `THOTH_ENGINE_BIND=0.0.0.0`.
+
+**Out of scope:** API authentication, TLS, firewall/router changes, container start, image rebuild, live containment and connectivity verification (pending M0.6), M0.3–M0.7, pushes, and deployment.
 
 ## 2026-12-31 — Architectural roadmap reconciliation and M0 security register
 

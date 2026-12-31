@@ -1131,6 +1131,14 @@ set_tests_properties(c6-longitudinal-reporting PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+# M0.2: resolved Compose Engine publishes must stay on IPv4 loopback.
+add_test(NAME thoth-compose-loopback-publish COMMAND python3 scripts/test_compose_loopback_publish.py)
+set_tests_properties(thoth-compose-loopback-publish PROPERTIES
+    LABELS "pr;fast"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+
 option(THOTH_TEST_SUITE_FULL "Register nightly Ollama TEST_SUITE (--full) in CTest" OFF)
 if(THOTH_TEST_SUITE_FULL)
     add_test(NAME test-suite-full COMMAND run_test_suite --full)

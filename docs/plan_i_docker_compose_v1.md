@@ -550,7 +550,7 @@ Remove `docker/`, `docker-compose.yml`, `.dockerignore`. Host-native workflow un
 | **Scope (locked)** | Dockerfile, compose, volumes, healthchecks, smoke script, operator docs — packaging only |
 | **Deferred** | Plan J CI compose; Plan K GUI client; auth/TLS; K8s; model auto-download |
 | **Implementation** | Delivered 2026-07-13 (I1–I6) |
-| **Post-lock changes** | Protocol lock rule — stop and request approval before editing this spec |
+| **Post-lock changes** | Protocol lock rule — stop and request approval before editing this spec. 2026-12-31 M0.2: current Compose Engine host publish is `127.0.0.1:${THOTH_ENGINE_PUBLISH_PORT:-8090}:8090`. Lock-time wording above stays historical. Container bind remains `0.0.0.0`. |
 
 ---
 

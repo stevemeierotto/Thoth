@@ -69,7 +69,7 @@ Before making any changes:
 
 ## M0 security register (2026-12-31)
 
-**Status:** 📋 Investigation registered. No source, Compose, container, firewall, or router change is approved by this register.
+**Status:** 🔶 M0.1 recorded. Owner decision 2026-12-31: local-only operation on Anubis; no direct remote Engine API access. M0.2 is a configuration repair verified by resolved Compose configs. Live containment and connectivity verification are pending M0.6. Firewall and router settings are unchanged.
 **Sequence:** Architectural M0 in [`master_roadmap.md`](master_roadmap.md).
 **Supporting facts:** [`audit.md`](audit.md) (2026-06-18 snapshot; pending M0 re-audit), [`TOOLS.md`](TOOLS.md), [`plan_f_engine_runtime_http.md`](plan_f_engine_runtime_http.md), [`plan_i_docker_compose_v1.md`](plan_i_docker_compose_v1.md), [`THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md`](THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md).
 
@@ -83,6 +83,7 @@ This register does **not** authorize starting an unauthenticated Engine with unr
 |---|---|
 | Host `--serve` default bind | `127.0.0.1` unless `--bind` or `THOTH_ENGINE_BIND` is set |
 | Compose llama host publishes | `127.0.0.1:8080` and `127.0.0.1:8081` in `docker-compose.yml` |
+| Compose Engine host publish | `127.0.0.1:${THOTH_ENGINE_PUBLISH_PORT:-8090}:8090`. Isolated 8091/8092 and TOKEN-CHAR 8093 inherit that mapping |
 | Planner tool interlock | Default `LLMPlanner` / `PlanValidator` reject `TOOL` steps |
 | Shell gate | `allow_shell_exec` defaults false on `run_tests` and `code_modify` build |
 | RAG sandbox | `IndexManager` rejects paths outside `agent_workspace/`; corpus names are sanitized |
@@ -95,7 +96,7 @@ This register does **not** authorize starting an unauthenticated Engine with unr
 | Item | Fact |
 |---|---|
 | Engine HTTP authentication | Plan F and Plan I excluded API authentication. Registered HTTP routes accept unauthenticated requests |
-| Compose Engine publish form | `docker-compose.yml` maps `"${THOTH_ENGINE_PUBLISH_PORT:-8090}:8090"` with no host-IP prefix. Isolated 8091/8092 inherit that mapping. Container bind `0.0.0.0` is the Plan I requirement |
+| Compose Engine publish form | M0.2 changed the host mapping to `"127.0.0.1:${THOTH_ENGINE_PUBLISH_PORT:-8090}:8090"`. Isolated 8091/8092 and TOKEN-CHAR 8093 inherit that mapping. Container bind `0.0.0.0` remains the Plan I requirement |
 | Chat confirmation | Prompt text tells the model to supply `"confirmed": true`. `ToolRegistry` trusts that JSON field. No GUI confirmation handler was found in `src/` |
 | Goal-path confirmation | `WorkflowEngine` sets `confirmed=true` when the field is absent. Resume and hand-built plans skip `PlanValidator` |
 | `web_scrape` | Chat can invoke curl with redirects; `requires_confirmation()` is false; `allow_web` is stored and not consulted by the tool |
@@ -104,19 +105,17 @@ This register does **not** authorize starting an unauthenticated Engine with unr
 
 ### Potential exposures
 
-- Compose Engine ports 8090/8091/8092 may be reachable beyond loopback when those stacks are running
-- Unauthenticated `/v1/chat` can reach slash commands and model-emitted tools if the port is reachable
+- Unauthenticated `/v1/chat` remains reachable to local clients on the published loopback port
 - Chat `web_scrape` of caller-chosen URLs, including redirects
 - Resume of a stored `TOOL` plan
 - Running Docker image may predate published UTF-8, Section F, and httplib 0.72.0 repairs
 
 ### Unverified
 
-- Current live publish addresses for 8090/8091/8092. On 2026-12-31, host 8090 was not listening; 8081 and 8082 were loopback-only
-- Docker IPv6 publish behavior, host firewall, and router inbound IPv4/IPv6 policy
+- Live Engine containment and connectivity after the M0.2 Compose change, pending M0.6. Containers were not started for this repair. On 2026-12-31, before the repair, host 8090/8091/8092 were not listening; 8081 and 8082 were loopback-only on IPv4 and refused LAN IPv4, `::1`, global IPv6, and ULA probes
+- Host firewall and router inbound IPv4/IPv6 policy
 - Whether the last-built Engine image contains the published repairs
 - Whether this libcurl build allows non-HTTP schemes
-- Operator remote-access requirements: host GUI, local `curl`, isolated stacks, LAN clients
 
 Host `eno1` has global IPv6 addresses and a default IPv6 route. That is host context for the later operator review. It is not itself proof of Engine exposure.
 
@@ -126,12 +125,12 @@ Each step stops for approval before repair, deployment, or firewall/router chang
 
 | Step | Work | Class |
 |---|---|---|
-| **M0.1** | Record legitimate remote-access requirements and existing protections from code, Compose files, and already-running listeners. Do not start an unauthenticated Engine with unrestricted publishing merely to demonstrate exposure. Operator inspects firewall/router policy. | Requirements and protections |
-| **M0.2** | After M0.1, propose containment only if the recorded access requirements and protections show a remaining exposure. Loopback publish of the form already used for llama is a candidate, not a predetermined change. Remote access, if required, needs a separate owner decision. | Containment proposal |
+| **M0.1** | ✅ 2026-12-31 — local-only operation on Anubis; no direct remote Engine API access. Future authenticated school LAN access is outside M0. | Requirements and protections |
+| **M0.2** | ✅ 2026-12-31 — configuration repair verified. Compose Engine publish is loopback-only; resolved-config regression covers DEV, C6, EGAR, TOKEN-CHAR, CI, P100, and port override. Live containment and connectivity verification pending M0.6. | Containment |
 | **M0.3** | Chat and HTTP confirmation must become an operator/runtime gate. Model-supplied `confirmed` is not authorization. | Authorization enforcement |
 | **M0.4** | Enforce `allow_web` / network policy at `web_scrape` execution; add confirmation or default-deny; restrict schemes and redirects. Inference HTTP stays on the existing backend path. | Network-boundary enforcement |
 | **M0.5** | Establish actual deterministic policy enforcement on chat and executive paths. Reuse existing choke points where they already enforce. `ConstraintChecker` documentation is not closeout unless that checker, or another existing gate, actually enforces the policy. | Policy enforcement |
-| **M0.6** | Identify the running image versus published UTF-8, Section F, and httplib 0.72.0. Deployment and reindexing stay operator actions. | Pending verified repairs |
+| **M0.6** | Identify the running image versus published UTF-8, Section F, httplib 0.72.0, and the M0.2 loopback publish. Live Engine containment and local connectivity verification belong here. Deployment and reindexing stay operator actions. | Pending verified repairs |
 | **M0.7** | Re-audit against the post-repair Engine. Close M0 only with evidence that enforcement does not depend on model judgment, scoring, or learning. | Closeout |
 
 M0 does not include cognitive scoring, GRAG research, EGAR changes, or GUI restoration beyond confirmation authorization.

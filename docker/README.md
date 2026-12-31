@@ -39,9 +39,9 @@ Without models, use `SMOKE_SKIP_INFERENCE=1` to skip the `/v1/goals` step when p
 
 | Service | Image | Host port | Role |
 |---------|-------|-----------|------|
-| `thoth-engine` | `thoth-engine:local` (built) | `8090` | HTTP API + SSE (`--serve`) |
-| `llama-server` | `ghcr.io/ggml-org/llama.cpp:server@sha256:823b6f01…` | *(internal)* | Chat completions (`/v1/completions`) |
-| `llama-embed-server` | same digest-pinned image | *(internal)* | Embeddings (`/v1/embeddings`, `--embeddings`) |
+| `thoth-engine` | `thoth-engine:local` (built) | `127.0.0.1:8090` | HTTP API + SSE (`--serve`) |
+| `llama-server` | `ghcr.io/ggml-org/llama.cpp:server@sha256:823b6f01…` | `127.0.0.1:8080` | Chat completions (`/v1/completions`) |
+| `llama-embed-server` | same digest-pinned image | `127.0.0.1:8081` | Embeddings (`/v1/embeddings`, `--embeddings`) |
 
 **Pinned llama image:** `ghcr.io/ggml-org/llama.cpp:server@sha256:823b6f019cafbee8878dfdd0d4750eae4f81dfafb60dc1fbefb66794a59903c8` (pulled 2026-07-14). Never `:latest`. To upgrade:
 
@@ -141,9 +141,9 @@ DEV is the existing project and is not recreated by the experimental scripts.
 
 | Environment | Compose project | Host port | Workspace volume | Logs volume | Inference |
 |-------------|-----------------|-----------|------------------|---------------|-----------|
-| DEV | `thoth` | 8090 | `thoth_thoth-workspace` | `thoth_thoth-logs` | this project's llama servers |
-| C6-LIVE | `thoth-c6` | 8091 | `thoth-c6_thoth-workspace` | `thoth-c6_thoth-logs` | its own llama servers |
-| EGAR-LAB | `thoth-egar` | 8092 | `thoth-egar_thoth-workspace` | `thoth-egar_thoth-logs` | its own llama servers |
+| DEV | `thoth` | `127.0.0.1:8090` | `thoth_thoth-workspace` | `thoth_thoth-logs` | this project's llama servers |
+| C6-LIVE | `thoth-c6` | `127.0.0.1:8091` | `thoth-c6_thoth-workspace` | `thoth-c6_thoth-logs` | its own llama servers |
+| EGAR-LAB | `thoth-egar` | `127.0.0.1:8092` | `thoth-egar_thoth-workspace` | `thoth-egar_thoth-logs` | its own llama servers |
 
 ```bash
 docker compose up -d                  # DEV only
@@ -329,7 +329,7 @@ Host-native `cmake --preset engine-only` / in-process GUI remain the **default**
 
 | Client | Against compose engine? | Notes |
 |--------|-------------------------|-------|
-| `curl` / shell scripts | ✅ | Use published host port (default `8090`) |
+| `curl` / shell scripts | ✅ | Use published host port on loopback (default `127.0.0.1:8090`) |
 | SSE (`GET /v1/events`) | ✅ | Prefer `curl -N`; see [`ENGINE_EVENTS.md`](../docs/ENGINE_EVENTS.md) |
 | Host `thoth-control-panel` | ✅ optional | Unset URL → in-process Local; `THOTH_ENGINE_URL` → Remote HTTP/SSE (Plan K) |
 | Host `thoth-engine --serve` | ❌ (separate process) | Either run compose **or** a host `--serve`, not both on the same port |
@@ -359,7 +359,7 @@ export THOTH_ENGINE_URL=http://127.0.0.1:8090
 # unset THOTH_ENGINE_URL && relaunch → local in-process again
 ```
 
-Change the published port with `THOTH_ENGINE_PUBLISH_PORT` in `.env` if `8090` is already taken by a host `thoth-engine`.
+Engine and inference host publishes are loopback-only (`127.0.0.1`). Local GUI, `curl`, and scripts keep using `http://127.0.0.1:<port>`. Change the published Engine port with `THOTH_ENGINE_PUBLISH_PORT` in `.env` if `8090` is already taken by a host `thoth-engine`. The override changes the port number only.
 
 ### GUI remote mode (Plan K)
 

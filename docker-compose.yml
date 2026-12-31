@@ -86,8 +86,11 @@ services:
         condition: service_healthy
     networks:
       - thoth-net
+    # Host GUI / curl default is http://127.0.0.1:8090. Loopback only.
+    # Isolated 8091/8092 and TOKEN-CHAR 8093 inherit this mapping through
+    # THOTH_ENGINE_PUBLISH_PORT. Container bind stays 0.0.0.0.
     ports:
-      - "${THOTH_ENGINE_PUBLISH_PORT:-8090}:8090"
+      - "127.0.0.1:${THOTH_ENGINE_PUBLISH_PORT:-8090}:8090"
     environment:
       THOTH_WORKSPACE_PATH: /workspace
       THOTH_LOGS_PATH: /logs
