@@ -404,6 +404,20 @@ set_tests_properties(thoth-evaluate-auth-tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
 
+add_executable(thoth-tool-auth-tests tool_auth_tests.cpp)
+target_include_directories(thoth-tool-auth-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-tool-auth-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-tool-auth-tests COMMAND thoth-tool-auth-tests)
+set_tests_properties(thoth-tool-auth-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-tool-auth-tests)
+
 add_executable(thoth-experimental-prompt-capture-tests experimental_prompt_capture_tests.cpp)
 target_include_directories(thoth-experimental-prompt-capture-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

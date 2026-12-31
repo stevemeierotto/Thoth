@@ -96,6 +96,28 @@ Thoth::OperationResult LocalAgentBackend::processInput(const std::string& input)
     }
 }
 
+Thoth::OperationResult LocalAgentBackend::resolvePendingToolConfirmation(
+    const std::string& pending_id,
+    bool approved) {
+    try {
+        if (!plugin_) {
+            return Thoth::makeFailure(Thoth::kOpChat, "Chat failed", "plugin not initialized");
+        }
+        const auto reply = approved ? plugin_->approvePendingToolCall(pending_id)
+                                    : plugin_->denyPendingToolCall(pending_id);
+        if (reply.empty()) {
+            return Thoth::makeFailure(Thoth::kOpChat, "Chat failed", "no response from agent");
+        }
+        return Thoth::makeSuccess(Thoth::kOpChat, "Response received", reply);
+    } catch (const std::exception& ex) {
+        logBackendError("resolvePendingToolConfirmation", ex);
+        return Thoth::makeFailure(Thoth::kOpChat, "Chat failed", ex.what());
+    } catch (...) {
+        logBackendError("resolvePendingToolConfirmation");
+        return Thoth::makeFailure(Thoth::kOpChat, "Chat failed", "unknown error");
+    }
+}
+
 Thoth::OperationResult LocalAgentBackend::executeGoal(const std::string& goal) {
     try {
         if (!plugin_) {

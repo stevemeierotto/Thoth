@@ -422,7 +422,8 @@ bool testDisabledBehavior() {
     g_probe_calls.store(0);
     registry.registerTool(std::make_unique<ProbeTool>("summarize_text", false));
     const nlohmann::json probe = registry.executeTool("summarize_text", {{"text", "bundle"}});
-    const nlohmann::json shell = registry.executeTool("run_tests", {{"confirmed", true}});
+    const nlohmann::json shell = registry.executeTool(
+        "run_tests", nlohmann::json::object(), ToolExecutionGrant::Operator);
     const std::string shell_error = shell.value("error_message", "");
     const bool ok = !status.containment_enabled &&
                     g_probe_calls.load() == 1 &&

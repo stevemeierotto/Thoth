@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (M0.2 loopback-only Engine host publishing)
+Last updated: 2026-12-31 (M0.3 deterministic tool authorization)
 
 
+
+## 2026-12-31 — M0.3 deterministic tool authorization
+
+**Status:** Local authorization repair verified. Engine `aadee44` and the parent commit that records this entry are local. Not pushed. Not deployed. Docker image identification remains pending M0.6. Cognitive scoring contract remains undecided. M0.4 and M0.5 were not started.
+
+**Change:** `ToolRegistry` no longer treats JSON `confirmed` as authorization. Confirmation-required tools run only with an in-process operator grant. Chat `processToolCall` strips model `confirmed`, enforces `enable_tools` at execution, and stores a single-use pending operation for confirmation-required tools. The local GUI approves or denies that exact pending id in-process and does not regenerate the request through the model. HTTP and remote GUI confirmation stay fail-closed. No unauthenticated approval endpoint was added. The prompt no longer instructs the model to self-confirm. `WorkflowEngine` no longer auto-sets `confirmed=true`. Chat `evaluate` denial remains before registry dispatch. Fixed-evidence containment and `allow_shell_exec` still apply after any grant. Evaluate-only executive policy is unchanged.
+
+**Verification:** `thoth-evaluate-auth-tests` passed, including the original chat `evaluate` error contract. `thoth-tool-auth-tests` passed, including altered-request, replay, operator denial, session reset, and cancellation. All 16 containment cases passed. Offline PR suite `ctest --test-dir build/debug -L '^pr$' -LE live` passed **159/159**.
+
+**Remaining:** Identify and deploy the Engine image in M0.6. `web_scrape` network policy remains M0.4. `ConstraintChecker` enforcement remains M0.5.
+
+**Out of scope:** M0.4, M0.5, API authentication, TLS, firewall/router changes, container start, image rebuild, pushes, and deployment.
 
 ## 2026-12-31 — M0.2 loopback-only Engine host publishing
 

@@ -647,6 +647,17 @@ Thoth::OperationResult RemoteAgentBackend::processInput(const std::string& input
     }
 }
 
+Thoth::OperationResult RemoteAgentBackend::resolvePendingToolConfirmation(
+    const std::string& pending_id,
+    bool approved) {
+    (void)pending_id;
+    (void)approved;
+    return Thoth::makeFailure(
+        Thoth::kOpChat,
+        "Chat failed",
+        "HTTP confirmation-required operations stay fail-closed");
+}
+
 Thoth::OperationResult RemoteAgentBackend::executeGoal(const std::string& goal) {
     try {
         std::string ready_err;

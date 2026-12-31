@@ -30,6 +30,9 @@ public:
 
     void setSessionId(const std::string& sessionId) override;
     Thoth::OperationResult processInput(const std::string& input) override;
+    Thoth::OperationResult resolvePendingToolConfirmation(
+        const std::string& pending_id,
+        bool approved) override;
     Thoth::OperationResult executeGoal(const std::string& goal) override;
     Thoth::OperationResult pause() override;
     Thoth::OperationResult resume() override;

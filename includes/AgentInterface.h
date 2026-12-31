@@ -38,6 +38,9 @@ public:
 
     // Processes user input asynchronously
     void processUserInput(const std::string& input, const std::string& requestId = "");
+    void resolvePendingToolConfirmation(const std::string& pending_id,
+                                        bool approved,
+                                        const std::string& requestId);
     void setSessionId(const std::string& sessionId);
     std::string getLatestDecisionTraceSummary() const;
     bool loadConversationMemory(

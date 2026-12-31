@@ -471,6 +471,32 @@ void AgentInterface::executeGoal(const std::string& goal) {
     workersCv.notify_one();
 }
 
+void AgentInterface::resolvePendingToolConfirmation(const std::string& pending_id,
+                                                   bool approved,
+                                                   const std::string& requestId) {
+    if (!backend) {
+        return;
+    }
+    std::string resolvedRequestId = requestId;
+    if (resolvedRequestId.empty()) {
+        resolvedRequestId = "req-" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    }
+    {
+        std::lock_guard<std::mutex> lock(workersMutex);
+        taskQueue.push([this, pending_id, approved, resolvedRequestId]() {
+            if (!backend) {
+                return;
+            }
+            const auto result = backend->resolvePendingToolConfirmation(pending_id, approved);
+            if (onOperationComplete) {
+                onOperationComplete(result, resolvedRequestId);
+            }
+        });
+    }
+    workersCv.notify_one();
+}
+
 void AgentInterface::processUserInput(const std::string& input, const std::string& requestId) {
     if (!backend) return;
 

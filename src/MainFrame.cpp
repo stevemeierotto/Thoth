@@ -3783,6 +3783,32 @@ void MainFrame::ApplyWorkStatus(const wxString& text, Thoth::ProgressSource sour
     SetTransientStatus(text);
 }
 
+namespace {
+
+bool TryParsePendingToolConfirmation(const std::string& text,
+                                     std::string& pending_id,
+                                     std::string& tool_name) {
+    try {
+        const auto body = nlohmann::json::parse(text);
+        if (body.value("status", "") != "error") {
+            return false;
+        }
+        if (!body.contains("data") || !body["data"].is_object()) {
+            return false;
+        }
+        if (!body["data"].value("requires_confirmation", false)) {
+            return false;
+        }
+        pending_id = body["data"].value("pending_id", "");
+        tool_name = body["data"].value("tool", body.value("tool", ""));
+        return !pending_id.empty();
+    } catch (...) {
+        return false;
+    }
+}
+
+} // namespace
+
 void MainFrame::HandleOperationComplete(const Thoth::OperationResult& result,
                                         const std::string& requestId) {
     wxTheApp->CallAfter([this, result, requestId]() {
@@ -3933,6 +3959,25 @@ void MainFrame::HandleOperationComplete(const Thoth::OperationResult& result,
                             Thoth::ChatTurnUi::kRefreshRetryDelayMs, true);
                     }
                 } else {
+                    std::string pendingId;
+                    std::string pendingTool;
+                    if (TryParsePendingToolConfirmation(
+                            result.response_text, pendingId, pendingTool)
+                        && agent && !agent->isRemote()) {
+                        const wxString prompt = wxString::FromUTF8(
+                            "Allow tool \"" + pendingTool
+                            + "\" to run this exact pending operation?");
+                        const bool approved =
+                            wxMessageBox(prompt,
+                                         wxString::FromUTF8("Confirm tool operation"),
+                                         wxYES_NO | wxICON_WARNING,
+                                         this) == wxYES;
+                        m_requestToSession[requestId] = targetSessionId;
+                        RegisterPendingChatRequest(requestId, targetSessionId);
+                        agent->resolvePendingToolConfirmation(
+                            pendingId, approved, requestId);
+                        return;
+                    }
                     sessionIt->messages.push_back({"assistant", result.response_text, NowMs()});
                     Thoth::ChatSendTrace::log(
                         16, "transcript_refresh",

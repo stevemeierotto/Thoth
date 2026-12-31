@@ -33,6 +33,12 @@ public:
 
     virtual void setSessionId(const std::string& sessionId) = 0;
     virtual Thoth::OperationResult processInput(const std::string& input) = 0;
+    /**
+     * In-process operator confirmation only. Remote/HTTP backends must fail closed.
+     */
+    virtual Thoth::OperationResult resolvePendingToolConfirmation(
+        const std::string& pending_id,
+        bool approved) = 0;
     virtual Thoth::OperationResult executeGoal(const std::string& goal) = 0;
     virtual Thoth::OperationResult pause() = 0;
     virtual Thoth::OperationResult resume() = 0;
