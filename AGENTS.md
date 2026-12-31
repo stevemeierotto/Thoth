@@ -4,7 +4,7 @@
 
 This document describes the architecture, conventions, and critical rules for this project. Following these guidelines ensures changes integrate cleanly and preserve the system's design integrity.
 
-**Last Updated**: 2026-12-31 (M0.3 local tool authorization; parent `2d09c3a`, engine `aacb037`)
+**Last Updated**: 2026-12-31 (M0.4 local web_scrape network boundary; parent `2d09c3a`, engine `aacb037`)
 
 **Status**: Current parent HEAD `2d09c3a` on `main`; engine `aacb037` on `fix/g1e-trajectory-default`. Last publication checkpoint 2026-12-31 parent `07ede68` / engine `aacb037`. Historical certified product baseline `e5d5e24`. Architectural responsibilities A–L and development sequence M0–M9: `docs/master_roadmap.md`. Architectural M0–M9 is distinct from memory consolidation M1–M4. Section A initial pass is complete. F lifecycle measurement is complete with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, F.4.3 read-only lifecycle assembly, F.5.1 objective-satisfaction projection, F.5.2 information-delivery projection, F.5.3 correction-and-recovery projection, and F.5.4 intermediate-reasoning projection. Incremental scoring has not started; the scoring contract remains undecided. Architectural M0 security baseline is the current gate; the register is in `docs/improvements.md`. Extraction research remains closed. E2 Phases A–E, memory M1–M4, G1e production weight, C6 Phase 3 machinery, **C6.4 v1.0 locked 2026-09-27 (Phase 1 done; Phases 3–7 machinery on `main`; Phase 8 not approved; no official window)**, ALP-A–F, **ALP1 CERTIFIED — 2026-09-27**, G2b superseded/closed, R6 closed, CSG-B, and the shipped Decision Tape are in the status section below. Lock-time protocol text stays historical.
 
@@ -354,7 +354,7 @@ The right Observability notebook includes the Cognitive State **Decision Tape**.
 4. `project_analyze` — Project structure analysis
 5. `run_tests` — Unit test execution
 6. `code_modify` — Code reading and diff application (⚠️ `apply_diff` is stub)
-7. `web_scrape` — Web scraping with RAG ingestion
+7. `web_scrape` — Web scraping with M0.4 destination policy (HTTP/HTTPS, public addresses, bounded redirects)
 8. `store_fact` — Structured fact storage (requires `FactStore` initialization)
 9. `self_correct` — In-step self-correction reasoning (requires `LLMInterface` initialization)
 
@@ -678,7 +678,7 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 
 ### ⏳ Genuinely unfinished (not the same as deferred)
 
-- **Architectural M0 security baseline:** Immediate exposure, authentication, authorization, and operational boundaries. Investigation sequence and classifications: `docs/improvements.md` § M0 security register. M0.1 is recorded. M0.2 is a configuration repair verified locally. M0.3 is a local authorization repair verified locally. Docker deployment of M0.2 and M0.3 remains pending M0.6. M0.4 and M0.5 remain open. Do not start an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure. ConstraintChecker documentation alone is not a repair unless effective enforcement exists elsewhere.
+- **Architectural M0 security baseline:** Immediate exposure, authentication, authorization, and operational boundaries. Investigation sequence and classifications: `docs/improvements.md` § M0 security register. M0.1 is recorded. M0.2 is a configuration repair verified locally. M0.3 is a local authorization repair verified locally. M0.4 is a local `web_scrape` network-boundary repair verified locally. Docker deployment of M0.2, M0.3, and M0.4 remains pending M0.6. M0.5 remains open. Do not start an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure. ConstraintChecker documentation alone is not a repair unless effective enforcement exists elsewhere.
 - **Missing implementation:** LLM step cancellation after a soft timeout. The 900-second budget is deployed. `std::async` still joins the timed-out step before `STEP_FAILED` (timeout Phase B, recorded 2026-09-16).
 - **Goal wall-clock scheduling budget:** optional `goal_wall_clock_budget_ms` / `THOTH_GOAL_WALL_CLOCK_BUDGET_SECONDS` (default **0** = off). When enabled, `ExecutiveController` gates **new** work after `now - goal_started_at_ms` reaches the budget (dispatch, prefetch, revision, continuation planning, resume) and terminates with `ABORTED` plus durable `abort_reason` (`goal_wall_clock_budget_exhausted` or `goal_wall_clock_budget_timing_unavailable`). This is resource exhaustion, not cognitive `FAILED`. **Active** inference/retrieval may still overshoot because cancellation remains unimplemented (timeout Phase B above).
 - **Missing verification:** Optional R3 and R4 GUI sign-off remain open (`docs/GUI_RESTORATION_PROTOCOL.md`). GUI restoration R6 is **CLOSED** (2026-09-27). ALP1 is **CERTIFIED** (2026-09-27). G3 remains **VERIFIED**. G2b remains **SUPERSEDED/CLOSED**.

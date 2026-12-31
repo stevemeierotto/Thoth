@@ -418,6 +418,20 @@ set_tests_properties(thoth-tool-auth-tests PROPERTIES
 )
 thoth_isolate_test(thoth-tool-auth-tests)
 
+add_executable(thoth-web-scrape-policy-tests web_scrape_policy_tests.cpp)
+target_include_directories(thoth-web-scrape-policy-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-web-scrape-policy-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-web-scrape-policy-tests COMMAND thoth-web-scrape-policy-tests)
+set_tests_properties(thoth-web-scrape-policy-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-web-scrape-policy-tests)
+
 add_executable(thoth-experimental-prompt-capture-tests experimental_prompt_capture_tests.cpp)
 target_include_directories(thoth-experimental-prompt-capture-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include

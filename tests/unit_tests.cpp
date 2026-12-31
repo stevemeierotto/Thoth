@@ -130,6 +130,7 @@
 #include "ollama_client.h"
 #include "json.hpp"
 #include "web_scrape_tool.h"
+#include "web_scrape_policy.h"
 #include "self_correct_tool.h"
 #include "constraint_checker.h"
 #include "gmail_read_messages_tool.h"
@@ -10351,12 +10352,31 @@ static bool testVectorStoreAbstraction() {
     return true;
 }
 
+static void installPublicScrapeDns(const std::string& host) {
+    Thoth::WebScrape::setTestHooks(
+        [host](const std::string& requested, int, int) {
+            Thoth::WebScrape::DnsResult result;
+            if (requested != host) {
+                result.error = "unexpected host";
+                return result;
+            }
+            result.ok = true;
+            result.addresses = {"8.8.8.8"};
+            return result;
+        },
+        nullptr,
+        nullptr);
+}
+
 static bool testWebScrapeTool() {
     setenv("THOTH_MOCK_SCRAPE", "true", 1);
-    WebScrapeTool tool;
+    Config cfg;
+    WebScrapeTool tool(&cfg);
+    installPublicScrapeDns("www.google.com");
     std::string url = "https://www.google.com";
     nlohmann::json input = {{"url", url}};
     nlohmann::json output = tool.execute(input);
+    Thoth::WebScrape::clearTestHooks();
     unsetenv("THOTH_MOCK_SCRAPE");
 
     if (output["status"] != "success") {
@@ -11136,6 +11156,8 @@ static bool testCognitiveSpine() {
     auto& registry = ToolRegistry::instance();
     LLMInterface llm(LLMBackend::Ollama, &cfg);
     registry.initialize(fact_store, &llm);
+    registry.setConfig(&cfg);
+    installPublicScrapeDns("thoth.ai");
 
     // 1. Scrape
     nlohmann::json scrape_out = registry.executeTool("web_scrape", {{"url", "https://thoth.ai"}});
@@ -11165,6 +11187,7 @@ static bool testCognitiveSpine() {
         return false;
     }
 
+    Thoth::WebScrape::clearTestHooks();
     unsetenv("THOTH_MOCK_SCRAPE");
     fs::remove(cfg.database_path);
     return true;

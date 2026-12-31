@@ -69,7 +69,7 @@ Before making any changes:
 
 ## M0 security register (2026-12-31)
 
-**Status:** 🔶 M0.1 recorded. Owner decision 2026-12-31: local-only operation on Anubis; no direct remote Engine API access. M0.2 is a configuration repair verified by resolved Compose configs. M0.3 is a local authorization repair verified by focused tests and the offline PR suite. Live Engine deployment of M0.2 and M0.3 remains pending M0.6. Firewall and router settings are unchanged.
+**Status:** 🔶 M0.1 recorded. Owner decision 2026-12-31: local-only operation on Anubis; no direct remote Engine API access. M0.2 is a configuration repair verified by resolved Compose configs. M0.3 is a local authorization repair verified by focused tests and the offline PR suite. M0.4 is a local `web_scrape` network-boundary repair verified by focused offline tests and the offline PR suite. Live Engine deployment of M0.2, M0.3, and M0.4 remains pending M0.6. Firewall and router settings are unchanged.
 **Sequence:** Architectural M0 in [`master_roadmap.md`](master_roadmap.md).
 **Supporting facts:** [`audit.md`](audit.md) (2026-06-18 snapshot; pending M0 re-audit), [`TOOLS.md`](TOOLS.md), [`plan_f_engine_runtime_http.md`](plan_f_engine_runtime_http.md), [`plan_i_docker_compose_v1.md`](plan_i_docker_compose_v1.md), [`THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md`](THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md).
 
@@ -89,6 +89,7 @@ This register does **not** authorize starting an unauthenticated Engine with unr
 | RAG sandbox | `IndexManager` rejects paths outside `agent_workspace/`; corpus names are sanitized |
 | Chat `evaluate` | Blocked on the chat path before registry dispatch |
 | Chat confirmation | Model JSON `confirmed` is ignored. Confirmation-required tools need a single-use in-process operator grant bound to the stored pending operation |
+| `web_scrape` destination policy | M0.4 enforces `allow_web` and `allow_network` at execution, allows only HTTP/HTTPS, denies non-public destinations after DNS, revalidates redirects, disables environment proxies, pins resolved addresses, and bounds the operation to 10 seconds and 1 MiB |
 | Retrieval admission | Scope / ALP / fixed-evidence containment when those modes apply |
 | HTTP library | Published engine vendors cpp-httplib 0.72.0 (`d244374` / parent `e96d180`) |
 
@@ -100,23 +101,23 @@ This register does **not** authorize starting an unauthenticated Engine with unr
 | Compose Engine publish form | M0.2 changed the host mapping to `"127.0.0.1:${THOTH_ENGINE_PUBLISH_PORT:-8090}:8090"`. Isolated 8091/8092 and TOKEN-CHAR 8093 inherit that mapping. Container bind `0.0.0.0` remains the Plan I requirement |
 | Chat confirmation | M0.3 removed model self-confirmation. `ToolRegistry` ignores JSON `confirmed`. Local GUI approval is in-process only. HTTP and remote GUI confirmation stay fail-closed. No unauthenticated approval endpoint was added |
 | Goal-path confirmation | M0.3 removed `WorkflowEngine` automatic `confirmed=true`. Confirmation-required executive tools fail closed. Evaluate-only dispatch is unchanged. Resume and hand-built plans still skip `PlanValidator`, so dispatch remains the mandatory gate |
-| `web_scrape` | Chat can invoke curl with redirects; `requires_confirmation()` is false; `allow_web` is stored and not consulted by the tool |
+| `web_scrape` | M0.4 enforces destination policy in `WebScrapeTool`. `requires_confirmation()` remains false. Flag defaults remain true. Inference HTTP stays on the existing backend path |
 | `ConstraintChecker` | Hard-coded path/domain denylist. Executive `TOOL` steps are labeled `tool_call`, so the domain list is not applied there. The tool-call cap never fires because `current_call_count` is unset |
 | Chat tool execution flags | M0.3 enforces `enable_tools` in `processToolCall`. `looksLikeToolIntent` remains a prompt-assembly heuristic |
 
 ### Potential exposures
 
 - Unauthenticated `/v1/chat` remains reachable to local clients on the published loopback port
-- Chat `web_scrape` of caller-chosen URLs, including redirects
 - Resume of a stored non-confirmation `TOOL` plan on the flag-off executive path
-- Running Docker image may predate published UTF-8, Section F, httplib 0.72.0, M0.2, and M0.3 repairs
+- Running Docker image may predate published UTF-8, Section F, httplib 0.72.0, M0.2, M0.3, and M0.4 repairs
 
 ### Unverified
 
 - Live Engine containment and connectivity after the M0.2 Compose change, pending M0.6. Containers were not started for this repair. On 2026-12-31, before the repair, host 8090/8091/8092 were not listening; 8081 and 8082 were loopback-only on IPv4 and refused LAN IPv4, `::1`, global IPv6, and ULA probes
 - Host firewall and router inbound IPv4/IPv6 policy
 - Whether the last-built Engine image contains the published repairs
-- Whether this libcurl build allows non-HTTP schemes
+- Live Engine `web_scrape` destination policy after M0.4, pending M0.6
+- Docker Engine libcurl protocol set and live scrape behavior, pending M0.6
 
 Host `eno1` has global IPv6 addresses and a default IPv6 route. That is host context for the later operator review. It is not itself proof of Engine exposure.
 
@@ -129,9 +130,9 @@ Each step stops for approval before repair, deployment, or firewall/router chang
 | **M0.1** | ✅ 2026-12-31 — local-only operation on Anubis; no direct remote Engine API access. Future authenticated school LAN access is outside M0. | Requirements and protections |
 | **M0.2** | ✅ 2026-12-31 — configuration repair verified. Compose Engine publish is loopback-only; resolved-config regression covers DEV, C6, EGAR, TOKEN-CHAR, CI, P100, and port override. Live containment and connectivity verification pending M0.6. | Containment |
 | **M0.3** | ✅ 2026-12-31 — local authorization repair verified. Model-supplied `confirmed` is not authorization. Local GUI approval is in-process and single-use. HTTP confirmation stays fail-closed. Offline PR suite **159/159**. Docker deployment pending M0.6. | Authorization enforcement |
-| **M0.4** | Enforce `allow_web` / network policy at `web_scrape` execution; add confirmation or default-deny; restrict schemes and redirects. Inference HTTP stays on the existing backend path. | Network-boundary enforcement |
+| **M0.4** | ✅ 2026-12-31 — local network-boundary repair verified. `web_scrape` enforces `allow_web` / `allow_network`, HTTP/HTTPS only, public-destination DNS checks, bounded redirects, proxy disable, address pinning, a 10-second deadline, and a 1 MiB body cap. Offline PR suite **161/161**. Docker deployment and live scrape checks pending M0.6. | Network-boundary enforcement |
 | **M0.5** | Establish actual deterministic policy enforcement on chat and executive paths. Reuse existing choke points where they already enforce. `ConstraintChecker` documentation is not closeout unless that checker, or another existing gate, actually enforces the policy. | Policy enforcement |
-| **M0.6** | Identify the running image versus published UTF-8, Section F, httplib 0.72.0, and the M0.2 loopback publish. Live Engine containment and local connectivity verification belong here. Deployment and reindexing stay operator actions. | Pending verified repairs |
+| **M0.6** | Identify the running image versus published UTF-8, Section F, httplib 0.72.0, the M0.2 loopback publish, M0.3 authorization, and M0.4 `web_scrape` policy. Live Engine containment, local connectivity, and live scrape destination checks belong here. Deployment and reindexing stay operator actions. | Pending verified repairs |
 | **M0.7** | Re-audit against the post-repair Engine. Close M0 only with evidence that enforcement does not depend on model judgment, scoring, or learning. | Closeout |
 
 M0 does not include cognitive scoring, GRAG research, EGAR changes, or GUI restoration beyond confirmation authorization.

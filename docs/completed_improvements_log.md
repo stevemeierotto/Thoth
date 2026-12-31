@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (M0.3 deterministic tool authorization)
+Last updated: 2026-12-31 (M0.4 web_scrape network-boundary enforcement)
 
 
+
+## 2026-12-31 — M0.4 web_scrape network-boundary enforcement
+
+**Status:** Local network-boundary repair verified. Engine `e114462` and the parent commit that records this entry are local. Not pushed. Not deployed. Docker image identification and live scrape checks remain pending M0.6. Cognitive scoring contract remains undecided. M0.5 was not started.
+
+**Change:** `WebScrapeTool` now binds config through `ToolRegistry::setConfig`, matching the shell-tool pattern. Execution requires `allow_web` and `allow_network`. URLs must be HTTP or HTTPS without userinfo. Destinations are resolved, denied if any address is non-public, and pinned with `CURLOPT_RESOLVE`. IPv4-mapped IPv6 and mixed public/private DNS answers are covered. Redirects are revalidated, limited to three hops, and share one 10-second operation deadline with DNS and connections. Environment proxies are disabled. Response bodies are capped at 1 MiB. `THOTH_MOCK_SCRAPE` skips only the HTTP fetch after those policy checks. Flag defaults, confirmation behavior, inference HTTP, and fixed-evidence containment are unchanged.
+
+**Verification:** `thoth-web-scrape-policy-tests` passed with controlled offline DNS and HTTP fixtures, including mapped IPv6, mixed DNS, proxy disable, pinning, redirects, body cap, mock-path policy, and the shared deadline. `thoth-evaluate-auth-tests`, `thoth-tool-auth-tests`, and all 16 containment cases passed. Offline PR suite `ctest --test-dir build/debug -L '^pr$' -LE live` passed **161/161**.
+
+**Remaining:** Identify and deploy the Engine image in M0.6. Live Engine scrape destination checks belong to M0.6. `ConstraintChecker` enforcement remains M0.5.
+
+**Out of scope:** M0.5, API authentication, TLS, firewall/router changes, container start, image rebuild, pushes, and deployment.
 
 ## 2026-12-31 — M0.3 deterministic tool authorization
 
