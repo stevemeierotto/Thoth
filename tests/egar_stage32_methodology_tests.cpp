@@ -13,6 +13,8 @@
 #include "experience_methodology.h"
 #include "experience_skeleton.h"
 #include "generation_budget.h"
+#include "generation_call_log.h"
+#include "json.hpp"
 #include "itool.h"
 #include "llm_interface.h"
 #include "memory.h"
@@ -24,6 +26,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -839,6 +842,210 @@ void testFlagOnPreservesExistingSkeletonWhenBothEnabled() {
            "both: one method persisted");
 }
 
+std::vector<nlohmann::json> methodologyRows(const std::string& plan_id) {
+    std::vector<nlohmann::json> out;
+    std::ifstream in(Thoth::GenerationCallLog::logFilePath());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        try {
+            const auto row = nlohmann::json::parse(line);
+            if (row.value("call_type", "") == "experience_methodology"
+                && row.value("plan_id", "") == plan_id) {
+                out.push_back(row);
+            }
+        } catch (...) {
+        }
+    }
+    return out;
+}
+
+void testF42MethodologyTelemetry() {
+    {
+        EnvGuard env("f42-off");
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        expect(runPlan(memory, config, "p-f42-off", "s32-f42-off", true, &llm, false),
+               "f42-method-off: traj");
+        expect(methodologyRows("p-f42-off").empty(), "f42-method-off: default-off writes no row");
+    }
+    {
+        EnvGuard env("f42-ok");
+        setenv("THOTH_METHODOLOGY_EXTRACTION", "1", 1);
+        Config config;
+        expect(config.enable_methodology_extraction, "f42-method-ok: flag on");
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        Thoth::RobustnessMockResponses::push(
+            "{\"methodologies\":[{\"name\":\"observe-after-tool\","
+            "\"procedure\":\"run the tool, then inspect status\","
+            "\"supporting_evidence\":[{\"type\":\"step_id\",\"id\":\"ok-1\"}],"
+            "\"uncertainty\":\"medium\"}]}");
+        expect(runPlan(memory, config, "p-f42-ok", "s32-f42-ok", true, &llm, true),
+               "f42-method-ok: traj");
+        const auto rows = methodologyRows("p-f42-ok");
+        expect(rows.size() == 1, "f42-method-ok: one methodology generation row");
+        if (!rows.empty()) {
+            expect(rows[0].value("provider_ok", false), "f42-method-ok: provider_ok");
+            expect(rows[0].value("parse_ok", false), "f42-method-ok: parse_ok");
+            expect(rows[0].value("validation_ok", false), "f42-method-ok: validation_ok");
+            expect(rows[0].value("requested_max_tokens", 0) == 1024,
+                   "f42-method-ok: isolated 1024 ceiling");
+        }
+        expect(config.max_tokens == 512, "f42-method-ok: shared max_tokens unchanged");
+    }
+    {
+        EnvGuard env("f42-mal");
+        setenv("THOTH_METHODOLOGY_EXTRACTION", "1", 1);
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        Thoth::RobustnessMockResponses::push("not-json");
+        expect(runPlan(memory, config, "p-f42-mal", "s32-f42-mal", true, &llm, true),
+               "f42-method-mal: traj");
+        const auto rows = methodologyRows("p-f42-mal");
+        expect(rows.size() == 1, "f42-method-mal: malformed output logged");
+        if (!rows.empty()) {
+            expect(rows[0].contains("parse_ok") && !rows[0].value("parse_ok", true),
+                   "f42-method-mal: parse_ok false");
+        }
+    }
+    {
+        EnvGuard env("f42-schema");
+        setenv("THOTH_METHODOLOGY_EXTRACTION", "1", 1);
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        Thoth::RobustnessMockResponses::push("{\"not_methods\":[]}");
+        expect(runPlan(memory, config, "p-f42-schema", "s32-f42-schema", true, &llm, true),
+               "f42-method-schema: traj");
+        const auto rows = methodologyRows("p-f42-schema");
+        expect(rows.size() == 1, "f42-method-schema: schema miss logged");
+        if (!rows.empty()) {
+            expect(rows[0].value("parse_ok", false), "f42-method-schema: JSON parsed");
+            expect(rows[0].contains("validation_ok") && !rows[0].value("validation_ok", true),
+                   "f42-method-schema: validation_ok false");
+        }
+    }
+    {
+        EnvGuard env("f42-prov");
+        setenv("THOTH_METHODOLOGY_EXTRACTION", "1", 1);
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        int stage2_pops = 0;
+        Thoth::RobustnessMockResponses::setAfterPopHook([&]() {
+            if (++stage2_pops == 1) {
+                Thoth::RobustnessMockResponses::pushFailure("methodology provider down");
+            }
+        });
+        expect(runPlan(memory, config, "p-f42-prov", "s32-f42-prov", true, &llm, true),
+               "f42-method-prov: traj");
+        Thoth::RobustnessMockResponses::clearAfterPopHook();
+        const auto rows = methodologyRows("p-f42-prov");
+        expect(rows.size() == 1, "f42-method-prov: provider failure logged");
+        if (!rows.empty()) {
+            expect(!rows[0].value("provider_ok", true), "f42-method-prov: provider_ok false");
+            expect(!rows[0].contains("parse_ok"), "f42-method-prov: parse unmeasured");
+        }
+    }
+    {
+        EnvGuard env("f42-budget");
+        setenv("THOTH_METHODOLOGY_EXTRACTION", "1", 1);
+        Config config;
+        config.synthesis_max_context_chars = 8;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        expect(runPlan(memory, config, "p-f42-budget", "s32-f42-budget", true, &llm, false),
+               "f42-method-budget: traj");
+        expect(methodologyRows("p-f42-budget").empty(),
+               "f42-method-budget: core_exceeds_budget writes no generation row");
+    }
+    {
+        EnvGuard env("f42-save");
+        setenv("THOTH_METHODOLOGY_EXTRACTION", "1", 1);
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        Thoth::RobustnessMockResponses::push(
+            "{\"methodologies\":[{\"name\":\"save-fail\",\"procedure\":\"retry\","
+            "\"supporting_evidence\":[{\"type\":\"step_id\",\"id\":\"ok-1\"}],"
+            "\"uncertainty\":\"medium\"}]}");
+        int pops = 0;
+        Thoth::RobustnessMockResponses::setAfterPopHook([&]() {
+            if (++pops == 2) memory->failNextTrajectorySaveForTests();
+        });
+        auto tools = std::make_shared<ToolRegistry>();
+        tools->registerTool(std::make_unique<StatusTool>("s32_ok", true));
+        Plan plan;
+        plan.plan_id = "p-f42-save";
+        plan.goal = "stage32 goal p-f42-save";
+        plan.plan_origin = "model";
+        plan.steps = {toolStep("ok-1", "s32_ok")};
+        auto planner = std::make_shared<ScriptPlanner>();
+        planner->plan = plan;
+        Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
+        ctrl.set_config(&config);
+        ctrl.set_session_id("s32-f42-save");
+        ctrl.set_max_reflections(0);
+        ctrl.set_llm_interface(&llm);
+        memory->setActiveSessionId("s32-f42-save");
+        ctrl.execute_goal(plan.goal);
+        expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-method-save: finished");
+        Thoth::RobustnessMockResponses::clearAfterPopHook();
+        const auto rows = methodologyRows("p-f42-save");
+        expect(rows.size() == 1, "f42-method-save: generation row survives save failure");
+        if (!rows.empty()) {
+            expect(rows[0].value("validation_ok", false),
+                   "f42-method-save: in-memory apply stays distinct from persist");
+        }
+        auto traj = loadTraj(*memory, "traj-p-f42-save");
+        if (traj) {
+            expect(!Thoth::ExperienceMethodology::methodologyExtractionAlreadyAttempted(
+                       traj->capture, "traj-p-f42-save"),
+                   "f42-method-save: failed save leaves extract marker non-durable");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -854,6 +1061,7 @@ int main() {
     testSkeletonOptInIndependentOfMethodologyFlag();
     testFlagOnPersistsWithoutAlteringPriorCapture();
     testFlagOnPreservesExistingSkeletonWhenBothEnabled();
+    testF42MethodologyTelemetry();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " Stage 3.2 methodology assertion(s) failed\n";

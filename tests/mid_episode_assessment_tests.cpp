@@ -9,6 +9,7 @@
 #include "alp_sha256.h"
 #include "config.h"
 #include "experience_evaluation.h"
+#include "generation_call.h"
 #include "information_requirement.h"
 #include "json.hpp"
 #include "mid_episode_assessment.h"
@@ -522,6 +523,60 @@ int main() {
             Thoth::MidEpisodeAssessment::buildCompactTrajectoryBody(makeTraj(steps), 8);
         expect(tiny.size() <= 8, "overflow: extremely small budget stays bounded");
         expect(Thoth::Utf8::isWellFormed(tiny), "overflow: extremely small budget well-formed");
+    }
+
+    {
+        Thoth::GenerationOutcome generated;
+        generated.generation_id = "gen-mid-ok";
+        generated.ok = true;
+        generated.text = kValidJson;
+        generated.finish_reason = "stop";
+        const auto parsed = Thoth::MidEpisodeAssessment::parseModelResponse(generated.text);
+        Thoth::GenerationRecordFields fields;
+        Thoth::MidEpisodeAssessment::fillCheckpointGenerationFields(
+            fields, generated, "mid_episode_assess:traj:llm-1:1", true, &parsed);
+        expect(fields.has_parse_ok && fields.parse_ok, "f42 fill: parsed success records parse_ok");
+        expect(fields.has_validation_ok && fields.validation_ok,
+               "f42 fill: parsed success records validation_ok");
+        expect(fields.attempt_disposition == "accepted", "f42 fill: accepted disposition");
+    }
+    {
+        Thoth::GenerationOutcome generated;
+        generated.generation_id = "gen-mid-discard";
+        generated.ok = true;
+        generated.text = kValidJson;
+        Thoth::GenerationRecordFields fields;
+        Thoth::MidEpisodeAssessment::fillCheckpointGenerationFields(
+            fields, generated, "mid_episode_assess:traj:llm-1:1", false, nullptr);
+        expect(!fields.has_parse_ok, "f42 fill: discarded result leaves parse unmeasured");
+        expect(!fields.has_validation_ok, "f42 fill: discarded result leaves validation unmeasured");
+        expect(fields.failure_class.empty(), "f42 fill: discarded success is not a parse failure");
+    }
+    {
+        Thoth::GenerationOutcome generated;
+        generated.generation_id = "gen-mid-provider";
+        generated.ok = false;
+        generated.error = "provider down";
+        Thoth::GenerationRecordFields fields;
+        Thoth::MidEpisodeAssessment::fillCheckpointGenerationFields(
+            fields, generated, "mid_episode_assess:traj:llm-1:1", false, nullptr);
+        expect(fields.failure_class == "provider", "f42 fill: provider failure class");
+        expect(!fields.has_parse_ok && !fields.has_validation_ok,
+               "f42 fill: provider failure leaves parse and validation unmeasured");
+    }
+    {
+        Thoth::GenerationOutcome generated;
+        generated.generation_id = "gen-mid-schema";
+        generated.ok = true;
+        generated.text = "{\"discovered\":\"x\"}";
+        generated.finish_reason = "stop";
+        const auto parsed = Thoth::MidEpisodeAssessment::parseModelResponse(generated.text);
+        Thoth::GenerationRecordFields fields;
+        Thoth::MidEpisodeAssessment::fillCheckpointGenerationFields(
+            fields, generated, "mid_episode_assess:traj:llm-1:1", true, &parsed);
+        expect(fields.has_parse_ok && fields.parse_ok, "f42 fill: schema miss still parsed JSON");
+        expect(fields.has_validation_ok && !fields.validation_ok, "f42 fill: schema miss fails validation");
+        expect(fields.failure_class == "schema", "f42 fill: schema failure class");
     }
 
     if (g_failures > 0) {

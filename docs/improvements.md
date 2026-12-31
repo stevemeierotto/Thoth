@@ -126,7 +126,9 @@ Cognitive-state progress fields and the GRAG directional signal are research que
 
 **F.3 (2026-12-30):** Provider embedding requests are logged at the `EmbeddingEngine` boundary to sibling `embedding_calls.jsonl`. Generation-call counts stay generation-only. Observed request counts stay distinct from complete totals. The pre-plan goal embedding remains an explicit unowned limitation. F.3 is committed locally. Incremental scoring is not started.
 
-**F.4.1 (2026-12-30):** Measurement integrity is committed locally. The projection surfaces JSONL source availability and malformed skip counts, preserves unowned generation observations, and restricts completeness only for measurements that depend on an affected source. First-record-wins metrics behavior is retained. A clean source does not establish telemetry completeness. F.4.2 remaining generation telemetry and F.4.3 read-only lifecycle assembly are not started. Incremental scoring is not started.
+**F.4.1 (2026-12-30):** Measurement integrity is committed locally. The projection surfaces JSONL source availability and malformed skip counts, preserves unowned generation observations, and restricts completeness only for measurements that depend on an affected source. First-record-wins metrics behavior is retained. A clean source does not establish telemetry completeness. F.4.3 read-only lifecycle assembly is not started. Incremental scoring is not started.
+
+**F.4.2 (2026-12-30):** Remaining generation telemetry is committed locally. `mid_episode_assess`, `information_gap_assess`, `experience_skeleton`, `experience_methodology`, and `cm1_discovery` now append existing generation-call rows after each actual returned `generateCall`. Discarded checkpoint results log provider telemetry and leave unperformed parse and validation unmeasured. Discovery rows stay unowned. Chat `query()` traffic remains excluded. F.4.3 is not started. Incremental scoring is not started.
 
 ---
 

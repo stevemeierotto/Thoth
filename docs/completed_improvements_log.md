@@ -1,8 +1,28 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-30 (F.4.1 measurement integrity)
+Last updated: 2026-12-30 (F.4.2 remaining generation telemetry)
 
 
+
+## 2026-12-30 — F.4.2 remaining generation telemetry
+
+**Status:** Committed locally: engine `basic_agent` `a120166` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, extra inference, or runtime-cognition join of diagnostic logs. F.4.3 is not started.
+
+**Change:** `mid_episode_assess`, `information_gap_assess`, `experience_skeleton`, `experience_methodology`, and `cm1_discovery` now append existing `GenerationCallLog` rows after each actual returned `generateCall`. Parse classification reuses the same parsers apply uses. Provider, parse, validation, acceptance, and durable persistence stay separate. Discarded mid-episode and information-gap results log provider telemetry without forcing parse or apply; unperformed parse and validation stay unmeasured. Discovery preserves empty ownership and stays unowned. Yield or budget rejection before inference writes no row. A later retry `generateCall` is a new `generation_id`. Default-off flags, token ceilings, extraction closeouts, and chat `query()` traffic are unchanged.
+
+**Coverage:** After this change, every production engine `generateCall` site appends a row. Intentional exclusions remain chat/`query()` traffic, direct test `generateCall`s, logging inside `generateCall` itself, and paths that never enter inference.
+
+**Verification (2026-12-30, mock inference only):** Focused suites `thoth-mid-episode-assessment-tests`, `thoth-in-plan-information-gap-recovery-tests`, `thoth-egar-stage3-skeleton-tests`, `thoth-egar-stage32-methodology-tests`, and `thoth-cm1-tests` passed, covering success, provider failure, malformed output, schema failure, persistence distinct from generation, retry as a second `generation_id`, reuse/already-attempted no extra row, flag-off, extractor budget rejection, discarded checkpoint logging, and unowned discovery rows. Confirmed fixture repairs: scripted mock `popFailure()` is consumed before queued successes, so extract-call provider failures are injected after the Stage 2 pop; completed publication deletes the active plan, so skeleton retry initially resumed the in-memory COMPLETED, graph-reinforced plan (superseded below). Full `build-debug` succeeded. Offline `ctest -L '^pr$' -LE live`: **154/154**, including isolation resets, the F.1–F.4.2 suites, and the separately uncommitted `copied_index` test. Live tests were excluded.
+
+**Pre-commit test corrections (2026-12-30, test-only):** Review before commit found three test issues that the 154/154 run did not expose. Production code was not changed.
+
+- **Skeleton retry fixture (`tests/egar_stage3_skeleton_tests.cpp`).** Defect: after a failed skeleton save, the test asserted that completed publication had deleted the `active_plans` row, then passed the in-memory `get_current_plan()` result directly to `resume_from_plan()`. The controller accepts any COMPLETED, `graph_reinforced` plan there, but the only production caller, `BasicAgentPlugin::checkResumablePlan()`, loads the plan through `get_resumable_plan()` from `active_plans`. Normal completion deletes that row before skeleton extraction, so the fixture exercised an unreachable state. Fix: `failNextActivePlanStoresForTests(1)` is armed during the Stage 2 call so the publication-marker write fails and the runtime retains the COMPLETED checkpoint; the skeleton save failure is unchanged. The test now resumes the plan returned by `get_resumable_plan()` and checks its id, COMPLETED status, `graph_reinforced`, and absent durable marker. The second-row and distinct-`generation_id` assertions are unchanged. The clean-publication deletion assertion moved to the successful-run case, and a matching check follows recovery. A failed skeleton save after clean completion is still not retried in production; that behavior predates F.4.2.
+- **CM-1 worker yield (`tests/cm1_telemetry_tests.cpp`, `testIdleDiscoveryRetryCooldown`).** Missing: a check that the discovery worker writes no generation row when it yields before inference. The earlier check in `testIdleDiscoveryLifecycle` followed a direct `generateCall` before any controller existed, so it could not observe the worker. Added: after the worker yields at `cm1DiscoveryBeforeCallForTests`, a private generation log holds no `cm1_discovery` row.
+- **CM-1 unstored judgment (same test).** Missing: the approved check that an unstored judgment stays distinct from `provider_ok`; only the stored case was covered. Added: when the worker receives `not-json` and stores no corroboration row, exactly one unowned `cm1_discovery` row is logged with `provider_ok=true`, `parse_ok=false`, `validation_ok=false`, `failure_class=parse`, and no `attempt_disposition`. A valid judgment whose insert is `rejected` remains untested.
+
+Existing CM-1 assertions are unchanged. After these corrections, `thoth-egar-stage3-skeleton-tests` and `thoth-cm1-tests` passed. The full offline suite was not rerun.
+
+**Limits:** See [`lifecycle_observation.md`](lifecycle_observation.md). Historical goals without these rows stay unmeasured. Discovery remains an unowned measurement. Append-failure counters remain deferred. F.4.3 still assembles trajectories and default log paths.
 
 ## 2026-12-30 — F.4.1 measurement integrity
 

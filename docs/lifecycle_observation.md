@@ -1,8 +1,8 @@
-# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1)
+# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2)
 
-**Status:** F.1, F.2, F.3, and F.4.1 implemented and committed locally 2026-12-30. Diagnostic only. Not a scoring change.  
+**Status:** F.1, F.2, F.3, F.4.1, and F.4.2 implemented and committed locally 2026-12-30. Diagnostic only. Not a scoring change.  
 **Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`  
-**Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`  
+**Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`, `tests/mid_episode_assessment_tests.cpp`, `tests/in_plan_information_gap_recovery_tests.cpp`, `tests/egar_stage3_skeleton_tests.cpp`, `tests/egar_stage32_methodology_tests.cpp`, `tests/cm1_telemetry_tests.cpp`  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F
 
 This projection reads records the runtime already writes. It does not create a persistent store. Runtime cognition does not join these logs and does not depend on the projection.
@@ -123,6 +123,48 @@ Completeness restrictions apply only to measurements that depend on the affected
 
 A clean or available JSONL source does not establish telemetry completeness. Append-failure counters are deferred. Observed generation and embedding counts remain observations, not proven complete totals.
 
+## F.4.2 remaining generation telemetry
+
+The remaining production `generateCall` paths now append one existing `GenerationCallLog` row after the call returns. `LLMInterface::generateCall` still does not log on its own. Flags, prompts, parse, retry, reuse, token ceilings, extraction closeouts, and scores are unchanged.
+
+| Call type | Ownership | Token ceiling | Notes |
+|---|---|---|---|
+| `mid_episode_assess` | plan / session / task | `-1` → `Config::max_tokens` 512 | Default off |
+| `information_gap_assess` | plan / session / task | `-1` → 512 | Default off. Reuse of a mid-episode or prior accepted record writes no row |
+| `experience_skeleton` | plan / session / task | `-1` → 512 | Default off |
+| `experience_methodology` | plan / session / task | isolated 1024 | Default off. Shared `max_tokens` stays 512 |
+| `cm1_discovery` | empty `plan_id` / `session_id` / `task_id` | `kCm1EvidenceNumPredict` 256 | Default off via `cm1CorroborationEnabled()`. Rows stay unowned |
+
+Parse classification reuses each path’s existing parser: `MidEpisodeAssessment::parseModelResponse`, `parseSkeletonExtractionJson`, `parseMethodologyExtractionJson`, and the CM-1 discovery corroboration classification. Provider, parse, validation, acceptance, and durable persistence stay separate. An in-memory apply recorded on a generation row is not durable persistence.
+
+Discarded mid-episode and information-gap results still log the actual call. Those discarded rows record provider telemetry and leave unperformed parse and validation unmeasured. The runtime still skips parse and apply for discarded results. Yield or a budget rejection before inference writes no row. A later retry `generateCall` is a new `generation_id`. A later save failure does not rewrite the generation row.
+
+The F.1 projection already joins owned generation rows by `plan_id`. New owned rows therefore appear in existing attempt counts. Unowned discovery rows stay in `unowned_generation_calls` and are not attached to a plan. Missing historical telemetry stays unmeasured.
+
+### Remaining `generateCall` coverage
+
+| Call type | Log |
+|---|---|
+| `plan` / `plan_retry` / `revision` / `revision_retry` | already logged |
+| `synthesis` | already logged |
+| `experience_eval` | already logged |
+| `evidence_judgment` | already logged |
+| `memory_summary` | already logged |
+| `self_correct` | already logged |
+| `mid_episode_assess` | F.4.2 |
+| `information_gap_assess` | F.4.2 |
+| `experience_skeleton` | F.4.2 |
+| `experience_methodology` | F.4.2 |
+| `cm1_discovery` | F.4.2 |
+
+Intentional exclusions:
+
+- Chat and other `LLMInterface::query()` / `queryDetailed()` traffic. No chat telemetry expansion.
+- Direct `generateCall` in unit tests. Those are not runtime lifecycle calls.
+- Logging inside `LLMInterface::generateCall`. That would double-count already logged callers.
+- Yield, indexing, provenance, empty-index, flag-off, reuse, already-accepted, already-attempted, and budget-rejection paths that never enter inference.
+- Exceptions that never return a `generation_id`.
+
 ## Out of scope
 
-F.1, F.2, F.3, and F.4.1 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. Incremental scoring remains unstarted. Remaining generation-call logging is F.4.2. Read-only lifecycle assembly from memory and default log paths is F.4.3.
+F.1, F.2, F.3, F.4.1, and F.4.2 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. Incremental scoring remains unstarted. Read-only lifecycle assembly from memory and default log paths is F.4.3.

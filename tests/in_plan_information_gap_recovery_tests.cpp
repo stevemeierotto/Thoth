@@ -15,6 +15,7 @@
 #include "embedding_engine.h"
 #include "executive_controller.h"
 #include "fixed_evidence_containment.h"
+#include "generation_call_log.h"
 #include "index_manager.h"
 #include "information_gap_recovery.h"
 #include "iplanner.h"
@@ -705,6 +706,30 @@ void runGoal(Thoth::ExecutiveController& ctrl,
     memory.setActiveSessionId(session);
     ctrl.set_session_id(session);
     ctrl.execute_goal(goal);
+}
+
+std::vector<nlohmann::json> readGenerationLog() {
+    std::vector<nlohmann::json> rows;
+    std::ifstream in(Thoth::GenerationCallLog::logFilePath());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        try {
+            rows.push_back(nlohmann::json::parse(line));
+        } catch (...) {
+        }
+    }
+    return rows;
+}
+
+std::vector<nlohmann::json> rowsFor(const std::string& call_type, const std::string& plan_id = {}) {
+    std::vector<nlohmann::json> out;
+    for (const auto& row : readGenerationLog()) {
+        if (row.value("call_type", "") != call_type) continue;
+        if (!plan_id.empty() && row.value("plan_id", "") != plan_id) continue;
+        out.push_back(row);
+    }
+    return out;
 }
 
 void testDefaultOffController() {
@@ -1534,6 +1559,296 @@ void testFailureRevisionUnchangedWhenRecoveryOff() {
     expect(planner->revise_calls.load() >= 1, "revise: failure-triggered revise_plan still runs");
 }
 
+void testF42FlagOffWritesNoAssessmentRows() {
+    EnvGuard env("f42-off");
+    auto rt = makeIndexed(env, false, "igap-f42-off");
+    auto planner = std::make_shared<CapturingPlanner>();
+    planner->plan_template = twoStepPlan("p-f42-off");
+    auto tools = std::make_shared<ToolRegistry>();
+    LLMInterface llm(LLMBackend::Ollama, &rt->config);
+    pushTerminalMocks();
+    Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+    ctrl.set_config(&rt->config);
+    ctrl.set_llm_interface(&llm);
+    runGoal(ctrl, *rt->memory, "igap-f42-off", planner->plan_template.goal);
+    expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-off: finished");
+    expect(rowsFor("information_gap_assess", "p-f42-off").empty(),
+           "f42-off: default-off gap writes no generation row");
+    expect(rowsFor("mid_episode_assess", "p-f42-off").empty(),
+           "f42-off: default-off checkpoint writes no generation row");
+}
+
+void testF42GapSuccessAndAuthorizationStaySeparate() {
+    EnvGuard env("f42-gap-ok");
+    auto rt = makeIndexed(env, true, "igap-f42-gap-ok");
+    auto planner = std::make_shared<CapturingPlanner>();
+    planner->plan_template = twoStepPlan("p-f42-gap-ok");
+    auto tools = std::make_shared<ToolRegistry>();
+    LLMInterface llm(LLMBackend::Ollama, &rt->config);
+    Thoth::RobustnessMockResponses::push(
+        assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
+    pushTerminalMocks();
+    Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+    ctrl.set_config(&rt->config);
+    ctrl.set_llm_interface(&llm);
+    runGoal(ctrl, *rt->memory, "igap-f42-gap-ok", planner->plan_template.goal);
+    expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-gap-ok: finished");
+    const auto rows = rowsFor("information_gap_assess", "p-f42-gap-ok");
+    expect(rows.size() == 1, "f42-gap-ok: one gap generation row");
+    if (!rows.empty()) {
+        expect(rows[0].value("provider_ok", false), "f42-gap-ok: provider_ok");
+        expect(rows[0].value("parse_ok", false), "f42-gap-ok: parse_ok");
+        expect(rows[0].value("validation_ok", false), "f42-gap-ok: validation_ok");
+        expect(rows[0].value("requested_max_tokens", 0) == 512, "f42-gap-ok: 512 token ceiling");
+        expect(rows[0].contains("plan_id"), "f42-gap-ok: owned by plan");
+    }
+    Plan after = ExecutiveControllerInformationGapTestAccess::plan(ctrl);
+    expect(after.information_gap_recovery_count == 1, "f42-gap-ok: recovery still authorized");
+}
+
+void testF42GapMalformedAndSchemaAndProvider() {
+    {
+        EnvGuard env("f42-gap-mal");
+        auto rt = makeIndexed(env, true, "igap-f42-gap-mal");
+        auto planner = std::make_shared<CapturingPlanner>();
+        planner->plan_template = twoStepPlan("p-f42-gap-mal");
+        auto tools = std::make_shared<ToolRegistry>();
+        LLMInterface llm(LLMBackend::Ollama, &rt->config);
+        Thoth::RobustnessMockResponses::push("this is not json");
+        pushTerminalMocks();
+        Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+        ctrl.set_config(&rt->config);
+        ctrl.set_llm_interface(&llm);
+        runGoal(ctrl, *rt->memory, "igap-f42-gap-mal", planner->plan_template.goal);
+        expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-gap-mal: finished");
+        const auto rows = rowsFor("information_gap_assess", "p-f42-gap-mal");
+        expect(rows.size() == 1, "f42-gap-mal: malformed output still logged");
+        if (!rows.empty()) {
+            expect(rows[0].value("provider_ok", false), "f42-gap-mal: provider succeeded");
+            expect(rows[0].contains("parse_ok") && !rows[0].value("parse_ok", true),
+                   "f42-gap-mal: parse_ok false");
+            expect(rows[0].value("failure_class", "") == "parse", "f42-gap-mal: parse failure class");
+        }
+        Plan after = ExecutiveControllerInformationGapTestAccess::plan(ctrl);
+        expect(after.information_gap_recovery_count == 0, "f42-gap-mal: no append");
+    }
+    {
+        EnvGuard env("f42-gap-schema");
+        auto rt = makeIndexed(env, true, "igap-f42-gap-schema");
+        auto planner = std::make_shared<CapturingPlanner>();
+        planner->plan_template = twoStepPlan("p-f42-gap-schema");
+        auto tools = std::make_shared<ToolRegistry>();
+        LLMInterface llm(LLMBackend::Ollama, &rt->config);
+        Thoth::RobustnessMockResponses::push("{\"discovered\":\"x\"}");
+        pushTerminalMocks();
+        Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+        ctrl.set_config(&rt->config);
+        ctrl.set_llm_interface(&llm);
+        runGoal(ctrl, *rt->memory, "igap-f42-gap-schema", planner->plan_template.goal);
+        expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-gap-schema: finished");
+        const auto rows = rowsFor("information_gap_assess", "p-f42-gap-schema");
+        expect(rows.size() == 1, "f42-gap-schema: schema miss still logged");
+        if (!rows.empty()) {
+            expect(rows[0].value("parse_ok", false), "f42-gap-schema: JSON parsed");
+            expect(rows[0].contains("validation_ok") && !rows[0].value("validation_ok", true),
+                   "f42-gap-schema: validation_ok false");
+            expect(rows[0].value("failure_class", "") == "schema", "f42-gap-schema: schema class");
+        }
+    }
+    {
+        EnvGuard env("f42-gap-prov");
+        auto rt = makeIndexed(env, true, "igap-f42-gap-prov");
+        auto planner = std::make_shared<CapturingPlanner>();
+        planner->plan_template = twoStepPlan("p-f42-gap-prov");
+        auto tools = std::make_shared<ToolRegistry>();
+        LLMInterface llm(LLMBackend::Ollama, &rt->config);
+        Thoth::RobustnessMockResponses::pushFailure("gap provider down");
+        pushTerminalMocks();
+        Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+        ctrl.set_config(&rt->config);
+        ctrl.set_llm_interface(&llm);
+        runGoal(ctrl, *rt->memory, "igap-f42-gap-prov", planner->plan_template.goal);
+        expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-gap-prov: finished");
+        const auto rows = rowsFor("information_gap_assess", "p-f42-gap-prov");
+        expect(rows.size() == 1, "f42-gap-prov: provider failure logged");
+        if (!rows.empty()) {
+            expect(!rows[0].value("provider_ok", true), "f42-gap-prov: provider_ok false");
+            expect(!rows[0].contains("parse_ok"), "f42-gap-prov: parse left unmeasured");
+            expect(!rows[0].contains("validation_ok"), "f42-gap-prov: validation left unmeasured");
+            expect(rows[0].value("failure_class", "") == "provider", "f42-gap-prov: provider class");
+        }
+    }
+}
+
+void testF42GapReservationPersistWritesNoRow() {
+    EnvGuard env("f42-gap-pre");
+    auto rt = makeIndexed(env, true, "igap-f42-gap-pre");
+    auto planner = std::make_shared<CapturingPlanner>();
+    auto tools = std::make_shared<ToolRegistry>();
+    LLMInterface llm(LLMBackend::Ollama, &rt->config);
+    Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+    ctrl.set_config(&rt->config);
+    ctrl.set_llm_interface(&llm);
+    rt->memory->setActiveSessionId("igap-f42-gap-pre");
+    ctrl.set_session_id("igap-f42-gap-pre");
+    Plan plan = completedTwoStep("p-f42-gap-pre");
+    Thoth::Trajectory traj;
+    traj.trajectory_id = "traj-p-f42-gap-pre";
+    traj.goal = plan.goal;
+    traj.capture_present = true;
+    traj.capture = nlohmann::json::object();
+    ExecutiveControllerInformationGapTestAccess::setPlanAndTrajectory(ctrl, plan, traj);
+    rt->memory->failNextActivePlanStoresForTests(1);
+    Thoth::RobustnessMockResponses::push(
+        assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
+    const bool applied = ExecutiveControllerInformationGapTestAccess::maybeRunRecovery(ctrl);
+    expect(!applied, "f42-gap-pre: reservation persist failure");
+    expect(Thoth::RobustnessMockResponses::size() == 1, "f42-gap-pre: generateCall not consumed");
+    expect(rowsFor("information_gap_assess").empty(),
+           "f42-gap-pre: persist-before-inference writes no generation row");
+}
+
+void testF42GapRetryIsNewGenerationId() {
+    EnvGuard env("f42-gap-retry");
+    auto rt = makeIndexed(env, true, "igap-f42-gap-retry");
+    rt->config.max_mid_episode_assessment_attempts = 2;
+    auto planner = std::make_shared<CapturingPlanner>();
+    auto tools = std::make_shared<ToolRegistry>();
+    LLMInterface llm(LLMBackend::Ollama, &rt->config);
+    Plan plan = completedTwoStep("p-f42-gap-retry");
+    Thoth::Trajectory traj;
+    traj.trajectory_id = "traj-p-f42-gap-retry";
+    traj.goal = plan.goal;
+    traj.capture_present = true;
+    traj.capture = nlohmann::json::object();
+    Thoth::InformationGapRecovery::ensureEnvelope(traj.capture);
+    Thoth::InformationGapRecovery::envelope(traj.capture)["attempts"] = 1;
+    plan.working_trajectory_present = true;
+    plan.working_trajectory = traj.to_json();
+    Thoth::RobustnessMockResponses::push(
+        assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
+    pushTerminalMocks();
+    Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+    ctrl.set_config(&rt->config);
+    ctrl.set_llm_interface(&llm);
+    rt->memory->setActiveSessionId("igap-f42-gap-retry");
+    ctrl.set_session_id("igap-f42-gap-retry");
+    ctrl.resume_from_plan(plan);
+    expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-gap-retry: finished");
+    const auto rows = rowsFor("information_gap_assess", "p-f42-gap-retry");
+    expect(rows.size() == 1, "f42-gap-retry: remaining attempt logged one new call");
+    if (!rows.empty()) {
+        expect(!rows[0].value("generation_id", "").empty(), "f42-gap-retry: generation_id present");
+    }
+}
+
+void testF42GapReuseWritesNoExtraRow() {
+    EnvGuard env("f42-reuse");
+    auto rt = makeIndexed(env, true, "igap-f42-reuse");
+    rt->config.enable_mid_episode_reasoning_checkpoint = true;
+    auto planner = std::make_shared<CapturingPlanner>();
+    planner->plan_template = multiLlmPlan("p-f42-reuse");
+    auto tools = std::make_shared<ToolRegistry>();
+    LLMInterface llm(LLMBackend::Ollama, &rt->config);
+    Thoth::RobustnessMockResponses::push(
+        assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
+    pushTerminalMocks();
+    Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+    ctrl.set_config(&rt->config);
+    ctrl.set_llm_interface(&llm);
+    runGoal(ctrl, *rt->memory, "igap-f42-reuse", planner->plan_template.goal);
+    expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-reuse: finished");
+    expect(rowsFor("mid_episode_assess", "p-f42-reuse").size() == 1,
+           "f42-reuse: checkpoint call logged");
+    expect(rowsFor("information_gap_assess", "p-f42-reuse").empty(),
+           "f42-reuse: reused checkpoint writes no gap generation row");
+}
+
+void testF42MidEpisodeSuccessAndDiscard() {
+    {
+        EnvGuard env("f42-mid-ok");
+        auto rt = makeIndexed(env, false, "igap-f42-mid-ok");
+        rt->config.enable_mid_episode_reasoning_checkpoint = true;
+        auto planner = std::make_shared<CapturingPlanner>();
+        planner->plan_template = multiLlmPlan("p-f42-mid-ok");
+        auto tools = std::make_shared<ToolRegistry>();
+        LLMInterface llm(LLMBackend::Ollama, &rt->config);
+        Thoth::RobustnessMockResponses::push(assessJson("yes", "", "none"));
+        pushTerminalMocks();
+        Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+        ctrl.set_config(&rt->config);
+        ctrl.set_llm_interface(&llm);
+        runGoal(ctrl, *rt->memory, "igap-f42-mid-ok", planner->plan_template.goal);
+        expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-mid-ok: finished");
+        const auto rows = rowsFor("mid_episode_assess", "p-f42-mid-ok");
+        expect(rows.size() == 1, "f42-mid-ok: one checkpoint generation row");
+        if (!rows.empty()) {
+            expect(rows[0].value("provider_ok", false), "f42-mid-ok: provider_ok");
+            expect(rows[0].value("parse_ok", false), "f42-mid-ok: parse_ok");
+            expect(rows[0].value("validation_ok", false), "f42-mid-ok: validation_ok");
+            expect(rows[0].value("requested_max_tokens", 0) == 512, "f42-mid-ok: 512 ceiling");
+        }
+        Thoth::Trajectory traj = ExecutiveControllerInformationGapTestAccess::trajectory(ctrl);
+        expect(Thoth::MidEpisodeAssessment::hasAcceptedForStep(traj.capture, "llm-1"),
+               "f42-mid-ok: accepted checkpoint still persisted");
+    }
+    {
+        EnvGuard env("f42-mid-discard");
+        auto rt = makeIndexed(env, false, "igap-f42-mid-discard");
+        rt->config.enable_mid_episode_reasoning_checkpoint = true;
+        auto planner = std::make_shared<CapturingPlanner>();
+        planner->plan_template = multiLlmPlan("p-f42-mid-discard");
+        auto tools = std::make_shared<ToolRegistry>();
+        LLMInterface llm(LLMBackend::Ollama, &rt->config);
+        Thoth::RobustnessMockResponses::push(assessJson("yes", "", "none"));
+        Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+        ctrl.set_config(&rt->config);
+        ctrl.set_llm_interface(&llm);
+        Thoth::RobustnessMockResponses::setAfterPopHook([&]() { ctrl.abort("f42-discard"); });
+        runGoal(ctrl, *rt->memory, "igap-f42-mid-discard", planner->plan_template.goal);
+        expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-mid-discard: finished");
+        Thoth::RobustnessMockResponses::clearAfterPopHook();
+        const auto rows = rowsFor("mid_episode_assess", "p-f42-mid-discard");
+        expect(rows.size() == 1, "f42-mid-discard: discarded call still logged once");
+        if (!rows.empty()) {
+            expect(rows[0].value("provider_ok", false), "f42-mid-discard: provider telemetry kept");
+            expect(!rows[0].contains("parse_ok"), "f42-mid-discard: parse left unmeasured");
+            expect(!rows[0].contains("validation_ok"),
+                   "f42-mid-discard: validation left unmeasured");
+        }
+        Thoth::Trajectory traj = ExecutiveControllerInformationGapTestAccess::trajectory(ctrl);
+        expect(!Thoth::MidEpisodeAssessment::hasAcceptedForStep(traj.capture, "llm-1"),
+               "f42-mid-discard: discarded result was not parsed or applied");
+    }
+}
+
+void testF42GapPersistAfterGenerateKeepsRow() {
+    EnvGuard env("f42-gap-save");
+    auto rt = makeIndexed(env, true, "igap-f42-gap-save");
+    auto planner = std::make_shared<CapturingPlanner>();
+    planner->plan_template = twoStepPlan("p-f42-gap-save");
+    auto tools = std::make_shared<ToolRegistry>();
+    LLMInterface llm(LLMBackend::Ollama, &rt->config);
+    Thoth::RobustnessMockResponses::push(
+        assessJson("no", "missing-gap-requirement OMEGA_GAP_EVIDENCE", "retrieval"));
+    pushTerminalMocks();
+    Thoth::ExecutiveController ctrl(planner, tools, rt->rag, rt->memory);
+    ctrl.set_config(&rt->config);
+    ctrl.set_llm_interface(&llm);
+    Thoth::RobustnessMockResponses::setAfterPopHook(
+        [&]() { rt->memory->failNextActivePlanStoresForTests(1); });
+    runGoal(ctrl, *rt->memory, "igap-f42-gap-save", planner->plan_template.goal);
+    expect(waitFor([&]() { return !ctrl.is_running(); }), "f42-gap-save: finished");
+    Thoth::RobustnessMockResponses::clearAfterPopHook();
+    const auto rows = rowsFor("information_gap_assess", "p-f42-gap-save");
+    expect(rows.size() == 1, "f42-gap-save: generation row survives later persist failure");
+    if (!rows.empty()) {
+        expect(rows[0].value("provider_ok", false), "f42-gap-save: provider_ok");
+        expect(rows[0].value("validation_ok", false),
+               "f42-gap-save: in-memory validation stays distinct from persist");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1557,6 +1872,14 @@ int main() {
     testSliceCSuccessorResetsRecoveryCount();
     testMechanicalReflectionSuccessorResetsRecoveryCount();
     testFailureRevisionUnchangedWhenRecoveryOff();
+    testF42FlagOffWritesNoAssessmentRows();
+    testF42GapSuccessAndAuthorizationStaySeparate();
+    testF42GapMalformedAndSchemaAndProvider();
+    testF42GapReservationPersistWritesNoRow();
+    testF42GapRetryIsNewGenerationId();
+    testF42GapReuseWritesNoExtraRow();
+    testF42MidEpisodeSuccessAndDiscard();
+    testF42GapPersistAfterGenerateKeepsRow();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " in-plan information-gap recovery assertion(s) failed\n";

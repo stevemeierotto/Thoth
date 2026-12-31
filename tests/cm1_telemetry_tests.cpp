@@ -15,6 +15,7 @@
 #include "executive_controller.h"
 #include "file_handler.h"
 #include "generation_call.h"
+#include "generation_call_log.h"
 #include "grag_diagnostics.h"
 #include "index_manager.h"
 #include "iplanner.h"
@@ -2867,6 +2868,15 @@ bool testIdleDiscoveryLifecycle() {
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
         expect(calls.load() == 0, "idle: flag off does not call the model");
         off.reset();
+        std::ifstream in(Thoth::GenerationCallLog::logFilePath());
+        bool saw_discovery = false;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.find("\"call_type\":\"cm1_discovery\"") != std::string::npos) {
+                saw_discovery = true;
+            }
+        }
+        expect(!saw_discovery, "idle: flag off writes no discovery generation row");
     }
 
     ::setenv("THOTH_CM1_CORROBORATION", "1", 1);
@@ -2887,6 +2897,17 @@ bool testIdleDiscoveryLifecycle() {
                "idle: an armed call yields before HTTP while a goal is active");
     }
     expect(calls.load() == 0, "idle: a yielded call does not enter the model client");
+    {
+        std::ifstream in(Thoth::GenerationCallLog::logFilePath());
+        bool saw_discovery = false;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.find("\"call_type\":\"cm1_discovery\"") != std::string::npos) {
+                saw_discovery = true;
+            }
+        }
+        expect(!saw_discovery, "idle: yield before inference writes no discovery generation row");
+    }
 
     auto planner = std::make_shared<HoldPlanner>();
     auto controller = std::make_shared<Thoth::ExecutiveController>(planner, nullptr, rag, memory);
@@ -2929,6 +2950,29 @@ bool testIdleDiscoveryLifecycle() {
     expect(calls.load() >= 1, "idle: discovery calls the model once the goal is gone");
     expect(seen_timeout.load() == expected_timeout,
            "idle: discovery passes its timeout to the model request");
+    {
+        std::ifstream in(Thoth::GenerationCallLog::logFilePath());
+        int discovery_rows = 0;
+        bool unowned = true;
+        bool parsed = false;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.empty()) continue;
+            try {
+                const auto row = nlohmann::json::parse(line);
+                if (row.value("call_type", "") != "cm1_discovery") continue;
+                ++discovery_rows;
+                if (row.contains("plan_id") && !row.value("plan_id", "").empty()) unowned = false;
+                parsed = row.value("parse_ok", false) && row.value("validation_ok", false);
+                expect(row.value("requested_max_tokens", 0) == Thoth::kCm1EvidenceNumPredict,
+                       "idle: discovery keeps the evidence token ceiling");
+            } catch (...) {
+            }
+        }
+        expect(discovery_rows >= 1, "idle: actual discovery generateCall is logged");
+        expect(unowned, "idle: discovery rows stay unowned without a plan_id");
+        expect(parsed, "idle: stored discovery judgment records parse and validation");
+    }
     const auto rows = repo->listCm1ClaimVerifications(answer.answer_id);
     expect(rows.size() == 1
                && rows[0].outcome == "unverifiable"
@@ -2989,8 +3033,23 @@ bool testIdleDiscoveryLifecycle() {
     return true;
 }
 
+std::vector<nlohmann::json> readDiscoveryGenerationRows() {
+    std::vector<nlohmann::json> rows;
+    std::ifstream in(Thoth::GenerationCallLog::logFilePath());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        const auto row = nlohmann::json::parse(line, nullptr, false);
+        if (row.is_object() && row.value("call_type", "") == "cm1_discovery") {
+            rows.push_back(row);
+        }
+    }
+    return rows;
+}
+
 bool testIdleDiscoveryRetryCooldown() {
     SavedEnv saved_flag("THOTH_CM1_CORROBORATION");
+    SavedEnv saved_generation_log("THOTH_GENERATION_CALLS_LOG");
     SavedEnv saved_timeout("THOTH_CM1_DISCOVERY_TIMEOUT_SECONDS");
     SavedEnv saved_retry("THOTH_CM1_DISCOVERY_RETRY_MS");
     SavedEnv saved_workspace("THOTH_WORKSPACE_PATH");
@@ -3008,6 +3067,8 @@ bool testIdleDiscoveryRetryCooldown() {
                               + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(scratch);
     ::setenv("THOTH_WORKSPACE_PATH", scratch.string().c_str(), 1);
+    // Private log: earlier tests in this suite already wrote discovery rows.
+    ::setenv("THOTH_GENERATION_CALLS_LOG", (scratch / "generation_calls.jsonl").c_str(), 1);
     auto remove_scratch = [&]() {
         std::error_code ec;
         fs::remove_all(scratch, ec);
@@ -3114,6 +3175,8 @@ bool testIdleDiscoveryRetryCooldown() {
     expect(calls.load() == 0, "retry: a yielded call does not enter the model client");
     expect(repo->listCm1ClaimVerifications(answer.answer_id).empty(),
            "retry: a yielded call writes no corroboration row");
+    expect(readDiscoveryGenerationRows().empty(),
+           "retry: a worker yield before inference writes no discovery generation row");
 
     ::setenv("THOTH_CM1_DISCOVERY_RETRY_MS", "500", 1);
     Thoth::cm1DiscoveryBeforeCallForTests().store(nullptr, std::memory_order_release);
@@ -3130,6 +3193,27 @@ bool testIdleDiscoveryRetryCooldown() {
            "retry: an unsuccessful claim does not call the model again in a tight loop");
     expect(repo->listCm1ClaimVerifications(answer.answer_id).empty(),
            "retry: invalid discovery output writes no corroboration row");
+    expect(waitUntil([&]() { return !readDiscoveryGenerationRows().empty(); }, 2000),
+           "retry: an unstored discovery judgment still writes a generation row");
+    {
+        const auto generated = readDiscoveryGenerationRows();
+        expect(generated.size() == 1,
+               "retry: one generation row for the single post-yield call");
+        if (!generated.empty()) {
+            const auto& row = generated.front();
+            expect(row.value("provider_ok", false),
+                   "retry: unstored judgment keeps provider_ok true");
+            expect(row.contains("parse_ok") && !row.value("parse_ok", true),
+                   "retry: invalid discovery output records parse_ok false");
+            expect(row.contains("validation_ok") && !row.value("validation_ok", true),
+                   "retry: invalid discovery output records validation_ok false");
+            expect(row.value("failure_class", "") == "parse",
+                   "retry: invalid discovery output records the parse failure class");
+            expect(!row.contains("attempt_disposition"),
+                   "retry: unstored judgment is not marked accepted");
+            expect(!row.contains("plan_id"), "retry: unstored judgment row stays unowned");
+        }
+    }
 
     expect(waitUntil([&]() { return calls.load() >= first + 1; }, 2000),
            "retry: an eligible unsuccessful claim is attempted again after the cooldown");

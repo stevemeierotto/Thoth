@@ -11,6 +11,8 @@
 #include "executive_controller.h"
 #include "experience_evaluation.h"
 #include "experience_skeleton.h"
+#include "generation_call_log.h"
+#include "json.hpp"
 #include "itool.h"
 #include "llm_interface.h"
 #include "memory.h"
@@ -22,6 +24,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -1061,6 +1064,266 @@ void testStructureEvidenceIdPersistenceBoundary() {
     }
 }
 
+std::vector<nlohmann::json> readGenerationLog() {
+    std::vector<nlohmann::json> rows;
+    std::ifstream in(Thoth::GenerationCallLog::logFilePath());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        try {
+            rows.push_back(nlohmann::json::parse(line));
+        } catch (...) {
+        }
+    }
+    return rows;
+}
+
+std::vector<nlohmann::json> skeletonRows(const std::string& plan_id) {
+    std::vector<nlohmann::json> out;
+    for (const auto& row : readGenerationLog()) {
+        if (row.value("call_type", "") == "experience_skeleton"
+            && row.value("plan_id", "") == plan_id) {
+            out.push_back(row);
+        }
+    }
+    return out;
+}
+
+void testF42SkeletonTelemetry() {
+    {
+        EnvGuard env("f42-off");
+        Config config;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        expect(runPlan(memory, config, "p-f42-off", "s3-f42-off", true, &llm, false),
+               "f42-skel-off: traj");
+        expect(skeletonRows("p-f42-off").empty(), "f42-skel-off: default-off writes no row");
+    }
+    {
+        EnvGuard env("f42-ok");
+        Config config;
+        config.enable_skeleton_extraction = true;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        Thoth::RobustnessMockResponses::push(
+            "{\"reasoning_skeletons\":[{\"summary\":\"tool-then-observe\","
+            "\"supporting_evidence\":[{\"type\":\"step_id\",\"id\":\"ok-1\"}],"
+            "\"uncertainty\":\"medium\"}]}");
+        expect(runPlan(memory, config, "p-f42-ok", "s3-f42-ok", true, &llm), "f42-skel-ok: traj");
+        const auto rows = skeletonRows("p-f42-ok");
+        expect(rows.size() == 1, "f42-skel-ok: one skeleton generation row");
+        if (!rows.empty()) {
+            expect(rows[0].value("provider_ok", false), "f42-skel-ok: provider_ok");
+            expect(rows[0].value("parse_ok", false), "f42-skel-ok: parse_ok");
+            expect(rows[0].value("validation_ok", false), "f42-skel-ok: validation_ok");
+            expect(rows[0].value("requested_max_tokens", 0) == 512, "f42-skel-ok: 512 ceiling");
+        }
+        expect(!memory->getActivePlan("s3-f42-ok").has_value(),
+               "f42-skel-ok: completed publication deleted the active plan");
+        expect(runPlan(memory, config, "p-f42-ok", "s3-f42-ok", true, &llm),
+               "f42-skel-ok: already attempted rerun");
+        expect(skeletonRows("p-f42-ok").size() == 1,
+               "f42-skel-ok: already-attempted path writes no extra row");
+    }
+    {
+        EnvGuard env("f42-mal");
+        Config config;
+        config.enable_skeleton_extraction = true;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        Thoth::RobustnessMockResponses::push("not-json");
+        expect(runPlan(memory, config, "p-f42-mal", "s3-f42-mal", true, &llm), "f42-skel-mal: traj");
+        const auto rows = skeletonRows("p-f42-mal");
+        expect(rows.size() == 1, "f42-skel-mal: malformed output logged");
+        if (!rows.empty()) {
+            expect(rows[0].value("provider_ok", false), "f42-skel-mal: provider_ok");
+            expect(rows[0].contains("parse_ok") && !rows[0].value("parse_ok", true),
+                   "f42-skel-mal: parse_ok false");
+        }
+    }
+    {
+        EnvGuard env("f42-schema");
+        Config config;
+        config.enable_skeleton_extraction = true;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        Thoth::RobustnessMockResponses::push("{\"not_skeletons\":[]}");
+        expect(runPlan(memory, config, "p-f42-schema", "s3-f42-schema", true, &llm),
+               "f42-skel-schema: traj");
+        const auto rows = skeletonRows("p-f42-schema");
+        expect(rows.size() == 1, "f42-skel-schema: schema miss logged");
+        if (!rows.empty()) {
+            expect(rows[0].value("parse_ok", false), "f42-skel-schema: JSON parsed");
+            expect(rows[0].contains("validation_ok") && !rows[0].value("validation_ok", true),
+                   "f42-skel-schema: validation_ok false");
+            expect(rows[0].value("failure_class", "") == "schema", "f42-skel-schema: schema class");
+        }
+    }
+    {
+        EnvGuard env("f42-prov");
+        Config config;
+        config.enable_skeleton_extraction = true;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        int stage2_pops = 0;
+        Thoth::RobustnessMockResponses::setAfterPopHook([&]() {
+            if (++stage2_pops == 1) {
+                Thoth::RobustnessMockResponses::pushFailure("skeleton provider down");
+            }
+        });
+        expect(runPlan(memory, config, "p-f42-prov", "s3-f42-prov", true, &llm),
+               "f42-skel-prov: traj");
+        Thoth::RobustnessMockResponses::clearAfterPopHook();
+        const auto rows = skeletonRows("p-f42-prov");
+        expect(rows.size() == 1, "f42-skel-prov: provider failure logged");
+        if (!rows.empty()) {
+            expect(!rows[0].value("provider_ok", true), "f42-skel-prov: provider_ok false");
+            expect(!rows[0].contains("parse_ok"), "f42-skel-prov: parse unmeasured");
+        }
+    }
+    {
+        EnvGuard env("f42-budget");
+        Config config;
+        config.enable_skeleton_extraction = true;
+        config.synthesis_max_context_chars = 8;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        expect(runPlan(memory, config, "p-f42-budget", "s3-f42-budget", true, &llm, false),
+               "f42-skel-budget: traj");
+        expect(skeletonRows("p-f42-budget").empty(),
+               "f42-skel-budget: core_exceeds_budget writes no generation row");
+    }
+    {
+        EnvGuard env("f42-save");
+        Config config;
+        config.enable_skeleton_extraction = true;
+        config.database_path = env.root + "/workspace/memory.db";
+        auto memory = std::make_shared<Memory>(config);
+        LLMInterface llm(LLMBackend::Ollama, &config);
+        Thoth::RobustnessMockResponses::push(
+            "{\"outcome_quality\":{\"polarity\":\"positive\",\"confidence\":\"medium\","
+            "\"rationale\":\"ok\"},"
+            "\"learning_value\":{\"polarity\":\"mixed\",\"confidence\":\"low\","
+            "\"rationale\":\"partial\"}}");
+        Thoth::RobustnessMockResponses::push(
+            "{\"reasoning_skeletons\":[{\"summary\":\"save-fail\","
+            "\"supporting_evidence\":[{\"type\":\"step_id\",\"id\":\"ok-1\"}],"
+            "\"uncertainty\":\"medium\"}]}");
+        // Production recovery resumes only a retained active-plan row. Failing
+        // the publication-marker write after Stage 2 makes the runtime keep
+        // that COMPLETED checkpoint; failing the skeleton save leaves the
+        // extraction retryable.
+        int pops = 0;
+        Thoth::RobustnessMockResponses::setAfterPopHook([&]() {
+            ++pops;
+            if (pops == 1) memory->failNextActivePlanStoresForTests(1);
+            if (pops == 2) memory->failNextTrajectorySaveForTests();
+        });
+        auto tools_save = std::make_shared<ToolRegistry>();
+        tools_save->registerTool(std::make_unique<StatusTool>("s3_ok", true));
+        Plan save_plan;
+        save_plan.plan_id = "p-f42-save";
+        save_plan.goal = "stage3 goal p-f42-save";
+        save_plan.plan_origin = "model";
+        save_plan.steps = {toolStep("ok-1", "s3_ok")};
+        auto save_planner = std::make_shared<ScriptPlanner>();
+        save_planner->plan = save_plan;
+        Thoth::ExecutiveController save_ctrl(save_planner, tools_save, nullptr, memory);
+        save_ctrl.set_config(&config);
+        save_ctrl.set_session_id("s3-f42-save");
+        save_ctrl.set_max_reflections(0);
+        save_ctrl.set_llm_interface(&llm);
+        memory->setActiveSessionId("s3-f42-save");
+        save_ctrl.execute_goal(save_plan.goal);
+        expect(waitFor([&]() { return !save_ctrl.is_running(); }, 8), "f42-skel-save: traj");
+        Thoth::RobustnessMockResponses::clearAfterPopHook();
+        const auto rows = skeletonRows("p-f42-save");
+        expect(rows.size() == 1, "f42-skel-save: generation row survives save failure");
+        if (!rows.empty()) {
+            expect(rows[0].value("validation_ok", false),
+                   "f42-skel-save: in-memory apply stays distinct from persist");
+        }
+        auto traj = loadTraj(*memory, "traj-p-f42-save");
+        expect(traj.has_value(), "f42-skel-save: trajectory still loadable");
+        if (traj) {
+            expect(!Thoth::ExperienceSkeleton::skeletonExtractionAlreadyAttempted(
+                       traj->capture, "traj-p-f42-save"),
+                   "f42-skel-save: failed save leaves extract marker non-durable");
+        }
+        Thoth::RobustnessMockResponses::push(
+            "{\"reasoning_skeletons\":[{\"summary\":\"retry-save\","
+            "\"supporting_evidence\":[{\"type\":\"step_id\",\"id\":\"ok-1\"}],"
+            "\"uncertainty\":\"low\"}]}");
+        Plan completed = save_ctrl.get_current_plan();
+        expect(completed.status == PlanStatus::COMPLETED, "f42-skel-retry: first run completed");
+        expect(completed.graph_reinforced, "f42-skel-retry: completed plan is graph-reinforced");
+        expect(memory->getActivePlan("s3-f42-save").has_value(),
+               "f42-skel-retry: failed marker persist retained the active plan");
+        auto tools = std::make_shared<ToolRegistry>();
+        tools->registerTool(std::make_unique<StatusTool>("s3_ok", true));
+        auto planner = std::make_shared<ScriptPlanner>();
+        planner->plan = completed;
+        Thoth::ExecutiveController ctrl(planner, tools, nullptr, memory);
+        ctrl.set_config(&config);
+        ctrl.set_session_id("s3-f42-save");
+        ctrl.set_max_reflections(0);
+        ctrl.set_llm_interface(&llm);
+        memory->setActiveSessionId("s3-f42-save");
+        const auto retained = ctrl.get_resumable_plan();
+        expect(retained.has_value(), "f42-skel-retry: retained plan is resumable");
+        if (retained) {
+            expect(retained->plan_id == "p-f42-save", "f42-skel-retry: retained plan id matches");
+            expect(retained->status == PlanStatus::COMPLETED,
+                   "f42-skel-retry: retained plan is completed");
+            expect(retained->graph_reinforced,
+                   "f42-skel-retry: retained plan is graph-reinforced");
+            expect(!retained->episode_completed_published,
+                   "f42-skel-retry: retained plan lacks the durable marker");
+            ctrl.resume_from_plan(*retained);
+        }
+        expect(waitFor([&]() { return !ctrl.is_running(); }, 8), "f42-skel-retry: finished");
+        expect(!memory->getActivePlan("s3-f42-save").has_value(),
+               "f42-skel-retry: recovery publication deleted the active plan");
+        const auto retry_rows = skeletonRows("p-f42-save");
+        expect(retry_rows.size() == 2, "f42-skel-retry: recovery generate is a second row");
+        if (retry_rows.size() == 2) {
+            expect(retry_rows[0].value("generation_id", "") != retry_rows[1].value("generation_id", ""),
+                   "f42-skel-retry: retry uses a new generation_id");
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1076,6 +1339,7 @@ int main() {
     testEvidenceRefContractShapes();
     testShortEvidenceIdRegistryAndSanitize();
     testStructureEvidenceIdPersistenceBoundary();
+    testF42SkeletonTelemetry();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " Stage 3 skeleton assertion(s) failed\n";
