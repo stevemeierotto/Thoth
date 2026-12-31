@@ -1,6 +1,6 @@
-# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3 / F.5.1 / F.5.2)
+# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3 / F.5.1 / F.5.2 / F.5.3)
 
-**Status:** F.1 through F.4.3, F.5.1, and F.5.2 are committed locally 2026-12-30/31. F.4 is complete. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
+**Status:** F.1 through F.4.3, F.5.1, F.5.2, and F.5.3 are committed locally 2026-12-30/31. F.4 is complete. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
 **Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`, `external/basic_agent/include/lifecycle_assembly.h`, `external/basic_agent/src/lifecycle_assembly.cpp`  
 **Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`, `tests/mid_episode_assessment_tests.cpp`, `tests/in_plan_information_gap_recovery_tests.cpp`, `tests/egar_stage3_skeleton_tests.cpp`, `tests/egar_stage32_methodology_tests.cpp`, `tests/cm1_telemetry_tests.cpp`, `tests/lifecycle_assembly_tests.cpp` (F.4.3)  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F
@@ -241,8 +241,28 @@ Incomplete acquisition, count/content mismatches, and malformed or unresolved de
 
 Explicit computation omission is distinct from absent delivery records. A later LLM step that records `delivery=omitted` is a measured omission. A missing `included_computations` record stays unmeasured and is not treated as omission. Delivery is not semantic reliance or actual contribution; those remain unmeasured.
 
-Lifecycle F.5.2 fields come from the terminal attempt. Occurrence and omission counts are not summed across the chain. When assembly marks `successor_trajectory_missing` or `conflicting_predecessor_links`, lifecycle F.5.2 fields are withheld as unmeasured with the same lineage reason used for objective satisfaction. `mid_episode_assessment` and `information_gap_assessment` are not read.
+Lifecycle F.5.2 fields come from the terminal attempt. Occurrence and omission counts are not summed across the chain. When assembly marks `successor_trajectory_missing` or `conflicting_predecessor_links`, lifecycle F.5.2 fields are withheld as unmeasured with the same lineage reason used for objective satisfaction. `mid_episode_assessment` is not read. F.5.2 does not treat gap-recovery steps as delivery joins.
+
+## F.5.3 correction and recovery
+
+The projection now joins revision, `self_correct`, reflection/Slice C continuation, and information-gap recovery records into distinct correction observations:
+
+| Observation | Source |
+|---|---|
+| `correction_assessment` | Information-gap envelope, mechanical `reflection_observed`, `self_correct` `{valid, reason}`, assessment-guided continuation brief |
+| `correction_initiation` | Revision generation, `revisions_count`, gap-assess or `self_correct` calls, reflection trigger, successor continuation |
+| `correction_action_completion` | Accepted or keep-existing revision, recorded recovery step, completed `self_correct`, recorded successor attempt |
+| `substantive_change` | Comparable `plan_initial` versus plan/checkpoint snapshot step ids, executed step ids absent from `plan_initial`, or `recovery_added_new_content` |
+| `verified_problem_resolution` | Remains `unmeasured`; correction records do not establish verified resolution |
+
+Accepted revision alone does not establish substantive plan change. Keep-existing revision is action completion without substantive change. Empty trajectory `revisions[]` is not a usable revision history. `revisions_count` can increment on keep-existing revision and is initiation evidence only.
+
+A recorded recovery step is action completion. Retrieval success is measured only when the stored result records `success`, `error`, or `failed`. Recovery-step presence alone leaves retrieval success unmeasured. `self_correct` `{valid, reason}` is assessment and completed verification, not a later repair and not verified resolution.
+
+Attempt-level `outcome_changes` stay unmeasured because one attempt has no comparable before-and-after pair. `subsequent_outcomes` preserve later mechanical completion and Stage 2 satisfaction on that attempt. Lifecycle `correction_relationships` list each member attempt’s correction observations and pairwise predecessor/successor relationships. Outcome changes are reported only when both sides are comparable. Causality and effectiveness stay unmeasured. Correction counts are not aggregated, and the terminal attempt is not the only source.
+
+When assembly marks `successor_trajectory_missing` or `conflicting_predecessor_links`, predecessor correction observations are preserved on `correction_relationships` and the lineage reason is recorded. F.5.3 does not copy only the terminal attempt. Plan and checkpoint snapshots join existing attempts only; an unlinked plan is not an attempt. `decision_trace` is not an inspection source. `mid_episode_assessment` is not read.
 
 ## Out of scope
 
-F.1, F.2, F.3, F.4.1, F.4.2, F.4.3, F.5.1, and F.5.2 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. F.5.3, F.5.4, and incremental scoring remain unstarted.
+F.1, F.2, F.3, F.4.1, F.4.2, F.4.3, F.5.1, F.5.2, and F.5.3 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. F.5.4 and incremental scoring remain unstarted.

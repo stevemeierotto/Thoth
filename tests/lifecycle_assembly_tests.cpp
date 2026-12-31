@@ -304,6 +304,16 @@ void testSelection() {
                && life.contains("information_omission") && life.contains("operation_records")
                && life.contains("semantic_reliance") && life.contains("actual_contribution"),
            "select: inspection lifecycle carries F.5.2 fields");
+    expect(life.contains("correction_relationships")
+               && life["correction_relationships"].value("terminal_attempt_only", true) == false
+               && life["correction_relationships"].value("aggregate_correction_counts", true) == false
+               && life["correction_relationships"].contains("attempts")
+               && doc["attempts"][0].contains("correction_assessment")
+               && doc["attempts"][0].contains("correction_initiation")
+               && doc["attempts"][0].contains("correction_action_completion")
+               && doc["attempts"][0].contains("substantive_change")
+               && doc["attempts"][0].contains("verified_problem_resolution"),
+           "select: inspection lifecycle carries F.5.3 correction relationships");
     expect(doc["measurement_limitations"] == base["measurement_limitations"],
            "select: limitations unchanged");
     for (Json a : base["attempts"]) {
@@ -473,6 +483,12 @@ void testUnrecorded() {
                    && state(life["operation_records"]) == "unmeasured"
                    && state(life["retrieved_chunk_count"]) == "unmeasured",
                "unrecorded " + s + ": lifecycle judgments and totals withheld");
+        expect(life.contains("correction_relationships")
+                   && life["correction_relationships"].value("predecessor_observations_preserved",
+                                                             false)
+                   && life["correction_relationships"]["attempts"].size() >= 1
+                   && life["correction_relationships"]["attempts"][0]["plan_id"] == p,
+               "unrecorded " + s + ": predecessor correction observations preserved");
         const Json& a = r.document["attempts"][1];
         expect(a["record_origin"] == "unrecorded_successor" && a["joins"]["trajectory"] == false
                    && a["predecessor_plan_id"] == p

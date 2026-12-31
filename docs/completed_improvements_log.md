@@ -1,6 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (F.5.2 committed locally)
+Last updated: 2026-12-31 (F.5.3 committed locally)
+
+
+
+## 2026-12-31 — F.5.3 correction and recovery
+
+**Status:** Committed locally: engine `basic_agent` `caaf5d6` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, ranking, inference, or runtime-cognition change. F.5.4 intermediate reasoning and checkpoints follows.
+
+**Change:** The read-only lifecycle projection now joins revision, `self_correct`, reflection/Slice C continuation, and information-gap recovery records. Assessment, initiation, action completion, substantive change, and verified resolution stay distinct. Accepted revision does not establish substantive plan change. Recovery-step presence does not establish successful retrieval. Outcome changes require comparable before-and-after observations; otherwise subsequent outcomes stay separate. Predecessor and successor correction relationships are preserved without aggregate counts. When the successor trajectory is missing or predecessor links conflict, predecessor correction observations stay on the lifecycle record.
+
+**Verification:** Focused lifecycle tests passed. Debug build succeeded. Offline `ctest -L '^pr$' -LE live` passed 156/156. Live tests were not run.
+
+**Out of scope:** F.5.4 intermediate reasoning and checkpoints, incremental scoring, isolation repairs, and pushes.
 
 
 

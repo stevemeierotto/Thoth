@@ -288,6 +288,53 @@ nlohmann::json f51Capture(const std::string& plan_id,
     return capture;
 }
 
+nlohmann::json revisionCall(const std::string& plan_id,
+                            const std::string& generation_id,
+                            const std::string& disposition,
+                            bool kept_existing) {
+    nlohmann::json row = generationRow(plan_id, generation_id, "revision", true, 80);
+    row["attempt_disposition"] = disposition;
+    row["kept_existing_plan"] = kept_existing;
+    return row;
+}
+
+nlohmann::json recoveryRetrieval(const std::string& step_id, const nlohmann::json& result) {
+    return {
+        {"step_id", step_id},
+        {"type", static_cast<int>(StepType::RETRIEVAL)},
+        {"error", ""},
+        {"result", result},
+    };
+}
+
+nlohmann::json selfCorrectStep(bool valid, const std::string& reason) {
+    return {
+        {"step_id", "self-correct"},
+        {"type", static_cast<int>(StepType::TOOL)},
+        {"tool", "self_correct"},
+        {"error", ""},
+        {"result",
+         {{"status", "success"},
+          {"tool", "self_correct"},
+          {"data", {{"valid", valid}, {"reason", reason}}}}},
+    };
+}
+
+bool recordsContainKind(const nlohmann::json& layer, const std::string& kind) {
+    if (!layer.contains("records") || !layer["records"].is_array()) return false;
+    for (const auto& rec : layer["records"]) {
+        if (rec.value("kind", "") == kind) return true;
+    }
+    return false;
+}
+
+const nlohmann::json* firstRecord(const nlohmann::json& layer) {
+    if (!layer.contains("records") || !layer["records"].is_array() || layer["records"].empty()) {
+        return nullptr;
+    }
+    return &layer["records"][0];
+}
+
 } // namespace
 
 int main() {
@@ -2258,6 +2305,344 @@ int main() {
                        && life->at("semantic_reliance").value("reason", "")
                               == "successor_trajectory_missing",
                    "f52 withhold: missing successor withholds F.5.2 lifecycle fields");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f53-plain",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f53-plain"));
+        traj["revisions"] = nlohmann::json::array();
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f53-plain");
+        expect(attempt != nullptr, "f53 none: attempt present");
+        if (attempt) {
+            expect(attempt->at("correction_assessment").value("state", "") == kInapplicable
+                       && attempt->at("correction_initiation").value("state", "") == kInapplicable
+                       && attempt->at("correction_action_completion").value("state", "")
+                              == kInapplicable
+                       && attempt->at("substantive_change").value("state", "") == kInapplicable
+                       && attempt->at("correction_assessment").value("reason", "")
+                              == "no_correction_recorded",
+                   "f53 none: absent correction is inapplicable, not a failure");
+            expect(attempt->at("verified_problem_resolution").value("state", "") == kUnmeasured
+                       && attempt->at("verified_problem_resolution").value("reason", "")
+                              == "correction_does_not_establish_verified_resolution"
+                       && attempt->at("correction_causality").value("state", "") == kUnmeasured
+                       && attempt->at("correction_effectiveness").value("state", "")
+                              == kUnmeasured,
+                   "f53 none: verified resolution, causality, and effectiveness stay unmeasured");
+            expect(attempt->value("revisions_array_usable", true) == false,
+                   "f53 none: empty revisions[] is not a usable revision history");
+            expect(attempt->at("outcome_changes").value("state", "") == kUnmeasured
+                       && attempt->at("outcome_changes").value("reason", "")
+                              == "no_comparable_before_after_on_attempt"
+                       && attempt->at("subsequent_outcomes").value("state", "") == kMeasured
+                       && !attempt->at("subsequent_outcomes")["records"].empty(),
+                   "f53 none: subsequent outcomes stay separate from comparable changes");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f53-rev",
+                                             static_cast<int>(PlanStatus::FAILED), 0.0,
+                                             completeCapture("plan-f53-rev"));
+        traj["revisions"] = nlohmann::json::array({nlohmann::json::object()});
+        sources.trajectories.push_back(traj);
+        sources.generation_calls.push_back(
+            revisionCall("plan-f53-rev", "gen-rev", "accepted", false));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f53-rev");
+        expect(attempt != nullptr, "f53 accepted revision: attempt present");
+        if (attempt) {
+            expect(attempt->value("revisions_array_usable", false) == true,
+                   "f53 accepted revision: non-empty revisions[] is usable as a history flag");
+            expect(attempt->at("correction_initiation").value("state", "") == kMeasured
+                       && recordsContainKind(attempt->at("correction_initiation"), "plan_revision"),
+                   "f53 accepted revision: revision generation is initiation");
+            const auto* done = firstRecord(attempt->at("correction_action_completion"));
+            expect(attempt->at("correction_action_completion").value("state", "") == kMeasured
+                       && done && done->value("action_completed", false)
+                       && done->value("substantive_change_established", true) == false,
+                   "f53 accepted revision: accepted revision is action completion only");
+            expect(attempt->at("substantive_change").value("state", "") == kUnmeasured
+                       && firstRecord(attempt->at("substantive_change"))
+                       && firstRecord(attempt->at("substantive_change"))->value("reason", "")
+                              == "accepted_revision_is_not_substantive_change",
+                   "f53 accepted revision: accepted revision does not establish substantive change");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f53-keep",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f53-keep"));
+        sources.trajectories.push_back(traj);
+        sources.generation_calls.push_back(
+            revisionCall("plan-f53-keep", "gen-keep", "kept_existing", true));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f53-keep");
+        expect(attempt != nullptr, "f53 kept existing: attempt present");
+        if (attempt) {
+            expect(attempt->at("correction_initiation").value("state", "") == kMeasured
+                       && attempt->at("correction_action_completion").value("state", "")
+                              == kMeasured
+                       && attempt->at("substantive_change").value("state", "") == kUnmeasured
+                       && firstRecord(attempt->at("substantive_change"))
+                       && firstRecord(attempt->at("substantive_change"))->value("reason", "")
+                              == "accepted_revision_is_not_substantive_change",
+                   "f53 kept existing: keep-existing completion is not substantive change");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f53-changed",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f53-changed"));
+        traj["plan_initial"]["steps"] = nlohmann::json::array(
+            {{{"step_id", "retrieve-context"}}, {{"step_id", "synthesize"}}});
+        sources.trajectories.push_back(traj);
+        sources.generation_calls.push_back(
+            revisionCall("plan-f53-changed", "gen-changed", "accepted", false));
+        sources.plan_snapshots.push_back(
+            {{"plan_id", "plan-f53-changed"},
+             {"steps",
+              nlohmann::json::array({{{"step_id", "retrieve-context"}},
+                                     {{"step_id", "igap-ret-1"}},
+                                     {{"step_id", "synthesize"}}})}});
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f53-changed");
+        expect(attempt != nullptr, "f53 snapshot change: attempt present");
+        if (attempt) {
+            const auto* rec = firstRecord(attempt->at("substantive_change"));
+            expect(attempt->at("substantive_change").value("state", "") == kMeasured && rec
+                       && rec->value("changed", false) == true
+                       && rec->value("source", "") == "plan_initial_vs_plan_snapshot",
+                   "f53 snapshot change: comparable plan snapshots establish substantive change");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f53-same",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f53-same"));
+        traj["plan_initial"]["steps"] = nlohmann::json::array(
+            {{{"step_id", "retrieve-context"}}, {{"step_id", "synthesize"}}});
+        sources.trajectories.push_back(traj);
+        sources.generation_calls.push_back(
+            revisionCall("plan-f53-same", "gen-same", "accepted", false));
+        sources.checkpoint_snapshots.push_back(
+            {{"plan_id", "plan-f53-same"},
+             {"steps",
+              nlohmann::json::array(
+                  {{{"step_id", "retrieve-context"}}, {{"step_id", "synthesize"}}})}});
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f53-same");
+        expect(attempt != nullptr, "f53 snapshot same: attempt present");
+        if (attempt) {
+            const auto* rec = firstRecord(attempt->at("substantive_change"));
+            expect(attempt->at("substantive_change").value("state", "") == kMeasured && rec
+                       && rec->value("changed", true) == false
+                       && rec->value("reason", "") == "accepted_revision_is_not_substantive_change",
+                   "f53 snapshot same: identical snapshots measure no substantive change");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f53-recover",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f53-recover"));
+        traj["capture"]["information_gap_assessment"] = {
+            {"attempts", 1},
+            {"considered_step_ids", nlohmann::json::array({"synthesize"})},
+            {"records",
+             nlohmann::json::array({{{"after_step_id", "synthesize"},
+                                     {"status", "gap"},
+                                     {"goal_accomplished", "no"},
+                                     {"unresolved", "need more evidence"}}})},
+        };
+        traj["steps"].push_back(recoveryRetrieval("igap-ret-1", {{"retrieved_chunk_count", 1}}));
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f53-recover");
+        expect(attempt != nullptr, "f53 recovery presence: attempt present");
+        if (attempt) {
+            expect(attempt->at("correction_assessment").value("state", "") == kMeasured
+                       && recordsContainKind(attempt->at("correction_assessment"),
+                                             "information_gap_assessment"),
+                   "f53 recovery presence: gap envelope is assessment");
+            const auto* done = firstRecord(attempt->at("correction_action_completion"));
+            expect(attempt->at("correction_action_completion").value("state", "") == kMeasured
+                       && done && done->value("step_recorded", false)
+                       && done->at("retrieval_success").value("state", "") == kUnmeasured
+                       && done->at("retrieval_success").value("reason", "")
+                              == "recovery_step_presence_is_not_retrieval_success",
+                   "f53 recovery presence: recovery-step presence is not retrieval success");
+            expect(attempt->at("substantive_change").value("state", "") == kUnmeasured
+                       && firstRecord(attempt->at("substantive_change"))
+                       && firstRecord(attempt->at("substantive_change"))->value("reason", "")
+                              == "recovery_step_presence_is_not_substantive_change",
+                   "f53 recovery presence: recovery-step presence is not substantive change");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f53-recover-ok",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f53-recover-ok"));
+        traj["capture"]["information_gap_assessment"] = {
+            {"attempts", 1},
+            {"recovery_added_new_content", true},
+            {"records", nlohmann::json::array()},
+        };
+        traj["steps"].push_back(
+            recoveryRetrieval("igap-ret-1", {{"status", "success"}, {"retrieved_chunk_count", 2}}));
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f53-recover-ok");
+        expect(attempt != nullptr, "f53 recovery success: attempt present");
+        if (attempt) {
+            const auto* done = firstRecord(attempt->at("correction_action_completion"));
+            expect(done && done->at("retrieval_success").value("state", "") == kMeasured
+                       && done->at("retrieval_success").value("value", false) == true,
+                   "f53 recovery success: recorded retrieval status establishes success");
+            expect(attempt->at("substantive_change").value("state", "") == kMeasured
+                       && firstRecord(attempt->at("substantive_change"))
+                       && firstRecord(attempt->at("substantive_change"))
+                              ->value("changed", false) == true,
+                   "f53 recovery success: recovery_added_new_content is substantive change evidence");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f53-self",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f53-self"));
+        traj["steps"].push_back(selfCorrectStep(false, "missing citation"));
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f53-self");
+        expect(attempt != nullptr, "f53 self_correct: attempt present");
+        if (attempt) {
+            expect(attempt->at("correction_assessment").value("state", "") == kMeasured
+                       && recordsContainKind(attempt->at("correction_assessment"), "self_correct")
+                       && attempt->at("correction_initiation").value("state", "") == kMeasured
+                       && attempt->at("correction_action_completion").value("state", "")
+                              == kMeasured,
+                   "f53 self_correct: verification is assessment and completed action");
+            expect(attempt->at("verified_problem_resolution").value("state", "") == kUnmeasured,
+                   "f53 self_correct: completed verification is not verified resolution");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json pred = makeTrajectory("plan-f53-life-root",
+                                             static_cast<int>(PlanStatus::FAILED), 0.0,
+                                             completeCapture("plan-f53-life-root"));
+        pred["plan_initial"]["steps"] =
+            nlohmann::json::array({{{"step_id", "retrieve-context"}}, {{"step_id", "synthesize"}}});
+        nlohmann::json succ = makeTrajectory(
+            "plan-f53-life-succ", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+            completeCapture("plan-f53-life-succ", "plan-f53-life-root"));
+        succ["capture"]["evaluation"]["goal_satisfaction"] = axis("unevaluated", "unknown");
+        sources.trajectories.push_back(pred);
+        sources.trajectories.push_back(succ);
+        sources.generation_calls.push_back(
+            revisionCall("plan-f53-life-root", "gen-life-rev", "accepted", false));
+        const auto projection = project(sources);
+        const auto* root = findAttempt(projection, "plan-f53-life-root");
+        const auto* succ_attempt = findAttempt(projection, "plan-f53-life-succ");
+        const auto* life = findLifecycle(projection, "plan-f53-life-root");
+        expect(root && succ_attempt && life, "f53 lifecycle: chain present");
+        if (root && succ_attempt && life) {
+            const auto& correction = life->at("correction_relationships");
+            expect(correction.value("terminal_attempt_only", true) == false
+                       && correction.value("aggregate_correction_counts", true) == false
+                       && correction["attempts"].size() == 2
+                       && correction["attempts"][0]["plan_id"] == "plan-f53-life-root"
+                       && correction["attempts"][1]["plan_id"] == "plan-f53-life-succ",
+                   "f53 lifecycle: correction relationships keep predecessor and successor attempts");
+            expect(root->at("correction_initiation").value("state", "") == kMeasured
+                       && succ_attempt->at("correction_initiation").value("state", "") == kMeasured
+                       && recordsContainKind(succ_attempt->at("correction_initiation"),
+                                             "successor_continuation"),
+                   "f53 lifecycle: predecessor revision and successor continuation stay on attempts");
+            expect(!correction["relationships"].empty()
+                       && correction["relationships"][0]["predecessor_plan_id"]
+                              == "plan-f53-life-root"
+                       && correction["relationships"][0]["successor_plan_id"] == "plan-f53-life-succ"
+                       && correction["relationships"][0].value("mechanical_comparable", false)
+                       && correction["relationships"][0].value("satisfaction_comparable", true)
+                              == false,
+                   "f53 lifecycle: pairwise relation reports comparable mechanical change only");
+            bool saw_mechanical_change = false;
+            bool saw_satisfaction_change = false;
+            for (const auto& change : correction["outcome_changes"]) {
+                if (change.value("axis", "") == "execution_success"
+                    && change.value("before", true) == false && change.value("after", false) == true
+                    && change.value("changed", false)) {
+                    saw_mechanical_change = true;
+                }
+                if (change.value("axis", "") == "goal_satisfaction") saw_satisfaction_change = true;
+            }
+            expect(saw_mechanical_change && !saw_satisfaction_change,
+                   "f53 lifecycle: outcome changes require comparable before-and-after observations");
+            bool pred_subsequent = false;
+            bool succ_subsequent = false;
+            for (const auto& row : correction["subsequent_outcomes"]) {
+                if (row.value("plan_id", "") == "plan-f53-life-root") pred_subsequent = true;
+                if (row.value("plan_id", "") == "plan-f53-life-succ") succ_subsequent = true;
+            }
+            expect(pred_subsequent && succ_subsequent,
+                   "f53 lifecycle: subsequent outcomes are preserved per attempt");
+            expect(life->at("information_delivery") == succ_attempt->at("information_delivery"),
+                   "f53 lifecycle: F.5.2 still copies the terminal attempt");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.assembly_fields = true;
+        nlohmann::json pred = makeTrajectory("plan-f53-gap-root",
+                                             static_cast<int>(PlanStatus::FAILED), 0.0,
+                                             completeCapture("plan-f53-gap-root"));
+        sources.trajectories.push_back(pred);
+        sources.generation_calls.push_back(
+            revisionCall("plan-f53-gap-root", "gen-gap-rev", "accepted", false));
+        Thoth::LifecycleObservation::UnrecordedSuccessor successor;
+        successor.plan_id = "plan-f53-gap-succ";
+        successor.links.push_back({"plan-f53-gap-root", "traj-plan-f53-gap-root", "plans"});
+        sources.unrecorded_successors.push_back(successor);
+        const auto projection = project(sources);
+        const auto* life = findLifecycle(projection, "plan-f53-gap-root");
+        expect(life != nullptr, "f53 withhold: lifecycle present");
+        if (life) {
+            const auto& correction = life->at("correction_relationships");
+            expect(life->at("verified_satisfaction").value("reason", "")
+                           == "successor_trajectory_missing"
+                       && correction.value("predecessor_observations_preserved", false)
+                       && correction.value("reason", "") == "successor_trajectory_missing"
+                       && correction["attempts"].size() >= 1
+                       && correction["attempts"][0]["plan_id"] == "plan-f53-gap-root"
+                       && correction["attempts"][0]["correction_initiation"].value("state", "")
+                              == kMeasured,
+                   "f53 withhold: predecessor correction observations stay when successor is missing");
+            bool mechanical_change = false;
+            for (const auto& change : correction["outcome_changes"]) {
+                if (change.value("axis", "") == "execution_success") mechanical_change = true;
+            }
+            expect(!mechanical_change,
+                   "f53 withhold: missing successor leaves no comparable mechanical change");
         }
     }
 
