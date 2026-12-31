@@ -1,6 +1,6 @@
-# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3 / F.5.1 / F.5.2 / F.5.3)
+# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3 / F.5.1 / F.5.2 / F.5.3 / F.5.4)
 
-**Status:** F.1 through F.4.3, F.5.1, F.5.2, and F.5.3 are committed locally 2026-12-30/31. F.4 is complete. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
+**Status:** F.1 through F.5.4 are committed locally 2026-12-30/31. F measurement is complete. Incremental scoring remains pending. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
 **Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`, `external/basic_agent/include/lifecycle_assembly.h`, `external/basic_agent/src/lifecycle_assembly.cpp`  
 **Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`, `tests/mid_episode_assessment_tests.cpp`, `tests/in_plan_information_gap_recovery_tests.cpp`, `tests/egar_stage3_skeleton_tests.cpp`, `tests/egar_stage32_methodology_tests.cpp`, `tests/cm1_telemetry_tests.cpp`, `tests/lifecycle_assembly_tests.cpp` (F.4.3)  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F
@@ -263,6 +263,33 @@ Attempt-level `outcome_changes` stay unmeasured because one attempt has no compa
 
 When assembly marks `successor_trajectory_missing` or `conflicting_predecessor_links`, predecessor correction observations are preserved on `correction_relationships` and the lineage reason is recorded. F.5.3 does not copy only the terminal attempt. Plan and checkpoint snapshots join existing attempts only; an unlinked plan is not an attempt. `decision_trace` is not an inspection source. `mid_episode_assessment` is not read.
 
+## F.5.4 intermediate reasoning and checkpoints
+
+The projection now joins stored LLM conclusions, intermediate-conclusion delivery records, mid-episode assessments, and extraction records into distinct reasoning observations:
+
+| Observation | Source |
+|---|---|
+| `generated_reasoning` | Stored LLM `data.response`, `conclusion_kind`, generation id, finish reason, and `synthesis_output_incomplete` |
+| `intermediate_conclusion_delivery` | Later LLM `included_intermediate_conclusions`, overall delivery, and truncation flags |
+| `intermediate_conclusion_omission` | Explicit `delivery=omitted` records on those later LLM steps |
+| `checkpoint_assessment` | Durable `mid_episode_assessment` records and latest `mid_episode_assess` generation outcome |
+| `checkpoint_delivery` | Remains unmeasured when a later LLM step exists, because brief delivery is not recorded on LLM results |
+| `model_assessed_progress` | Accepted checkpoint records, scoped to in-episode reasoning only |
+| `verified_reasoning_correctness` | Remains `unmeasured`; model-generated or provisional records are not verified correctness |
+| `extraction_status` | Existing F.1 skeleton and methodology joins, plus copied `verified` when the record stores a boolean |
+
+`generated_reasoning` records model-generated conclusions. It is not proof of meaningful or correct reasoning. Response text is hashed and counted; the recorded conclusion does not copy the response body into the observation.
+
+Incomplete-output qualifications stay on the recorded conclusion. An explicit boolean `synthesis_output_incomplete` flag measures completeness. A `true` flag leaves the conclusion incomplete. A `false` flag can measure a complete recorded conclusion when finish reason is not `length`. Missing or null flags leave conclusion completeness unmeasured. `finish_reason=length` still records an incomplete conclusion.
+
+Intermediate-conclusion delivery uses `step_id` and `content_sha256` against a prior recorded conclusion. Delivery classifications, source identity, and recorded `source_chars` / `delivered_chars` are checked for consistency. Full delivery requires equal positive character counts. Partial delivery is truncated delivery, not omission. Explicit omitted delivery is a measured omission. Missing provenance stays unmeasured and is not treated as omission. Conflicting classifications, unresolved source identity, hash mismatches, or character-count disagreement are preserved without an authoritative delivery measurement. Omission totals stay unmeasured in those cases.
+
+Checkpoint assessment is distinct from Stage 2 satisfaction. Accepted mid-episode records can measure in-episode model-assessed progress. Generation success without a durable accepted record is not durable checkpoint acceptance. When a later LLM step follows an accepted checkpoint, checkpoint delivery stays unmeasured with reason `checkpoint_delivery_not_recorded`. F.5.1 still does not read mid-episode assessment as Stage 2 progress. F.5.3 recovery observations are not duplicated.
+
+Extraction status copies F.1 skeleton and methodology status. A stored boolean `verified` is copied when present. Provisional or model-generated extraction is not verified correctness. Extraction research remains closed.
+
+Lifecycle `intermediate_reasoning_observations` list each member attempt. Counts are not aggregated, and the terminal attempt is not the only source. When assembly marks `successor_trajectory_missing` or `conflicting_predecessor_links`, predecessor reasoning observations are preserved and the lineage reason is recorded.
+
 ## Out of scope
 
-F.1, F.2, F.3, F.4.1, F.4.2, F.4.3, F.5.1, F.5.2, and F.5.3 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. F.5.4 and incremental scoring remain unstarted.
+F.1, F.2, F.3, F.4.1, F.4.2, F.4.3, F.5.1, F.5.2, F.5.3, and F.5.4 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. F measurement is complete. Incremental scoring remains pending. Extraction research remains closed.

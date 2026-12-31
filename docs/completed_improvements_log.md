@@ -1,6 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (F.5.3 committed locally)
+Last updated: 2026-12-31 (F.5.4 committed locally; F measurement complete)
+
+
+
+## 2026-12-31 — F.5.4 intermediate reasoning and checkpoints
+
+**Status:** Committed locally: engine `basic_agent` `aacb037` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, ranking, inference, or runtime-cognition change. F measurement is complete. Incremental scoring remains pending.
+
+**Change:** The read-only lifecycle projection now joins recorded model-generated conclusions, intermediate-conclusion delivery, checkpoint assessments, and extraction status. `generated_reasoning` records model-generated conclusions; it is not proof of meaningful or correct reasoning. Incomplete-output qualifications stay on the recorded conclusion. An explicit boolean `synthesis_output_incomplete` flag measures completeness. Missing or null flags leave conclusion completeness unmeasured. Intermediate-conclusion delivery classifications, source identity, and recorded character counts are checked for consistency. Conflicting records are preserved without authoritative delivery measurements. Checkpoint assessment is distinct from Stage 2 satisfaction. Later LLM results do not record checkpoint-brief delivery. Extraction status is copied without grading extraction. Verified reasoning correctness stays unmeasured. Predecessor reasoning observations are preserved without aggregate counts. F.5.3 recovery observations are not duplicated.
+
+**Verification:** Focused lifecycle tests passed, including true, false, missing, and null incomplete-output coverage. Debug build succeeded. Offline `ctest -L '^pr$' -LE live` passed 156/156. Live tests were not run.
+
+**Out of scope:** Incremental scoring, extraction research, isolation repairs, and pushes.
 
 
 

@@ -320,6 +320,44 @@ nlohmann::json selfCorrectStep(bool valid, const std::string& reason) {
     };
 }
 
+nlohmann::json llmConclusionStep(const std::string& step_id,
+                                const std::string& response,
+                                bool incomplete = false,
+                                const std::string& finish = "stop") {
+    return {
+        {"step_id", step_id},
+        {"type", static_cast<int>(StepType::LLM)},
+        {"error", ""},
+        {"result",
+         {{"status", "success"},
+          {"conclusion_kind", "model_generated"},
+          {"generation_id", "gen-" + step_id},
+          {"finish_reason", finish},
+          {"synthesis_output_incomplete", incomplete},
+          {"included_evidence", nlohmann::json::array()},
+          {"synthesis_context_truncated", false},
+          {"included_intermediate_conclusions", nlohmann::json::array()},
+          {"intermediate_conclusions_delivery", "none"},
+          {"intermediate_conclusions_truncated", false},
+          {"data", {{"response", response}}}}},
+    };
+}
+
+nlohmann::json conclusionRef(const std::string& step_id,
+                             const std::string& response,
+                             const std::string& delivery,
+                             int source_chars,
+                             int delivered_chars) {
+    return {
+        {"type", "prior_llm_step"},
+        {"step_id", step_id},
+        {"content_sha256", Thoth::sha256Hex(response)},
+        {"delivery", delivery},
+        {"source_chars", source_chars},
+        {"delivered_chars", delivered_chars},
+    };
+}
+
 bool recordsContainKind(const nlohmann::json& layer, const std::string& kind) {
     if (!layer.contains("records") || !layer["records"].is_array()) return false;
     for (const auto& rec : layer["records"]) {
@@ -2643,6 +2681,491 @@ int main() {
             }
             expect(!mechanical_change,
                    "f53 withhold: missing successor leaves no comparable mechanical change");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f54-generated",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-generated"));
+        traj["steps"] = nlohmann::json::array(
+            {llmConclusionStep("reason-1", "provisional conclusion")});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-generated");
+        expect(attempt != nullptr, "f54 generated: attempt present");
+        if (attempt) {
+            const auto& generated = attempt->at("generated_reasoning");
+            expect(generated.value("recorded_model_generated_conclusions", false)
+                       && generated.value("meaningful_or_correct_reasoning", true) == false
+                       && generated["records"][0].value("response_recorded", false)
+                       && generated["records"][0].value("conclusion_kind", "") == "model_generated"
+                       && generated["records"][0].value("content_sha256", "")
+                              == Thoth::sha256Hex("provisional conclusion")
+                       && !generated["records"][0].contains("response"),
+                   "f54 generated: recorded model-generated conclusion is not meaningful or correct reasoning");
+            expect(attempt->at("verified_reasoning_correctness").value("state", "") == kUnmeasured
+                       && attempt->at("verified_reasoning_correctness").value("reason", "")
+                              == "model_generated_or_provisional_is_not_verified",
+                   "f54 generated: verified correctness stays unmeasured");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f54-incomplete",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-incomplete"));
+        traj["steps"] = nlohmann::json::array(
+            {llmConclusionStep("reason-cut", "truncated output", true, "length")});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-incomplete");
+        expect(attempt != nullptr, "f54 incomplete: attempt present");
+        if (attempt) {
+            const auto& rec = attempt->at("generated_reasoning")["records"][0];
+            expect(rec.value("response_recorded", false)
+                       && rec.value("incomplete_output", false) == true
+                       && rec.value("complete_conclusion", true) == false
+                       && rec.at("synthesis_output_incomplete").value("value", false) == true
+                       && rec.value("finish_reason", "") == "length",
+                   "f54 incomplete: incomplete-output qualifications stay on the recorded conclusion");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f54-true-flag",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-true-flag"));
+        traj["steps"] = nlohmann::json::array(
+            {llmConclusionStep("reason-cut-flag", "incomplete flag output", true, "stop")});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-true-flag");
+        expect(attempt != nullptr, "f54 incomplete true: attempt present");
+        if (attempt) {
+            const auto& rec = attempt->at("generated_reasoning")["records"][0];
+            expect(rec.contains("incomplete_output") && rec["incomplete_output"].is_boolean()
+                       && rec["incomplete_output"].get<bool>() == true
+                       && rec.contains("complete_conclusion")
+                       && rec["complete_conclusion"].is_boolean()
+                       && rec["complete_conclusion"].get<bool>() == false
+                       && rec.at("synthesis_output_incomplete").value("value", false) == true,
+                   "f54 incomplete true: explicit true flag leaves the recorded conclusion incomplete");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f54-complete-flag",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-complete-flag"));
+        traj["steps"] = nlohmann::json::array(
+            {llmConclusionStep("reason-full", "complete output", false, "stop")});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-complete-flag");
+        expect(attempt != nullptr, "f54 incomplete false: attempt present");
+        if (attempt) {
+            const auto& rec = attempt->at("generated_reasoning")["records"][0];
+            expect(rec.contains("incomplete_output") && rec["incomplete_output"].is_boolean()
+                       && rec["incomplete_output"].get<bool>() == false
+                       && rec.contains("complete_conclusion")
+                       && rec["complete_conclusion"].is_boolean()
+                       && rec["complete_conclusion"].get<bool>() == true
+                       && rec.at("synthesis_output_incomplete").value("value", true) == false,
+                   "f54 incomplete false: explicit false flag measures a complete recorded conclusion");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json step = llmConclusionStep("reason-missing", "missing flag output");
+        step["result"].erase("synthesis_output_incomplete");
+        nlohmann::json traj = makeTrajectory("plan-f54-missing-flag",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-missing-flag"));
+        traj["steps"] = nlohmann::json::array({step});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-missing-flag");
+        expect(attempt != nullptr, "f54 incomplete missing: attempt present");
+        if (attempt) {
+            const auto& rec = attempt->at("generated_reasoning")["records"][0];
+            expect(rec.at("incomplete_output").value("state", "") == kUnmeasured
+                       && rec.at("incomplete_output").value("reason", "")
+                              == "synthesis_output_incomplete_absent"
+                       && rec.at("complete_conclusion").value("state", "") == kUnmeasured
+                       && rec.at("complete_conclusion").value("reason", "")
+                              == "incomplete_output_unmeasured"
+                       && rec.at("synthesis_output_incomplete").value("state", "") == kUnmeasured,
+                   "f54 incomplete missing: missing flag leaves conclusion completeness unmeasured");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json step = llmConclusionStep("reason-null", "null flag output");
+        step["result"]["synthesis_output_incomplete"] = nullptr;
+        nlohmann::json traj = makeTrajectory("plan-f54-null-flag",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-null-flag"));
+        traj["steps"] = nlohmann::json::array({step});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-null-flag");
+        expect(attempt != nullptr, "f54 incomplete null: attempt present");
+        if (attempt) {
+            const auto& rec = attempt->at("generated_reasoning")["records"][0];
+            expect(rec.at("incomplete_output").value("state", "") == kUnmeasured
+                       && rec.at("incomplete_output").value("reason", "")
+                              == "synthesis_output_incomplete_null"
+                       && rec.at("complete_conclusion").value("state", "") == kUnmeasured
+                       && rec.at("complete_conclusion").value("reason", "")
+                              == "incomplete_output_unmeasured"
+                       && rec.at("synthesis_output_incomplete").value("state", "") == kUnmeasured,
+                   "f54 incomplete null: null flag leaves conclusion completeness unmeasured");
+        }
+    }
+
+    {
+        Sources sources;
+        const std::string first = "first conclusion";
+        nlohmann::json first_step = llmConclusionStep("llm-1", first);
+        nlohmann::json second = llmConclusionStep("llm-2", "second conclusion");
+        second["result"]["included_intermediate_conclusions"] = nlohmann::json::array(
+            {conclusionRef("llm-1", first, "full", static_cast<int>(first.size()),
+                           static_cast<int>(first.size()))});
+        second["result"]["intermediate_conclusions_delivery"] = "full";
+        second["result"]["intermediate_conclusions_truncated"] = false;
+        nlohmann::json traj = makeTrajectory("plan-f54-deliver",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-deliver"));
+        traj["steps"] = nlohmann::json::array({first_step, second});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-deliver");
+        expect(attempt != nullptr, "f54 deliver: attempt present");
+        if (attempt) {
+            const auto& consumer = attempt->at("intermediate_conclusion_delivery")["records"][1];
+            expect(consumer.value("state", "") == kMeasured
+                       && consumer.value("authoritative_delivery", false)
+                       && consumer["included_intermediate_conclusions"][0].value("resolved", false)
+                       && consumer["included_intermediate_conclusions"][0].value(
+                              "recorded_delivery", "")
+                              == "full"
+                       && attempt->at("intermediate_conclusion_omission").value("complete_total",
+                                                                                false)
+                       && attempt->at("intermediate_conclusion_omission")
+                                  .at("omitted_count")
+                                  .value("value", -1)
+                              == 0,
+                   "f54 deliver: consistent full delivery is measured and not omitted");
+        }
+    }
+
+    {
+        Sources sources;
+        const std::string first = "partial source text";
+        nlohmann::json first_step = llmConclusionStep("llm-1", first);
+        nlohmann::json second = llmConclusionStep("llm-2", "later");
+        second["result"]["included_intermediate_conclusions"] = nlohmann::json::array(
+            {conclusionRef("llm-1", first, "partial", static_cast<int>(first.size()), 7)});
+        second["result"]["intermediate_conclusions_delivery"] = "partial";
+        second["result"]["intermediate_conclusions_truncated"] = true;
+        nlohmann::json traj = makeTrajectory("plan-f54-partial",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-partial"));
+        traj["steps"] = nlohmann::json::array({first_step, second});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-partial");
+        expect(attempt != nullptr, "f54 partial: attempt present");
+        if (attempt) {
+            expect(attempt->at("intermediate_conclusion_delivery")["records"][1]
+                           .at("included_intermediate_conclusions")[0]
+                           .value("recorded_delivery", "")
+                       == "partial"
+                       && attempt->at("intermediate_conclusion_omission")
+                                  .at("omitted_count")
+                                  .value("value", -1)
+                              == 0,
+                   "f54 partial: partial delivery is truncated delivery, not omission");
+        }
+    }
+
+    {
+        Sources sources;
+        const std::string first = "omitted conclusion";
+        nlohmann::json first_step = llmConclusionStep("llm-1", first);
+        nlohmann::json second = llmConclusionStep("llm-2", "later");
+        second["result"]["included_intermediate_conclusions"] = nlohmann::json::array(
+            {conclusionRef("llm-1", first, "omitted", static_cast<int>(first.size()), 0)});
+        second["result"]["intermediate_conclusions_delivery"] = "omitted";
+        second["result"]["intermediate_conclusions_truncated"] = false;
+        nlohmann::json traj = makeTrajectory("plan-f54-omit",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-omit"));
+        traj["steps"] = nlohmann::json::array({first_step, second});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-omit");
+        expect(attempt != nullptr, "f54 omit: attempt present");
+        if (attempt) {
+            expect(attempt->at("intermediate_conclusion_omission").value("state", "") == kMeasured
+                       && attempt->at("intermediate_conclusion_omission")
+                                  .at("omitted_count")
+                                  .value("value", 0)
+                              == 1,
+                   "f54 omit: explicit omitted delivery is a measured omission");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f54-missing-del",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-missing-del"));
+        auto only = llmConclusionStep("llm-1", "only");
+        only["result"].erase("included_intermediate_conclusions");
+        only["result"].erase("intermediate_conclusions_delivery");
+        only["result"].erase("intermediate_conclusions_truncated");
+        traj["steps"] = nlohmann::json::array({only});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-missing-del");
+        expect(attempt != nullptr, "f54 missing delivery: attempt present");
+        if (attempt) {
+            expect(attempt->at("intermediate_conclusion_delivery")["records"][0].value("reason", "")
+                           == "intermediate_conclusion_delivery_absent"
+                       && attempt->at("intermediate_conclusion_omission").value("state", "")
+                              == kUnmeasured
+                       && attempt->at("intermediate_conclusion_omission").value("complete_total",
+                                                                                true)
+                              == false,
+                   "f54 missing delivery: absent provenance is unmeasured, not omission");
+        }
+    }
+
+    {
+        Sources sources;
+        const std::string first = "conflict source";
+        nlohmann::json first_step = llmConclusionStep("llm-1", first);
+        nlohmann::json second = llmConclusionStep("llm-2", "later");
+        auto bad = conclusionRef("llm-1", first, "full", static_cast<int>(first.size()), 3);
+        second["result"]["included_intermediate_conclusions"] = nlohmann::json::array({bad});
+        second["result"]["intermediate_conclusions_delivery"] = "full";
+        second["result"]["intermediate_conclusions_truncated"] = false;
+        nlohmann::json traj = makeTrajectory("plan-f54-conflict",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-conflict"));
+        traj["steps"] = nlohmann::json::array({first_step, second});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-conflict");
+        expect(attempt != nullptr, "f54 conflict: attempt present");
+        if (attempt) {
+            const auto& ref = attempt->at("intermediate_conclusion_delivery")["records"][1]
+                                  .at("included_intermediate_conclusions")[0];
+            expect(ref.value("recorded_delivery", "") == "full"
+                       && ref.value("delivered_chars", 0) == 3
+                       && ref.value("conflict", false)
+                       && ref.value("reason", "") == "delivery_character_count_conflict"
+                       && attempt->at("intermediate_conclusion_delivery")["records"][1].value(
+                              "authoritative_delivery", true)
+                              == false
+                       && attempt->at("intermediate_conclusion_omission").value("complete_total",
+                                                                                true)
+                              == false,
+                   "f54 conflict: classification and character-count disagreement is preserved without authoritative delivery");
+        }
+    }
+
+    {
+        Sources sources;
+        const std::string first = "identity source";
+        nlohmann::json first_step = llmConclusionStep("llm-1", first);
+        nlohmann::json second = llmConclusionStep("llm-2", "later");
+        auto bad = conclusionRef("missing-source", first, "full", static_cast<int>(first.size()),
+                                 static_cast<int>(first.size()));
+        second["result"]["included_intermediate_conclusions"] = nlohmann::json::array({bad});
+        second["result"]["intermediate_conclusions_delivery"] = "full";
+        second["result"]["intermediate_conclusions_truncated"] = false;
+        nlohmann::json traj = makeTrajectory("plan-f54-identity",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-identity"));
+        traj["steps"] = nlohmann::json::array({first_step, second});
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-identity");
+        expect(attempt != nullptr, "f54 identity: attempt present");
+        if (attempt) {
+            const auto& ref = attempt->at("intermediate_conclusion_delivery")["records"][1]
+                                  .at("included_intermediate_conclusions")[0];
+            expect(ref.value("step_id", "") == "missing-source"
+                       && ref.value("reason", "") == "unresolved_source_identity"
+                       && ref.value("conflict", false)
+                       && attempt->at("intermediate_conclusion_delivery").value(
+                              "authoritative_delivery", true)
+                              == false,
+                   "f54 identity: unresolved source identity is preserved without authoritative delivery");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = completeCapture("plan-f54-check");
+        capture["mid_episode_assessment"] = {
+            {"schema_version", 1},
+            {"scope", "in_episode_reasoning_checkpoint_only"},
+            {"attempts", 1},
+            {"records",
+             nlohmann::json::array({{{"status", "accepted"},
+                                     {"after_step_id", "llm-1"},
+                                     {"evidence_key", "mid_episode_assess:traj:llm-1:1"},
+                                     {"discovered", "found a gap"},
+                                     {"goal_accomplished", "no"},
+                                     {"unresolved", "need more"},
+                                     {"next_if_any", "retrieve"},
+                                     {"next_capability", "retrieval"},
+                                     {"brief_text", "checkpoint brief"}}})},
+        };
+        nlohmann::json traj = makeTrajectory("plan-f54-check",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0, capture);
+        traj["steps"] = nlohmann::json::array(
+            {llmConclusionStep("llm-1", "first"), llmConclusionStep("llm-2", "second")});
+        sources.trajectories.push_back(traj);
+        sources.generation_calls.push_back(
+            generationRow("plan-f54-check", "gen-mid", "mid_episode_assess", true, 40));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-check");
+        expect(attempt != nullptr, "f54 checkpoint: attempt present");
+        if (attempt) {
+            expect(attempt->at("checkpoint_assessment").value("state", "") == kMeasured
+                       && attempt->at("checkpoint_assessment").at("durable_acceptance").value(
+                              "value", false)
+                       && attempt->at("model_assessed_progress").value("scope", "")
+                              == "in_episode_reasoning_checkpoint_only"
+                       && attempt->at("model_assessed_progress")["records"][0].value(
+                              "goal_accomplished", "")
+                              == "no"
+                       && attempt->at("objective_satisfaction").value("polarity", "") == "negative"
+                       && attempt->at("goal_progress").value("state", "") == kUnmeasured,
+                   "f54 checkpoint: model-assessed progress stays distinct from Stage 2");
+            expect(attempt->at("checkpoint_delivery").value("state", "") == kUnmeasured
+                       && attempt->at("checkpoint_delivery").value("reason", "")
+                              == "checkpoint_delivery_not_recorded",
+                   "f54 checkpoint: later LLM does not establish checkpoint delivery");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json traj = makeTrajectory("plan-f54-gen-only",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f54-gen-only"));
+        sources.trajectories.push_back(traj);
+        sources.generation_calls.push_back(
+            generationRow("plan-f54-gen-only", "gen-mid-only", "mid_episode_assess", true, 20));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-gen-only");
+        expect(attempt != nullptr, "f54 generation only: attempt present");
+        if (attempt) {
+            expect(attempt->at("checkpoint_assessment").value("reason", "")
+                           == "mid_episode_assessment_absent"
+                       && attempt->at("checkpoint_assessment").at("latest_generation").contains(
+                              "generation_id")
+                       && attempt->at("model_assessed_progress").value("state", "") == kUnmeasured,
+                   "f54 generation only: generation success is not durable checkpoint acceptance");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = completeCapture("plan-f54-extract");
+        capture["reasoning_skeletons"] = {
+            {"status", "provisional"}, {"verified", false}, {"skeletons", nlohmann::json::array()}};
+        nlohmann::json traj = makeTrajectory("plan-f54-extract",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0, capture);
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f54-extract");
+        expect(attempt != nullptr, "f54 extraction: attempt present");
+        if (attempt) {
+            expect(attempt->at("skeleton_extraction").value("status", "") == "provisional"
+                       && attempt->at("extraction_status")["skeleton"].value("status", "")
+                              == "provisional"
+                       && attempt->at("extraction_status")["skeleton"].value("verified", true)
+                              == false
+                       && attempt->at("extraction_status")["skeleton"]
+                                  .at("verified_correctness")
+                                  .value("state", "")
+                              == kUnmeasured,
+                   "f54 extraction: provisional extraction status is not verified correctness");
+        }
+    }
+
+    {
+        Sources sources;
+        nlohmann::json pred = makeTrajectory("plan-f54-life-root",
+                                             static_cast<int>(PlanStatus::FAILED), 0.0,
+                                             completeCapture("plan-f54-life-root"));
+        pred["steps"] = nlohmann::json::array({llmConclusionStep("pred-llm", "predecessor")});
+        nlohmann::json succ = makeTrajectory(
+            "plan-f54-life-succ", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+            completeCapture("plan-f54-life-succ", "plan-f54-life-root"));
+        succ["steps"] = nlohmann::json::array({llmConclusionStep("succ-llm", "successor")});
+        sources.trajectories.push_back(pred);
+        sources.trajectories.push_back(succ);
+        const auto projection = project(sources);
+        const auto* life = findLifecycle(projection, "plan-f54-life-root");
+        expect(life != nullptr, "f54 lifecycle: chain present");
+        if (life) {
+            const auto& reasoning = life->at("intermediate_reasoning_observations");
+            expect(reasoning.value("terminal_attempt_only", true) == false
+                       && reasoning.value("aggregate_counts", true) == false
+                       && reasoning["attempts"].size() == 2
+                       && reasoning["attempts"][0]["plan_id"] == "plan-f54-life-root"
+                       && reasoning["attempts"][0]["generated_reasoning"]["records"][0].value(
+                              "step_id", "")
+                              == "pred-llm"
+                       && reasoning["attempts"][1]["generated_reasoning"]["records"][0].value(
+                              "step_id", "")
+                              == "succ-llm",
+                   "f54 lifecycle: predecessor and successor reasoning observations stay listed");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.assembly_fields = true;
+        nlohmann::json pred = makeTrajectory("plan-f54-gap-root",
+                                             static_cast<int>(PlanStatus::FAILED), 0.0,
+                                             completeCapture("plan-f54-gap-root"));
+        pred["steps"] = nlohmann::json::array({llmConclusionStep("gap-llm", "predecessor")});
+        sources.trajectories.push_back(pred);
+        Thoth::LifecycleObservation::UnrecordedSuccessor successor;
+        successor.plan_id = "plan-f54-gap-succ";
+        successor.links.push_back({"plan-f54-gap-root", "traj-plan-f54-gap-root", "plans"});
+        sources.unrecorded_successors.push_back(successor);
+        const auto projection = project(sources);
+        const auto* life = findLifecycle(projection, "plan-f54-gap-root");
+        expect(life != nullptr, "f54 withhold: lifecycle present");
+        if (life) {
+            const auto& reasoning = life->at("intermediate_reasoning_observations");
+            expect(life->at("verified_satisfaction").value("reason", "")
+                           == "successor_trajectory_missing"
+                       && reasoning.value("predecessor_observations_preserved", false)
+                       && reasoning.value("reason", "") == "successor_trajectory_missing"
+                       && reasoning["attempts"].size() >= 1
+                       && reasoning["attempts"][0]["plan_id"] == "plan-f54-gap-root"
+                       && reasoning["attempts"][0]["generated_reasoning"]["records"][0].value(
+                              "response_recorded", false),
+                   "f54 withhold: predecessor reasoning observations stay when successor is missing");
+            expect(life->at("correction_relationships").contains("attempts"),
+                   "f54 withhold: F.5.3 correction relationships stay present");
         }
     }
 

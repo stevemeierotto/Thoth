@@ -314,6 +314,18 @@ void testSelection() {
                && doc["attempts"][0].contains("substantive_change")
                && doc["attempts"][0].contains("verified_problem_resolution"),
            "select: inspection lifecycle carries F.5.3 correction relationships");
+    expect(life.contains("intermediate_reasoning_observations")
+               && life["intermediate_reasoning_observations"].value("terminal_attempt_only", true)
+                      == false
+               && life["intermediate_reasoning_observations"].value("aggregate_counts", true) == false
+               && doc["attempts"][0].contains("generated_reasoning")
+               && doc["attempts"][0].contains("intermediate_conclusion_delivery")
+               && doc["attempts"][0].contains("checkpoint_assessment")
+               && doc["attempts"][0].contains("verified_reasoning_correctness")
+               && doc["attempts"][0]["generated_reasoning"].value(
+                      "meaningful_or_correct_reasoning", true)
+                      == false,
+           "select: inspection lifecycle carries F.5.4 intermediate reasoning observations");
     expect(doc["measurement_limitations"] == base["measurement_limitations"],
            "select: limitations unchanged");
     for (Json a : base["attempts"]) {
@@ -489,6 +501,12 @@ void testUnrecorded() {
                    && life["correction_relationships"]["attempts"].size() >= 1
                    && life["correction_relationships"]["attempts"][0]["plan_id"] == p,
                "unrecorded " + s + ": predecessor correction observations preserved");
+        expect(life.contains("intermediate_reasoning_observations")
+                   && life["intermediate_reasoning_observations"].value(
+                          "predecessor_observations_preserved", false)
+                   && life["intermediate_reasoning_observations"]["attempts"].size() >= 1
+                   && life["intermediate_reasoning_observations"]["attempts"][0]["plan_id"] == p,
+               "unrecorded " + s + ": predecessor reasoning observations preserved");
         const Json& a = r.document["attempts"][1];
         expect(a["record_origin"] == "unrecorded_successor" && a["joins"]["trajectory"] == false
                    && a["predecessor_plan_id"] == p
