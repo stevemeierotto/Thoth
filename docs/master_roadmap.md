@@ -11,12 +11,12 @@ This document sequences architectural work. Item-level tickets, open findings, a
 
 | Item | Pin |
 |---|---|
-| Local parent HEAD | F.5.4 parent commit on `main` |
-| Local engine HEAD | `aacb037` on `fix/g1e-trajectory-default` |
-| Last publication checkpoint | 2026-12-29 parent `b5e3264` / engine `f4d588f` |
+| Published parent HEAD | `07ede68` on `main` |
+| Published engine HEAD | `aacb037` on `fix/g1e-trajectory-default` |
+| Last publication checkpoint | 2026-12-31 parent `07ede68` / engine `aacb037` |
 | Historical certified product baseline | `e5d5e24` |
 
-The 2026-12-30/31 F.1 through F.5.4 commits are local and unpushed. F measurement is complete. Incremental scoring remains pending. Docker deployment of those commits is pending. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) remains pending Docker deployment and reindexing. See `AGENTS.md` and the log.
+The 2026-12-31 Section F measurement publication is parent `c5b4eca` / engine `aacb037`. The `copied_index` publication regression is closed by parent `07ede68`. F measurement is complete. Incremental scoring remains pending. Docker deployment of those commits is pending. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) remains pending Docker deployment and reindexing. See `AGENTS.md` and the log.
 
 ## Development sequence
 
@@ -95,7 +95,7 @@ Architecture: [`cognate.md`](cognate.md), [`memory_architecture.md`](memory_arch
 
 ## F — Lifecycle measurement and incremental scoring
 
-**Status:** F.1 through F.5.4 are committed locally. F measurement is complete. Incremental scoring remains pending.
+**Status:** F.1 through F.5.4 are published. F measurement is complete. Incremental scoring remains pending.
 
 These are two distinct stages.
 

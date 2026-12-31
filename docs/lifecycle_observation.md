@@ -1,6 +1,6 @@
 # Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3 / F.5.1 / F.5.2 / F.5.3 / F.5.4)
 
-**Status:** F.1 through F.5.4 are committed locally 2026-12-30/31. F measurement is complete. Incremental scoring remains pending. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
+**Status:** F.1 through F.5.4 are published 2026-12-30/31. Publication checkpoint parent `07ede68` / engine `aacb037`. F measurement is complete. Incremental scoring remains pending. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
 **Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`, `external/basic_agent/include/lifecycle_assembly.h`, `external/basic_agent/src/lifecycle_assembly.cpp`  
 **Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`, `tests/mid_episode_assessment_tests.cpp`, `tests/in_plan_information_gap_recovery_tests.cpp`, `tests/egar_stage3_skeleton_tests.cpp`, `tests/egar_stage32_methodology_tests.cpp`, `tests/cm1_telemetry_tests.cpp`, `tests/lifecycle_assembly_tests.cpp` (F.4.3)  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F

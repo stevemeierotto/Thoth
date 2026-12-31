@@ -1,6 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (F.5.4 committed locally; F measurement complete)
+Last updated: 2026-12-31 (`copied_index` publication regression closed; checkpoint parent `07ede68` / engine `aacb037`)
+
+
+
+## 2026-12-31 — copied_index publication regression closed
+
+**Status:** Published. Parent `07ede68` on `main`. Engine gitlink remains `aacb037` on `fix/g1e-trajectory-default`. This closeout changes documentation only. No scoring, prompt, ranking, inference, retrieval, or runtime-cognition change.
+
+**Problem:** F.4.3 published a CMake registration for `fixed-evidence-scope-copied_index` while the test implementation stayed uncommitted. Local PR gates counted that dirty file. The Section F publication CI at parent `c5b4eca` failed 155/156 with `unknown case: copied_index`.
+
+**Change:** Parent `07ede68` publishes only `tests/fixed_evidence_retrieval_scope_tests.cpp`, adding `testCopiedIndex()` and its `main()` dispatch. Published CMake already listed the case. Required CI jobs `build-and-test`, `gui-tests`, `vulnerability-scan`, and `compose-packaging` passed after that repair. `static-analysis` remains a separate clang-format failure. Historical log notes that counted the then-uncommitted `copied_index` test are unchanged.
+
+**Publication checkpoint:** parent `07ede68` / engine `aacb037`. Section F measurement remains parent `c5b4eca` / engine `aacb037`. Docker deployment of those commits is pending.
+
+**Out of scope:** Incremental scoring, Docker deployment, UTF-8 engine deployment, isolation repairs, and unrelated working-tree changes.
 
 
 
