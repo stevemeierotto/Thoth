@@ -1070,6 +1070,102 @@ int main() {
                "embed telemetry: pre-plan unowned limitation is explicit");
     }
 
+    {
+        using Json = nlohmann::json;
+        const int done = static_cast<int>(PlanStatus::COMPLETED);
+        auto diag = [](const std::string& plan) {
+            return Json{{"diagnostics",
+                         {{"plan_id", plan}, {"chunks_retrieved", 30}, {"chunks_reranked", 30}}}};
+        };
+        auto traj = [&](const std::string& plan, int n, const std::string& pred = "") {
+            return makeTrajectory(plan, done, 1.0, completeCapture(plan, pred), n);
+        };
+        auto uncounted = []() {
+            return Json{{"step_id", "retrieve-timeout"},
+                        {"type", static_cast<int>(StepType::RETRIEVAL)},
+                        {"error", "timed out"},
+                        {"result", {{"status", "failed"}}}};
+        };
+        auto is = [&](const Json& o, int v) {
+            return o.value("state", "") == kMeasured && o.value("value", -1) == v;
+        };
+        auto withheld = [&](const Json& o, const std::string& reason) {
+            return o.value("state", "") == kUnmeasured && !o.contains("value")
+                && o.value("reason", "") == reason;
+        };
+        const std::string gap = "retrieval_step_count_missing";
+
+        Sources s;
+        s.trajectories = {traj("zero", 0), traj("some", 4)};
+        s.cognitive_metrics = {metricsRow("zero", "completed", 1.0, 7, 100),
+                               metricsRow("met", "completed", 1.0, 6, 100)};
+        s.retrieval_diagnostics = {diag("zero"), diag("some"), diag("met"), diag("none")};
+        auto p = project(s);
+        auto del = [&](const std::string& id) {
+            return findAttempt(p, id)->at("retrieval_delivery");
+        };
+        expect(is(del("zero")["retrieved_chunk_count"], 0),
+               "f43: recorded zero survives diagnostics and metrics");
+        expect(is(del("some")["retrieved_chunk_count"], 4), "f43: nonzero recorded count kept");
+        expect(is(del("met")["retrieved_chunk_count"], 6)
+                   && del("met").value("retrieved_chunk_count_source", "") == "cognitive_metrics",
+               "f43: diagnostics do not displace metrics fallback");
+        expect(del("none")["retrieved_chunk_count"].value("state", "") == kUnmeasured,
+               "f43: diagnostics alone leave delivery unmeasured");
+        expect(findLifecycle(p, "none")->at("retrieved_chunk_count").value("state", "")
+                   == kUnmeasured,
+               "f43: diagnostics alone leave lifecycle delivery unmeasured");
+        expect(!del("zero").contains("observed_retrieved_chunk_count"),
+               "f43: complete counts carry no partial field");
+        expect(!findAttempt(p, "zero")->contains("record_origin")
+                   && !p["sources"].contains("trajectories")
+                   && !findLifecycle(p, "zero")->contains("member_plan_ids"),
+               "f43: assembly fields are off by default");
+
+        for (bool with_metrics : {false, true}) {
+            s = Sources{};
+            Json mixed = traj("mixed", 3);
+            mixed["steps"].push_back(uncounted());
+            Json only = traj("only", 0);
+            only["steps"] = Json::array({uncounted()});
+            Json zero = traj("zero", 0);
+            zero["steps"].push_back(uncounted());
+            Json bad = traj("bad", 0);
+            bad["steps"][0]["result"]["retrieved_chunk_count"] = "5";
+            s.trajectories = {mixed, only, zero, bad, traj("root", 2)};
+            Json child = traj("child", 1, "root");
+            child["steps"].push_back(uncounted());
+            s.trajectories.push_back(child);
+            if (with_metrics) {
+                for (const char* id : {"mixed", "only", "zero", "bad", "child"}) {
+                    s.cognitive_metrics.push_back(metricsRow(id, "completed", 1.0, 9, 100));
+                }
+            }
+            p = project(s);
+            const std::string tag = with_metrics ? "f43 gap+metrics: " : "f43 gap: ";
+            for (const char* id : {"mixed", "only", "zero", "bad"}) {
+                expect(withheld(del(id)["retrieved_chunk_count"], gap), tag + id + " attempt");
+                expect(withheld(findLifecycle(p, id)->at("retrieved_chunk_count"), gap),
+                       tag + id + " lifecycle");
+            }
+            const Json observed = del("mixed")["observed_retrieved_chunk_count"];
+            expect(is(observed, 3) && observed.value("complete_total", true) == false
+                       && observed.value("uncounted_steps", 0) == 1,
+                   tag + "observed count kept as incomplete");
+            expect(is(del("zero")["observed_retrieved_chunk_count"], 0),
+                   tag + "observed zero kept");
+            expect(del("only")["observed_retrieved_chunk_count"].value("state", "")
+                       == kUnmeasured,
+                   tag + "no observed count is unmeasured");
+            const Json& life = *findLifecycle(p, "root");
+            expect(withheld(life["retrieved_chunk_count"], gap)
+                       && is(life["observed_retrieved_chunk_count"], 3)
+                       && life["observed_retrieved_chunk_count"].value("complete_total", true)
+                              == false,
+                   tag + "chain keeps observed sum only");
+        }
+    }
+
     if (g_failures > 0) {
         std::cerr << g_failures << " failure(s)\n";
         return 1;

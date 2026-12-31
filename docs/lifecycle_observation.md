@@ -1,8 +1,8 @@
-# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2)
+# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3)
 
-**Status:** F.1, F.2, F.3, F.4.1, and F.4.2 implemented and committed locally 2026-12-30. Diagnostic only. Not a scoring change.  
-**Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`  
-**Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`, `tests/mid_episode_assessment_tests.cpp`, `tests/in_plan_information_gap_recovery_tests.cpp`, `tests/egar_stage3_skeleton_tests.cpp`, `tests/egar_stage32_methodology_tests.cpp`, `tests/cm1_telemetry_tests.cpp`  
+**Status:** F.1 through F.4.3 implemented and committed locally 2026-12-30/31. F.4 is complete. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
+**Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`, `external/basic_agent/include/lifecycle_assembly.h`, `external/basic_agent/src/lifecycle_assembly.cpp`  
+**Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`, `tests/mid_episode_assessment_tests.cpp`, `tests/in_plan_information_gap_recovery_tests.cpp`, `tests/egar_stage3_skeleton_tests.cpp`, `tests/egar_stage32_methodology_tests.cpp`, `tests/cm1_telemetry_tests.cpp`, `tests/lifecycle_assembly_tests.cpp` (F.4.3)  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F
 
 This projection reads records the runtime already writes. It does not create a persistent store. Runtime cognition does not join these logs and does not depend on the projection.
@@ -106,7 +106,7 @@ Other limits that remain:
 - The pre-plan structured-goal embed at `execute_goal` remains unowned.
 - Client-unavailable fallback that never reaches `InferenceClient::embed` writes no provider-request row.
 - `provider_usage = unavailable` and metric `total_tokens = 0` are unmeasured cost, not proven zero work.
-- `chunks_retrieved` is delivery volume, not corpus coverage.
+- `chunks_retrieved` in retrieval diagnostics counts scored candidates before the top-k cut. It is not a delivered count, and its `plan_id` can be stale. Since F.4.3 the projection does not use it.
 - Cognitive metrics omit Stage 2 axes. The projection joins those axes from trajectory capture.
 - The projection does not grade cognitive correctness.
 
@@ -119,7 +119,7 @@ Completeness restrictions apply only to measurements that depend on the affected
 - A malformed or unavailable metrics source keeps lifecycle token totals and `computational_measurements` unmeasured. Trajectory execution, Stage 2 axes, and trajectory retrieval delivery stay available when those records are present.
 - A malformed or unavailable generation source keeps lifecycle generation totals unmeasured. Surviving owned generation rows may still produce attempt-level observed counts.
 - A malformed or unavailable embedding source keeps lifecycle observed embedding totals unmeasured. Surviving owned embedding rows may still produce attempt-level observed counts. Complete embedding totals stay unmeasured.
-- A malformed retrieval-diagnostics source is not used to invent delivery counts. Trajectory retrieval delivery remains independently measured.
+- Retrieval diagnostics never supply delivered counts, whether the source is clean or malformed. Trajectory retrieval delivery remains independently measured.
 
 A clean or available JSONL source does not establish telemetry completeness. Append-failure counters are deferred. Observed generation and embedding counts remain observations, not proven complete totals.
 
@@ -165,6 +165,37 @@ Intentional exclusions:
 - Yield, indexing, provenance, empty-index, flag-off, reuse, already-accepted, already-attempted, and budget-rejection paths that never enter inference.
 - Exceptions that never return a `generation_id`.
 
+## F.4.3 read-only lifecycle assembly
+
+`thoth-engine --inspect-lifecycle <plan_id|trajectory_id>` prints one goal lifecycle as JSON. It runs after argument parsing and before `EngineRuntime::create()`, so no inference client is created and startup probing does not run. `.env` loading still applies, so paths match the engine. Combining the flag with another mode or option is a usage error. Diagnostics go to stderr. Stdout carries one JSON document, serialized with invalid UTF-8 replaced.
+
+The assembly (`lifecycle_assembly.{h,cpp}`) is diagnostic only. Stop the engine that owns the workspace before inspecting it.
+
+**Reads.** Trajectories come from a private snapshot of `memory.db` (`createConsistentMemorySnapshot`), so rows that exist only in the WAL are included. The snapshot directory is created with `mkdtemp` under the system temporary directory (`TMPDIR` when set) and removed on every exit path. Inspection refuses a temporary directory inside the workspace or logs directory. The copy is opened directly through `SQLiteMemoryRepository`, which writes only to the copy. Workspace, logs, and log paths use non-creating resolvers with the same precedence as the engine. Telemetry logs load in full with the existing loader. A log path that is not a regular file is `unavailable`. `grag_benchmark.jsonl` is not loaded; its source reads `not_provided` with the reason.
+
+**Trajectory source.** `sources.trajectories` reports availability, expected and loaded row counts, malformed rows, rows without a plan id, and any error. The row count must equal the snapshot's trajectory count. When the source is unavailable or incomplete, every lifecycle gets a lineage issue (`trajectory_source_unavailable` or `trajectory_source_incomplete`) and lifecycle totals are withheld.
+
+**Successor links.** A successor plan without a stored trajectory is attached to its predecessor when the predecessor link survives in `plans.plan_json.experience_capture` or in an `active_plans` checkpoint (`working_trajectory.capture`, or the checkpoint's own `experience_capture`). Checkpoint contents are not fed in as trajectories. The successor attempt has `record_origin` `unrecorded_successor`, and the lifecycle issue is `successor_trajectory_missing`, so lineage is incomplete. Because the terminal attempt is unrecorded, lifecycle execution success, objective satisfaction, learning value, and retrieval totals are `unmeasured`. When the links from these sources name different predecessors, the successor is attached to none of them. The successor and every candidate lifecycle get `conflicting_predecessor_links`, and the conflicting links are listed. Existing issues such as `cycle` keep precedence; all issues are listed in `lineage_issues`. `getAllCognatePlans()` and `getAllActivePlans()` have no independent row count, so a silent short read there cannot be detected.
+
+**Retrieval counts.** Delivered counts come only from recorded `retrieved_chunk_count` values on trajectory steps, or from cognitive metrics when the trajectory records no retrieval step. A recorded zero stays zero. A retrieval step without a count, such as a timeout, exception, empty query, blocked step, or tool-backed step, makes the attempt total `unmeasured` with reason `retrieval_step_count_missing`. Cognitive metrics skip such steps too, so they are not used to fill the gap. Counts recorded on the other steps are kept in `observed_retrieved_chunk_count` with `complete_total: false`. The lifecycle total is withheld the same way, including on the terminal-metrics path, and the observed sum across the lifecycle is kept with `complete_total: false`.
+
+**Output.** The document contains `status`, the requested id, resolved paths, the selected `lifecycle`, its `attempts` in chain order with branches in a stable order, `sources`, `measurement_limitations`, and both unowned buckets, labeled `unowned_scope: whole_log`. `inspection_flags` lists log-only attempts, unrecorded successors, predecessor-link conflicts, each unavailable or malformed source, and the excluded retrieval diagnostics. Assembly output adds `record_origin` (`trajectory`, `unrecorded_successor`, or `log_only`), `member_plan_ids`, and `lineage_issues`. Cycle roots are the lexicographically smallest member. Callers of `project()` that do not set the assembly inputs keep the previous output.
+
+| Status | Exit code |
+|---|---|
+| `found`, including incomplete lineage | 0 |
+| Usage error or unexpected internal error | 1 |
+| `not_found` with an intact trajectory source | 2 |
+| `indeterminate`, when the id is absent and the trajectory source failed or is incomplete | 3 |
+
+Limits:
+
+- The database and logs are not one atomic snapshot. The snapshot helper requires the five experience tables, so an older database missing one is unavailable.
+- Logs can hold plan ids from other workspaces. The `log_only` flag is the only signal for that.
+- A full plan revision drops the successor link from the `plans` row, and `abort_on_failure` deletes the checkpoint. When both copies are gone, the inspection cannot detect the successor (`improvements.md`, open register).
+- A continuation that has not created its successor yet is not treated as a known successor.
+- A forced kill during inspection can leave a private temporary directory behind.
+
 ## Out of scope
 
-F.1, F.2, F.3, F.4.1, and F.4.2 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. Incremental scoring remains unstarted. Read-only lifecycle assembly from memory and default log paths is F.4.3.
+F.1, F.2, F.3, F.4.1, F.4.2, and F.4.3 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. Incremental scoring remains unstarted.

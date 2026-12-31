@@ -1,6 +1,6 @@
 # Thoth Master Roadmap
 
-**Date:** 2026-12-30  
+**Date:** 2026-12-31  
 **Role:** Architectural development roadmap  
 **Open-work register:** [`improvements.md`](improvements.md)  
 **Historical record:** [`completed_improvements_log.md`](completed_improvements_log.md)
@@ -11,18 +11,18 @@ This document sequences architectural work. Item-level tickets, open findings, a
 
 | Item | Pin |
 |---|---|
-| Local parent HEAD | F.4.1 parent commit on `main` |
-| Local engine HEAD | `84474e1` on `fix/g1e-trajectory-default` |
+| Local parent HEAD | F.4.3 parent commit on `main` |
+| Local engine HEAD | `f5d360c` on `fix/g1e-trajectory-default` |
 | Last publication checkpoint | 2026-12-29 parent `b5e3264` / engine `f4d588f` |
 | Historical certified product baseline | `e5d5e24` |
 
-The 2026-12-30 commits, including F.1, F.2, F.3, F.4.1, and F.4.2, are local and unpushed. Docker deployment of those commits is pending. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) remains pending Docker deployment and reindexing. See `AGENTS.md` and the log.
+The 2026-12-30/31 commits, including F.1, F.2, F.3, F.4.1, F.4.2, and F.4.3, are local and unpushed. F.4 is complete. Docker deployment of those commits is pending. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) remains pending Docker deployment and reindexing. See `AGENTS.md` and the log.
 
 ## Development sequence
 
 **A → F measurement → evidence-driven B/C/D improvements → F scoring → E/G → H integration.**
 
-Section A’s initial pass is complete. F lifecycle measurement has started with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, and F.4.2 remaining generation telemetry. B, C, and D improvements after that pass wait on those observations. F incremental scoring waits until observations are reliable. E and G follow scoring. H integrates the loop.
+Section A’s initial pass is complete. F lifecycle measurement has started with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, and F.4.3 read-only lifecycle assembly. F.4 is complete. F.5 investigates missing cognitive observations. B, C, and D improvements after that pass wait on those observations. F incremental scoring waits until observations are reliable. E and G follow scoring. H integrates the loop.
 
 **I** (production security, reliability, and deployment) and **K** (scientific validation and documentation) continue throughout.
 
@@ -95,7 +95,7 @@ Architecture: [`cognate.md`](cognate.md), [`memory_architecture.md`](memory_arch
 
 ## F — Lifecycle measurement and incremental scoring
 
-**Status:** F.1 read-only diagnostic projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, and F.4.2 remaining generation telemetry are committed locally. Incremental scoring is later still.
+**Status:** F.1 through F.4.3 are committed locally. F.4 is complete. F.5 investigation of missing cognitive observations has started. Incremental scoring is later still.
 
 These are two distinct stages.
 
@@ -107,7 +107,7 @@ Measurement records what already happens: generation and embedding calls, step o
 
 Existing mechanical scores, Stage 2 evaluation, and retrieval scoring stay as they are during measurement.
 
-F.1 consolidates existing trajectory, cognitive-metrics, generation-call, and retrieval-diagnostic records into plan-attempt and goal-lifecycle observations. Complete lineage does not override `metrics_partial` or imply complete computational measurements. Missing extraction records stay unmeasured unless the records show that extraction was disabled. F.2 records Stage 2 and CM-1 `experience_eval` calls on the existing generation-call log and keeps the latest call outcome distinct from durable evaluation. F.3 records provider embedding requests on a sibling append-only log and projects observed request counts separately from complete totals. The pre-plan goal embedding remains unowned. F.4.1 surfaces JSONL source availability and malformed skip counts, keeps unowned generation rows unattached, and prevents a malformed or unavailable source from implying complete measurements that depend on that source. A clean source still does not establish telemetry completeness. F.4.2 records `mid_episode_assess`, `information_gap_assess`, `experience_skeleton`, `experience_methodology`, and `cm1_discovery` on the existing generation-call log. Discarded checkpoint results log provider telemetry without forcing parse or apply. Discovery rows stay unowned. Chat `query()` traffic remains excluded. Details: [`lifecycle_observation.md`](lifecycle_observation.md).
+F.1 consolidates existing trajectory, cognitive-metrics, generation-call, and retrieval-diagnostic records into plan-attempt and goal-lifecycle observations. Complete lineage does not override `metrics_partial` or imply complete computational measurements. Missing extraction records stay unmeasured unless the records show that extraction was disabled. F.2 records Stage 2 and CM-1 `experience_eval` calls on the existing generation-call log and keeps the latest call outcome distinct from durable evaluation. F.3 records provider embedding requests on a sibling append-only log and projects observed request counts separately from complete totals. The pre-plan goal embedding remains unowned. F.4.1 surfaces JSONL source availability and malformed skip counts, keeps unowned generation rows unattached, and prevents a malformed or unavailable source from implying complete measurements that depend on that source. A clean source still does not establish telemetry completeness. F.4.2 records `mid_episode_assess`, `information_gap_assess`, `experience_skeleton`, `experience_methodology`, and `cm1_discovery` on the existing generation-call log. Discarded checkpoint results log provider telemetry without forcing parse or apply. Discovery rows stay unowned. Chat `query()` traffic remains excluded. F.4.3 adds `thoth-engine --inspect-lifecycle <id>`, which assembles one lifecycle read-only from a private memory snapshot and the telemetry logs without starting inference. It withholds lifecycle totals when the trajectory source is incomplete or a known successor has no trajectory, and it keeps retrieval diagnostics out of delivered counts. F.4 is complete. Details: [`lifecycle_observation.md`](lifecycle_observation.md).
 
 ### F scoring
 

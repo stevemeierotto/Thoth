@@ -1,8 +1,22 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-30 (F.4.2 remaining generation telemetry)
+Last updated: 2026-12-31 (F.4.3 committed locally; F.4 complete)
 
 
+
+## 2026-12-30 — F.4.3 read-only lifecycle assembly
+
+**Status:** Committed locally: engine `basic_agent` `f5d360c` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, ranking, inference, or runtime-cognition change. F.4 is complete. F.5 investigation of missing cognitive observations follows.
+
+**Change:** `thoth-engine --inspect-lifecycle <plan_id|trajectory_id>` assembles one goal lifecycle read-only (`lifecycle_assembly.{h,cpp}`) and prints one JSON document. It runs before `EngineRuntime::create()`, so no inference client is created. Trajectories come from a private snapshot of `memory.db`, including WAL-only rows; the snapshot directory is created with `mkdtemp` under the system temporary directory and removed on every exit path. Workspace, log, and telemetry paths use new non-creating resolvers with unchanged precedence. Exit codes: 0 found, 1 usage or internal error, 2 not found, 3 indeterminate.
+
+The projection gained optional assembly inputs, off by default. An unavailable or incomplete trajectory source, checked against the snapshot row count, malformed rows, and rows without a plan id, marks lineage incomplete. A successor without a trajectory is linked from `plans.experience_capture` or from an `active_plans` checkpoint and marked `successor_trajectory_missing`, with lifecycle judgments and retrieval totals unmeasured. Conflicting links attach to neither predecessor and mark both candidate lifecycles `conflicting_predecessor_links`. Attempts carry `record_origin` (`trajectory`, `unrecorded_successor`, `log_only`), and cycle roots are stable. Retrieval diagnostics no longer supply delivered counts, and `grag_benchmark.jsonl` is excluded with a reason. A recorded zero stays zero. A retrieval step without a count leaves the attempt and lifecycle totals unmeasured with reason `retrieval_step_count_missing`; recorded counts are kept in `observed_retrieved_chunk_count` with `complete_total: false`.
+
+**Verification (2026-12-30, no inference):** `thoth-lifecycle-observation-tests` and the new isolated `thoth-lifecycle-assembly-tests` passed. The assembly tests cover selection, branches, stable cycles, a WAL-only row, missing, corrupt, malformed, and short trajectory reads, log problems, unrecorded successors from `plans` and from checkpoints, conflicting links, unchanged file lists, hashes, and modification times, no created directories, cleanup, CLI JSON and exit codes including invalid UTF-8, and no connections to a local inference listener. Full `build-debug` succeeded. Offline `ctest -L '^pr$' -LE live`: **156/156**, including the separately uncommitted `copied_index` test; live tests were excluded. A traced inspection of a copied workspace wrote only inside its temporary directory, made no connections, and left the live workspace and logs unchanged. The gate itself appends to the live `agent_workspace/` and `logs/` through the unisolated `containment-*` and `thoth-iegr-acquisition-harness-tests` runners; the focused lifecycle runs left those files unchanged.
+
+**Open items registered, not repaired:** successor predecessor-link loss after a full plan revision, stale retrieval-diagnostic ownership, and unisolated PR-gate writers (`containment-*` and `thoth-iegr-acquisition-harness-tests`). Affected workspace files were preserved. See `improvements.md`.
+
+**Limits:** See [`lifecycle_observation.md`](lifecycle_observation.md), "F.4.3 read-only lifecycle assembly".
 
 ## 2026-12-30 — F.4.2 remaining generation telemetry
 
@@ -395,6 +409,20 @@ The deadline is needed because a timed-out step still runs to its end, and an em
 **Regression:** `thoth-egar-stage32-methodology-tests` covers sanitize, empty apply, refs, verified false, idempotency, extract_failed, prompt exclusion of skeleton JSON, dual-preserving budget truncation, 1,024 vs 512 isolation, persistence/interrupt recovery, flag-off no methodology call, and flag-on persist without altering skeleton or Stage 2. Existing Stage 1/2/3, robustness (default-off mock sequence), strategy provenance, and trajectory injection format suites remained green.
 
 **Limits:** Runtime sanitizer does not score preservation or leakage. A complete JSON object is not acceptance. Methodology quality is unproven. No reuse path exists. Flag remains off.
+
+## 2026-12-25 — Owner decision: retain the 512-token planner generation budget
+
+**Status:** Decision recorded. No code, configuration, budget, protocol or sealed record was changed.
+
+**Decision:** Keep `Config::max_tokens = 512` (compiled default; planner initial plan, plan retry, revision and revision retry resolve `-1` to it) for the current IR-02 transfer-pilot work and production.
+
+**Basis (read-only investigation, 2026-12-24; not sealed):**
+- Across the 12 Dec 24 acquisition attempts there were 16 planner calls. With Qwen3 thinking disabled (`--reasoning off`), all 6 calls finished with `stop`, using 113–240 of 512 completion tokens (plans of 2–5 steps). Qwen2.5-7B calls used 143–225 tokens, all `stop`; its attempt-3 fallback was malformed JSON at 214 tokens, not truncation.
+- The only length stops (5 of 6 calls) were Qwen3 thinking-mode runs that spent the budget on reasoning; `--reasoning off` removes that cause.
+- MTCP v1.1 (`MTCP_V1_1_RESULT.md`, 2026-09-29) found no material improvement at 1024 over 512 on Qwen2.5-7B.
+- Seals: `~/egar_research_sealed/iegr_ir02_xfer_pilot_v1_acquisition_20261224`, `…_acq_qwen3_30b_diag_20261224`, `…_acq_qwen3_30b_nothink_20261224`, `…_acq_qwen3_30b_nothink_topk10_20261224`.
+
+**Limits:** Plan revision (reflections 0), plan reuse and strategy injection (empty memory) were not exercised; MTCP located budget pressure in revision paths. Revisit if thinking mode returns, revision is enabled, or experience injection lengthens planner output. `max_tokens` is shared with `mid_episode_assess`, `experience_eval`, `experience_skeleton` and the `self_correct` tool; `THOTH_GENERATION_MAX_TOKENS` overrides every generation path and cannot isolate the planner. MTCP v2.1 (768) remains sealed and unrun.
 
 ## 2026-12-24 — Goal activity across controller IDLE gaps (TC-04 routing defect, memory guard)
 

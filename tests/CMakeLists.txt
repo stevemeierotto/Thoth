@@ -822,7 +822,7 @@ target_include_directories(thoth-fixed-evidence-retrieval-scope-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
 )
 target_link_libraries(thoth-fixed-evidence-retrieval-scope-tests PRIVATE basic_agent Threads::Threads)
-foreach(case IN ITEMS authorized sibling symlink duplicate empty production containment reject retrieval)
+foreach(case IN ITEMS authorized sibling symlink duplicate empty production containment reject retrieval copied_index)
     add_test(NAME fixed-evidence-scope-${case}
         COMMAND thoth-fixed-evidence-retrieval-scope-tests ${case})
 endforeach()
@@ -836,6 +836,7 @@ set_tests_properties(
     fixed-evidence-scope-containment
     fixed-evidence-scope-reject
     fixed-evidence-scope-retrieval
+    fixed-evidence-scope-copied_index
     PROPERTIES
         LABELS "pr;unit"
         TIMEOUT 60
@@ -1258,6 +1259,22 @@ set_tests_properties(thoth-lifecycle-observation-tests PROPERTIES
     TIMEOUT 60
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
+
+# F.4.3 read-only lifecycle assembly and --inspect-lifecycle.
+add_executable(thoth-lifecycle-assembly-tests lifecycle_assembly_tests.cpp)
+target_include_directories(thoth-lifecycle-assembly-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-lifecycle-assembly-tests PRIVATE basic_agent Threads::Threads)
+add_dependencies(thoth-lifecycle-assembly-tests thoth-engine)
+add_test(NAME thoth-lifecycle-assembly-tests
+    COMMAND thoth-lifecycle-assembly-tests $<TARGET_FILE:thoth-engine>)
+set_tests_properties(thoth-lifecycle-assembly-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 90
+)
+thoth_isolate_test(thoth-lifecycle-assembly-tests ISOLATED_PROJECT_ROOT)
 
 # F.3 embedding request telemetry at the EmbeddingEngine provider boundary.
 add_executable(thoth-embedding-request-telemetry-tests embedding_request_telemetry_tests.cpp)
