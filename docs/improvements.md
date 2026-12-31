@@ -135,6 +135,8 @@ Cognitive-state progress fields and the GRAG directional signal are research que
 
 **F.4.3 (2026-12-30):** `thoth-engine --inspect-lifecycle <id>` assembles one goal lifecycle read-only from a private memory snapshot and the telemetry logs. Inspection starts no inference and leaves source files unchanged. Retrieval diagnostics no longer supply delivered counts. A recorded zero stays zero. A retrieval step without a count leaves the total unmeasured and keeps the observed count as an incomplete observation. Successor links found only in `plans` or in a checkpoint are attached with incomplete lineage; conflicting links attach to neither predecessor. Predecessor-link loss and stale diagnostic ownership are registered as separate open items and are not repaired. F.4 measurement integrity is complete. F.5 investigation of missing cognitive observations follows. Incremental scoring is not started.
 
+**F.5.1 (2026-12-31):** Objective satisfaction and unresolved requirements are projected read-only from durable Stage 2 capture. Mechanical completion, model-assessed satisfaction, and verified satisfaction stay distinct. An unverified axis leaves verified satisfaction unmeasured. A verified axis preserves its recorded polarity. Conflicting verification does not produce an authoritative judgment. `AssessmentContinuation::classify` is reused diagnostically, with assumed context and unavailable runtime constraints named explicitly. Unavailable satisfaction is not treated as a blocked objective. F.5.1 is committed locally. F.5.2 through F.5.4 and incremental scoring are not started.
+
 ---
 
 ## Controller / memory correctness (2026-12-24)

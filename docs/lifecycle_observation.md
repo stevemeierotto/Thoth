@@ -1,6 +1,6 @@
-# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3)
+# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3 / F.5.1)
 
-**Status:** F.1 through F.4.3 implemented and committed locally 2026-12-30/31. F.4 is complete. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
+**Status:** F.1 through F.4.3 implemented and committed locally 2026-12-30/31. F.4 is complete. F.5.1 is committed locally 2026-12-31. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
 **Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`, `external/basic_agent/include/lifecycle_assembly.h`, `external/basic_agent/src/lifecycle_assembly.cpp`  
 **Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`, `tests/mid_episode_assessment_tests.cpp`, `tests/in_plan_information_gap_recovery_tests.cpp`, `tests/egar_stage3_skeleton_tests.cpp`, `tests/egar_stage32_methodology_tests.cpp`, `tests/cm1_telemetry_tests.cpp`, `tests/lifecycle_assembly_tests.cpp` (F.4.3)  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F
@@ -50,6 +50,16 @@ These stay separate:
 | Learning value | Stage 2 `learning_value` |
 
 `outcome_quality` is also projected and is not a substitute for goal satisfaction. A completed plan with `success_score = 1.0` can still have unknown satisfaction and unknown learning value.
+
+F.5.1 keeps three satisfaction judgments distinct:
+
+| Judgment | Source |
+|---|---|
+| Mechanical completion | Trajectory status and `success_score` (`execution_success`) |
+| Model-assessed satisfaction | Stage 2 `goal_satisfaction` (`objective_satisfaction`) |
+| Verified satisfaction | Stored `goal_satisfaction.verified` polarity, only when verification is authoritative |
+
+`verification_status` reports whether the stored axis is unverified, verified, or conflicting. An unverified axis leaves `verified_satisfaction` unmeasured. A verified axis preserves its recorded polarity. Conflicting verification does not produce an authoritative verified-satisfaction judgment. `outcome_quality.verified` does not become verified satisfaction.
 
 ## Observation states
 
@@ -196,6 +206,24 @@ Limits:
 - A continuation that has not created its successor yet is not treated as a known successor.
 - A forced kill during inspection can leave a private temporary directory behind.
 
+## F.5.1 objective satisfaction and unresolved requirements
+
+The projection now joins durable post-attempt Stage 2 capture into each attempt and the terminal lifecycle:
+
+| Observation | Source |
+|---|---|
+| `verification_status` | Stored `goal_satisfaction.verified` and `verified_conflict` |
+| `verified_satisfaction` | Recorded polarity, only when verification is authoritative |
+| `goal_progress` | Durable `evaluation.goal_progress` |
+| `information_requirements` | `capture.information_requirements` with scope `post_attempt_stage2_assessment_only` |
+| `assessment_classification` | Diagnostic `AssessmentContinuation::classify` |
+
+Missing evaluation or capture leaves these joins unmeasured. Unevaluated `goal_progress` is unknown. An evaluated empty `unresolved_reason` is a measured empty string. An empty requirements envelope is a measured count of zero. A malformed envelope is unmeasured, not zero. The projection copies existing item fields and does not invent justification, decision, or epistemic class. It does not create requirement items from `unresolved_reason` when the envelope is absent. `mid_episode_assessment` and `information_gap_assessment` are not read.
+
+`AssessmentContinuation::classify` is reused only as a diagnostic reading. The result records `observation_only: true` and `authorizes_continuation: false`. The projection has no Config, tool registry, or live reflection counters, so the classification names the assumed diagnostic context and the unavailable runtime constraints. Retrieval and llm feasibility can be classified from the stored capability. Tool feasibility stays unmeasured with reason `tool_permission_not_recorded`. Unavailable satisfaction is not treated as evidence of a blocked objective.
+
+Lifecycle F.5.1 fields come from the terminal attempt. Requirement counts are not summed across the chain. When assembly marks `successor_trajectory_missing` or `conflicting_predecessor_links`, lifecycle F.5.1 fields are withheld as unmeasured with the same lineage reason used for objective satisfaction.
+
 ## Out of scope
 
-F.1, F.2, F.3, F.4.1, F.4.2, and F.4.3 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. Incremental scoring remains unstarted.
+F.1, F.2, F.3, F.4.1, F.4.2, F.4.3, and F.5.1 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. F.5.2 through F.5.4 and incremental scoring remain unstarted.

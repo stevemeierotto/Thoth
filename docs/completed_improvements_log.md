@@ -1,6 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (F.4.3 committed locally; F.4 complete)
+Last updated: 2026-12-31 (F.5.1 committed locally)
+
+
+
+## 2026-12-31 — F.5.1 objective satisfaction and unresolved requirements
+
+**Status:** Committed locally: engine `basic_agent` `11d9987` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, ranking, inference, or runtime-cognition change. F.5.2 information delivery and operation contribution follows.
+
+**Change:** The read-only lifecycle projection now joins durable Stage 2 capture for mechanical completion, model-assessed `goal_satisfaction`, verification status, verified satisfaction, `goal_progress`, post-attempt `information_requirements`, and a diagnostic `AssessmentContinuation::classify` result. Verification status is separate from verified satisfaction. An unverified axis leaves verified satisfaction unmeasured. A verified axis preserves its recorded polarity. Conflicting verification does not produce an authoritative judgment. Classification names assumed diagnostic context and unavailable runtime constraints. Unavailable satisfaction is not treated as evidence of a blocked objective. Tool-capability classification stays unmeasured because tool permission is not recorded. Lifecycle F.5.1 fields copy the terminal attempt and are withheld when the successor trajectory is missing or predecessor links conflict. Existing lineage qualifications are preserved.
+
+**Verification:** Focused lifecycle tests passed. Debug build succeeded. Offline `ctest -L '^pr$' -LE live` passed 156/156. Live tests were not run.
+
+**Out of scope:** F.5.2 information delivery and operation contribution, F.5.3 correction and recovery, F.5.4 intermediate reasoning and checkpoints, incremental scoring, isolation repairs, and pushes.
 
 
 

@@ -296,6 +296,10 @@ void testSelection() {
     life.erase("lineage_issues");
     life.erase("member_plan_ids");
     expect(life == base["lifecycles"][0], "select: lifecycle qualifications unchanged");
+    expect(life.contains("verified_satisfaction") && life.contains("verification_status")
+               && life.contains("goal_progress") && life.contains("information_requirements")
+               && life.contains("assessment_classification"),
+           "select: inspection lifecycle carries F.5.1 fields");
     expect(doc["measurement_limitations"] == base["measurement_limitations"],
            "select: limitations unchanged");
     for (Json a : base["attempts"]) {
@@ -455,6 +459,10 @@ void testUnrecorded() {
         expect(state(life["execution_success"]) == "unmeasured"
                    && state(life["objective_satisfaction"]) == "unmeasured"
                    && state(life["learning_value"]) == "unmeasured"
+                   && state(life["verified_satisfaction"]) == "unmeasured"
+                   && state(life["goal_progress"]) == "unmeasured"
+                   && state(life["information_requirements"]) == "unmeasured"
+                   && state(life["assessment_classification"]) == "unmeasured"
                    && state(life["retrieved_chunk_count"]) == "unmeasured",
                "unrecorded " + s + ": lifecycle judgments and totals withheld");
         const Json& a = r.document["attempts"][1];
@@ -493,6 +501,7 @@ void testConflict() {
                    && life["lineage_issue"] == "conflicting_predecessor_links"
                    && state(life["retrieved_chunk_count"]) == "unmeasured"
                    && state(life["execution_success"]) == "unmeasured"
+                   && state(life["verified_satisfaction"]) == "unmeasured"
                    && r.document["inspection_flags"]["predecessor_link_conflicts"].size() == 1
                    && life["predecessor_link_conflicts"][0]["predecessor_links"].size() == 2,
                std::string("conflict: ") + id + " incomplete and unattached");

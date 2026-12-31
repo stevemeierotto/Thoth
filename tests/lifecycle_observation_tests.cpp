@@ -248,6 +248,45 @@ const nlohmann::json* findLifecycle(const nlohmann::json& projection, const std:
     return nullptr;
 }
 
+nlohmann::json goalProgress(const std::string& status,
+                            const std::string& unresolved,
+                            const std::string& action,
+                            const std::string& capability,
+                            const std::string& tool = "") {
+    return {
+        {"status", status},
+        {"unresolved_reason", unresolved},
+        {"next_action_or_blocker", action},
+        {"next_capability", capability},
+        {"next_tool", tool},
+        {"further_reasoning_productive", status == "unevaluated" ? "unknown" : "yes"},
+    };
+}
+
+nlohmann::json requirementsEnvelope(const nlohmann::json& items) {
+    return {
+        {"schema_version", 1},
+        {"scope", "post_attempt_stage2_assessment_only"},
+        {"items", items},
+    };
+}
+
+nlohmann::json f51Capture(const std::string& plan_id,
+                          const nlohmann::json& goal,
+                          const nlohmann::json& progress,
+                          const nlohmann::json& requirements,
+                          const std::string& predecessor_plan = "") {
+    nlohmann::json capture = completeCapture(plan_id, predecessor_plan);
+    capture["evaluation"]["goal_satisfaction"] = goal;
+    if (!progress.is_null()) {
+        capture["evaluation"]["goal_progress"] = progress;
+    }
+    if (!requirements.is_null()) {
+        capture["information_requirements"] = requirements;
+    }
+    return capture;
+}
+
 } // namespace
 
 int main() {
@@ -1163,6 +1202,398 @@ int main() {
                        && life["observed_retrieved_chunk_count"].value("complete_total", true)
                               == false,
                    tag + "chain keeps observed sum only");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f51-unverified", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-f51-unverified")));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-unverified");
+        expect(attempt != nullptr, "f51 unverified: attempt present");
+        if (attempt) {
+            expect(attempt->at("execution_success").value("value", false) == true,
+                   "f51 unverified: mechanical completion stays measured true");
+            expect(attempt->at("objective_satisfaction").value("state", "") == kMeasured
+                       && attempt->at("objective_satisfaction").value("polarity", "") == "negative",
+                   "f51 unverified: model satisfaction keeps recorded polarity");
+            expect(attempt->at("verification_status").value("state", "") == kMeasured
+                       && attempt->at("verification_status").value("status", "") == "unverified",
+                   "f51 unverified: verification status is measured unverified");
+            expect(attempt->at("verified_satisfaction").value("state", "") == kUnmeasured
+                       && attempt->at("verified_satisfaction").value("reason", "") == "unverified"
+                       && !attempt->at("verified_satisfaction").contains("value"),
+                   "f51 unverified: verified satisfaction stays unmeasured, not false");
+        }
+    }
+
+    {
+        Sources sources;
+        auto goal = axis("evaluated", "negative");
+        goal["verified"] = true;
+        sources.trajectories.push_back(makeTrajectory(
+            "plan-f51-verified", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+            f51Capture("plan-f51-verified", goal, nullptr, nullptr)));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-verified");
+        expect(attempt != nullptr, "f51 verified: attempt present");
+        if (attempt) {
+            expect(attempt->at("verification_status").value("status", "") == "verified",
+                   "f51 verified: verification status is verified");
+            expect(attempt->at("verified_satisfaction").value("state", "") == kMeasured
+                       && attempt->at("verified_satisfaction").value("polarity", "") == "negative",
+                   "f51 verified: verified satisfaction preserves recorded polarity");
+            expect(attempt->at("objective_satisfaction").value("polarity", "") == "negative",
+                   "f51 verified: model satisfaction polarity stays distinct");
+        }
+    }
+
+    {
+        Sources sources;
+        auto goal = axis("evaluated", "positive");
+        goal["verified"] = true;
+        goal["verified_conflict"] = true;
+        auto capture = f51Capture("plan-f51-conflict", goal, nullptr, nullptr);
+        capture["evaluation"]["outcome_quality"]["verified"] = true;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f51-conflict", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-conflict");
+        expect(attempt != nullptr, "f51 conflict: attempt present");
+        if (attempt) {
+            expect(attempt->at("verification_status").value("status", "") == "conflict",
+                   "f51 conflict: verification status records the conflict");
+            expect(attempt->at("verified_satisfaction").value("state", "") == kUnmeasured
+                       && attempt->at("verified_satisfaction").value("reason", "")
+                              == "verified_conflict"
+                       && !attempt->at("verified_satisfaction").contains("polarity"),
+                   "f51 conflict: conflicting verification is not an authoritative judgment");
+            expect(attempt->at("objective_satisfaction").value("polarity", "") == "positive",
+                   "f51 conflict: model satisfaction remains separately readable");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = completeCapture("plan-f51-oq");
+        capture["evaluation"]["outcome_quality"]["verified"] = true;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f51-oq", static_cast<int>(PlanStatus::COMPLETED), 1.0, capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-oq");
+        expect(attempt != nullptr, "f51 outcome quality: attempt present");
+        if (attempt) {
+            expect(attempt->at("stage2").at("outcome_quality").value("verified", false) == true,
+                   "f51 outcome quality: verified outcome quality is visible");
+            expect(attempt->at("verified_satisfaction").value("state", "") == kUnmeasured
+                       && attempt->at("verified_satisfaction").value("reason", "") == "unverified",
+                   "f51 outcome quality: verified outcome quality is not verified satisfaction");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = unevaluatedCapture("plan-f51-uneval", false);
+        capture["evaluation"]["goal_progress"] = goalProgress("unevaluated", "", "", "");
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f51-uneval", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-uneval");
+        expect(attempt != nullptr, "f51 unevaluated: attempt present");
+        if (attempt) {
+            expect(attempt->at("objective_satisfaction").value("state", "") == kUnknown,
+                   "f51 unevaluated: model satisfaction stays unknown");
+            expect(attempt->at("verified_satisfaction").value("state", "") == kUnmeasured,
+                   "f51 unevaluated: verified satisfaction stays unmeasured");
+            expect(attempt->at("goal_progress").value("state", "") == kUnknown,
+                   "f51 unevaluated: unevaluated progress stays unknown");
+            expect(attempt->at("assessment_classification").value("state", "") == kUnknown
+                       && attempt->at("assessment_classification").value("skip_reason", "")
+                              == "goal_satisfaction_unavailable"
+                       && !attempt->at("assessment_classification").contains("class"),
+                   "f51 unevaluated: unavailable satisfaction is not a blocked objective");
+            expect(attempt->at("assessment_classification")
+                           .value("unavailable_satisfaction_is_not_evidence_of_blocked_objective",
+                                  false)
+                       == true,
+                   "f51 unevaluated: classification records the unavailable-satisfaction limit");
+        }
+    }
+
+    {
+        Sources sources;
+        auto traj = makeTrajectory("plan-f51-missing", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                   completeCapture("plan-f51-missing"));
+        traj.erase("capture");
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-missing");
+        expect(attempt != nullptr, "f51 missing capture: attempt present");
+        if (attempt) {
+            expect(attempt->at("verification_status").value("state", "") == kUnmeasured
+                       && attempt->at("verified_satisfaction").value("state", "") == kUnmeasured
+                       && attempt->at("goal_progress").value("state", "") == kUnmeasured
+                       && attempt->at("information_requirements").value("state", "") == kUnmeasured
+                       && attempt->at("assessment_classification").value("state", "")
+                              == kUnmeasured,
+                   "f51 missing capture: F.5.1 joins stay unmeasured");
+            expect(attempt->at("assessment_classification").value("skip_reason", "")
+                       == "evaluation_missing"
+                       && !attempt->at("assessment_classification").contains("class"),
+                   "f51 missing capture: missing evaluation is not a blocked objective");
+        }
+    }
+
+    {
+        Sources sources;
+        auto goal = axis("evaluated", "positive");
+        auto capture = f51Capture("plan-f51-empty", goal,
+                                  goalProgress("provisional", "", "", "none"),
+                                  requirementsEnvelope(nlohmann::json::array()));
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f51-empty", static_cast<int>(PlanStatus::COMPLETED), 1.0, capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-empty");
+        expect(attempt != nullptr, "f51 empty progress: attempt present");
+        if (attempt) {
+            expect(attempt->at("goal_progress").value("state", "") == kMeasured
+                       && attempt->at("goal_progress").value("unresolved_reason", "missing") == "",
+                   "f51 empty progress: evaluated empty unresolved_reason is measured");
+            expect(attempt->at("information_requirements").value("state", "") == kMeasured
+                       && attempt->at("information_requirements").value("item_count", -1) == 0,
+                   "f51 empty progress: empty envelope is measured count 0");
+        }
+    }
+
+    {
+        Sources sources;
+        auto goal = axis("evaluated", "negative");
+        nlohmann::json item = {
+            {"requirement_id", "req-1"},
+            {"statement", "Need the catalog page"},
+            {"status", "provisional"},
+            {"source", {{"kind", "stage2_assessment"}, {"trajectory_id", "traj-plan-f51-item"}}},
+            {"next_action_or_blocker", "Retrieve the catalog"},
+            {"next_capability", "retrieval"},
+            {"further_reasoning_productive", "yes"},
+        };
+        auto capture = f51Capture(
+            "plan-f51-item", goal,
+            goalProgress("provisional", "Need the catalog page", "Retrieve the catalog",
+                         "retrieval"),
+            requirementsEnvelope(nlohmann::json::array({item})));
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f51-item", static_cast<int>(PlanStatus::COMPLETED), 1.0, capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-item");
+        expect(attempt != nullptr, "f51 item: attempt present");
+        if (attempt) {
+            const auto& req = attempt->at("information_requirements");
+            expect(req.value("state", "") == kMeasured && req.value("item_count", 0) == 1,
+                   "f51 item: stored requirement is copied");
+            expect(req["items"][0].value("statement", "") == "Need the catalog page"
+                       && req["items"][0].value("requirement_id", "") == "req-1"
+                       && !req["items"][0].contains("justification")
+                       && !req["items"][0].contains("epistemic_class"),
+                   "f51 item: copied fields omit invented justification");
+            expect(attempt->at("goal_progress").value("unresolved_reason", "")
+                       == "Need the catalog page",
+                   "f51 item: unresolved_reason is copied from goal_progress");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = completeCapture("plan-f51-malformed");
+        capture["information_requirements"] = {{"scope", "post_attempt_stage2_assessment_only"},
+                                               {"items", "not-an-array"}};
+        sources.trajectories.push_back(makeTrajectory(
+            "plan-f51-malformed", static_cast<int>(PlanStatus::COMPLETED), 1.0, capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-malformed");
+        expect(attempt != nullptr, "f51 malformed: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_requirements").value("state", "") == kUnmeasured
+                       && attempt->at("information_requirements").value("reason", "")
+                              == "information_requirements_malformed"
+                       && !attempt->at("information_requirements").contains("item_count"),
+                   "f51 malformed: malformed envelope is unmeasured, not zero");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = f51Capture("plan-f51-satisfied", axis("evaluated", "positive"),
+                                  goalProgress("provisional", "", "", "none"), nullptr);
+        sources.trajectories.push_back(makeTrajectory(
+            "plan-f51-satisfied", static_cast<int>(PlanStatus::FAILED), 0.0, capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-satisfied");
+        expect(attempt != nullptr, "f51 satisfied class: attempt present");
+        if (attempt) {
+            expect(attempt->at("execution_success").value("value", true) == false,
+                   "f51 satisfied class: execution failure stays separate");
+            expect(attempt->at("assessment_classification").value("state", "") == kMeasured
+                       && attempt->at("assessment_classification").value("class", "") == "satisfied"
+                       && attempt->at("assessment_classification").value("observation_only", false)
+                              == true
+                       && attempt->at("assessment_classification")
+                                  .value("authorizes_continuation", true)
+                              == false,
+                   "f51 satisfied class: positive satisfaction classifies satisfied diagnostically");
+            expect(attempt->at("assessment_classification")["assumed_context"].value(
+                       "reflection_count", -1)
+                       == 0
+                       && attempt->at("assessment_classification")["unavailable_runtime_constraints"]
+                                  .dump()
+                                  .find("tool_registry")
+                              != std::string::npos,
+                   "f51 satisfied class: assumed context and unavailable constraints are explicit");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = f51Capture(
+            "plan-f51-actionable", axis("evaluated", "negative"),
+            goalProgress("provisional", "missing page", "Retrieve the missing page", "retrieval"),
+            nullptr);
+        sources.trajectories.push_back(makeTrajectory(
+            "plan-f51-actionable", static_cast<int>(PlanStatus::COMPLETED), 1.0, capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-actionable");
+        expect(attempt != nullptr, "f51 actionable: attempt present");
+        if (attempt) {
+            expect(attempt->at("assessment_classification").value("class", "") == "actionable",
+                   "f51 actionable: negative satisfaction with retrieval is actionable");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = f51Capture("plan-f51-blocked", axis("evaluated", "negative"),
+                                  goalProgress("provisional", "still unresolved", "", "none"),
+                                  nullptr);
+        sources.trajectories.push_back(makeTrajectory(
+            "plan-f51-blocked", static_cast<int>(PlanStatus::COMPLETED), 1.0, capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-blocked");
+        expect(attempt != nullptr, "f51 blocked: attempt present");
+        if (attempt) {
+            expect(attempt->at("assessment_classification").value("class", "") == "blocked"
+                       && attempt->at("assessment_classification").value("skip_reason", "")
+                              == "unresolved_without_next_action",
+                   "f51 blocked: available negative satisfaction without a next action is blocked");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = f51Capture(
+            "plan-f51-tool", axis("evaluated", "negative"),
+            goalProgress("provisional", "need tests", "Run the tests", "tool", "run_tests"),
+            nullptr);
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f51-tool", static_cast<int>(PlanStatus::COMPLETED), 1.0, capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-tool");
+        expect(attempt != nullptr, "f51 tool: attempt present");
+        if (attempt) {
+            expect(attempt->at("assessment_classification").value("state", "") == kUnmeasured
+                       && attempt->at("assessment_classification").value("reason", "")
+                              == "tool_permission_not_recorded"
+                       && attempt->at("assessment_classification").value("next_tool", "")
+                              == "run_tests"
+                       && !attempt->at("assessment_classification").contains("class"),
+                   "f51 tool: tool permission is unmeasured and not a measured block");
+        }
+    }
+
+    {
+        Sources sources;
+        auto capture = completeCapture("plan-f51-mid");
+        capture["mid_episode_assessment"] = {{"status", "accepted"},
+                                             {"goal_satisfaction", axis("evaluated", "positive")}};
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f51-mid", static_cast<int>(PlanStatus::COMPLETED), 1.0, capture));
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f51-mid");
+        expect(attempt != nullptr, "f51 mid-episode: attempt present");
+        if (attempt) {
+            expect(attempt->at("objective_satisfaction").value("polarity", "") == "negative",
+                   "f51 mid-episode: in-episode checkpoint does not rewrite Stage 2 satisfaction");
+            expect(attempt->at("goal_progress").value("state", "") == kUnmeasured,
+                   "f51 mid-episode: checkpoint is not read as post-attempt progress");
+        }
+    }
+
+    {
+        Sources sources;
+        auto terminal_goal = axis("evaluated", "negative");
+        sources.trajectories.push_back(makeTrajectory(
+            "plan-f51-root", static_cast<int>(PlanStatus::FAILED), 0.0,
+            f51Capture("plan-f51-root", axis("evaluated", "positive"),
+                       goalProgress("provisional", "", "", "none"),
+                       requirementsEnvelope(nlohmann::json::array()))));
+        sources.trajectories.push_back(makeTrajectory(
+            "plan-f51-succ", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+            f51Capture("plan-f51-succ", terminal_goal,
+                       goalProgress("provisional", "still missing", "Retrieve again", "retrieval"),
+                       requirementsEnvelope(nlohmann::json::array(
+                           {{{"requirement_id", "req-term"},
+                             {"statement", "still missing"},
+                             {"status", "provisional"}}})),
+                       "plan-f51-root")));
+        const auto projection = project(sources);
+        const auto* succ = findAttempt(projection, "plan-f51-succ");
+        const auto* life = findLifecycle(projection, "plan-f51-root");
+        expect(succ && life, "f51 lifecycle: chain present");
+        if (succ && life) {
+            expect(life->at("verified_satisfaction") == succ->at("verified_satisfaction")
+                       && life->at("goal_progress") == succ->at("goal_progress")
+                       && life->at("information_requirements")
+                              == succ->at("information_requirements")
+                       && life->at("assessment_classification")
+                              == succ->at("assessment_classification"),
+                   "f51 lifecycle: F.5.1 fields copy the terminal attempt");
+            expect(life->at("information_requirements").value("item_count", 0) == 1,
+                   "f51 lifecycle: requirement counts are not summed across the chain");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.assembly_fields = true;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f51-gap-root", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-f51-gap-root")));
+        Thoth::LifecycleObservation::UnrecordedSuccessor successor;
+        successor.plan_id = "plan-f51-gap-succ";
+        successor.links.push_back({"plan-f51-gap-root", "traj-plan-f51-gap-root", "plans"});
+        sources.unrecorded_successors.push_back(successor);
+        const auto projection = project(sources);
+        const auto* life = findLifecycle(projection, "plan-f51-gap-root");
+        expect(life != nullptr, "f51 withhold: lifecycle present");
+        if (life) {
+            expect(life->value("lineage_issue", "") == "successor_trajectory_missing"
+                       || (life->contains("lineage_issues")
+                           && life->at("lineage_issues").dump().find("successor_trajectory_missing")
+                                  != std::string::npos),
+                   "f51 withhold: missing successor keeps the lineage issue");
+            expect(life->at("verified_satisfaction").value("state", "") == kUnmeasured
+                       && life->at("verified_satisfaction").value("reason", "")
+                              == "successor_trajectory_missing"
+                       && life->at("goal_progress").value("state", "") == kUnmeasured
+                       && life->at("information_requirements").value("state", "") == kUnmeasured
+                       && life->at("assessment_classification").value("state", "") == kUnmeasured
+                       && life->at("verification_status").value("state", "") == kUnmeasured,
+                   "f51 withhold: missing successor withholds F.5.1 lifecycle fields");
+            expect(!life->at("assessment_classification").contains("class"),
+                   "f51 withhold: withheld classification is not a blocked objective");
         }
     }
 
