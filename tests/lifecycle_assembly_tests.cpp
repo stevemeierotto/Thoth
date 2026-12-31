@@ -300,6 +300,10 @@ void testSelection() {
                && life.contains("goal_progress") && life.contains("information_requirements")
                && life.contains("assessment_classification"),
            "select: inspection lifecycle carries F.5.1 fields");
+    expect(life.contains("information_acquisition") && life.contains("information_delivery")
+               && life.contains("information_omission") && life.contains("operation_records")
+               && life.contains("semantic_reliance") && life.contains("actual_contribution"),
+           "select: inspection lifecycle carries F.5.2 fields");
     expect(doc["measurement_limitations"] == base["measurement_limitations"],
            "select: limitations unchanged");
     for (Json a : base["attempts"]) {
@@ -463,6 +467,10 @@ void testUnrecorded() {
                    && state(life["goal_progress"]) == "unmeasured"
                    && state(life["information_requirements"]) == "unmeasured"
                    && state(life["assessment_classification"]) == "unmeasured"
+                   && state(life["information_acquisition"]) == "unmeasured"
+                   && state(life["information_delivery"]) == "unmeasured"
+                   && state(life["information_omission"]) == "unmeasured"
+                   && state(life["operation_records"]) == "unmeasured"
                    && state(life["retrieved_chunk_count"]) == "unmeasured",
                "unrecorded " + s + ": lifecycle judgments and totals withheld");
         const Json& a = r.document["attempts"][1];
@@ -502,6 +510,7 @@ void testConflict() {
                    && state(life["retrieved_chunk_count"]) == "unmeasured"
                    && state(life["execution_success"]) == "unmeasured"
                    && state(life["verified_satisfaction"]) == "unmeasured"
+                   && state(life["information_omission"]) == "unmeasured"
                    && r.document["inspection_flags"]["predecessor_link_conflicts"].size() == 1
                    && life["predecessor_link_conflicts"][0]["predecessor_links"].size() == 2,
                std::string("conflict: ") + id + " incomplete and unattached");

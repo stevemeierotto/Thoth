@@ -6,6 +6,7 @@
  * Licensed under the MIT License (see LICENSE in project root)
  */
 
+#include "alp_sha256.h"
 #include "json.hpp"
 #include "lifecycle_observation.h"
 #include "plan.h"
@@ -1594,6 +1595,669 @@ int main() {
                    "f51 withhold: missing successor withholds F.5.1 lifecycle fields");
             expect(!life->at("assessment_classification").contains("class"),
                    "f51 withhold: withheld classification is not a blocked objective");
+        }
+    }
+
+    {
+        const std::string same = "duplicate chunk text";
+        const std::string hash = Thoth::sha256Hex(same);
+        nlohmann::json traj = makeTrajectory("plan-f52-dup", static_cast<int>(PlanStatus::COMPLETED),
+                                             1.0, completeCapture("plan-f52-dup"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 2},
+               {"data",
+                {{"chunks", nlohmann::json::array({{{"file", "a.txt"}, {"content", same}},
+                                                  {{"file", "b.txt"}, {"content", same}}})}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence",
+                nlohmann::json::array({{{"source_step_id", "retrieve-context"},
+                                        {"chunk_index", 0},
+                                        {"content_sha256", hash},
+                                        {"file", "a.txt"}}})},
+               {"cm1_included_content_sha256", nlohmann::json::array({hash})},
+               {"synthesis_context_truncated", true},
+               {"synthesis_output_incomplete", false}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-dup");
+        expect(attempt != nullptr, "f52 duplicate: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_acquisition").value("state", "") == kMeasured
+                       && attempt->at("information_acquisition").value("complete_total", false)
+                              == true,
+                   "f52 duplicate: acquisition set is complete");
+            const auto& delivered =
+                attempt->at("information_delivery")["steps"][0]["included_evidence"][0];
+            expect(delivered.value("state", "") == kMeasured
+                       && delivered.value("chunk_index", -1) == 0
+                       && delivered.value("content_sha256", "") == hash,
+                   "f52 duplicate: delivery uses source_step_id, chunk_index, and hash");
+            const auto& omission = attempt->at("information_omission");
+            expect(omission.value("state", "") == kMeasured
+                       && omission.at("omitted_count").value("value", -1) == 1,
+                   "f52 duplicate: omitted occurrence is counted separately from duplicate content");
+            bool saw_omitted_index_one = false;
+            for (const auto& row : omission["steps"][0]["observed_omitted_or_unestablished"]) {
+                if (row.value("relationship", "") == "omitted" && row.value("chunk_index", -1) == 1
+                    && row.value("content_sha256", "") == hash) {
+                    saw_omitted_index_one = true;
+                }
+            }
+            expect(saw_omitted_index_one,
+                   "f52 duplicate: second occurrence with the same hash stays a distinct omission");
+            expect(attempt->at("semantic_reliance").value("state", "") == kUnmeasured
+                       && attempt->at("actual_contribution").value("state", "") == kUnmeasured,
+                   "f52 duplicate: delivery is not reliance or contribution");
+        }
+    }
+
+    {
+        nlohmann::json traj = makeTrajectory("plan-f52-mismatch",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-mismatch"));
+        const std::string content = "only stored chunk";
+        const std::string hash = Thoth::sha256Hex(content);
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 2},
+               {"data", {{"chunks", nlohmann::json::array({{{"file", "a.txt"},
+                                                           {"content", content}}})}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence",
+                nlohmann::json::array({{{"source_step_id", "retrieve-context"},
+                                        {"chunk_index", 0},
+                                        {"content_sha256", hash}}})},
+               {"synthesis_context_truncated", false}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-mismatch");
+        expect(attempt != nullptr, "f52 mismatch: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_acquisition").value("complete_total", true) == false
+                       && attempt->at("information_acquisition")["incomplete_reasons"].dump().find(
+                              "count_content_mismatch")
+                              != std::string::npos,
+                   "f52 mismatch: count/content mismatch qualifies acquisition");
+            expect(attempt->at("information_delivery")["steps"][0]["included_evidence"][0]
+                           .value("state", "")
+                       == kMeasured,
+                   "f52 mismatch: established delivery observation is preserved");
+            expect(attempt->at("information_omission").value("complete_total", true) == false
+                       && attempt->at("information_omission").at("omitted_count").value("state", "")
+                              == kUnmeasured,
+                   "f52 mismatch: incomplete acquisition does not claim a complete omission total");
+        }
+    }
+
+    {
+        nlohmann::json traj = makeTrajectory("plan-f52-absent-chunks",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-absent-chunks"));
+        traj["steps"] = nlohmann::json::array({
+            retrievalStep(1),
+            synthesisStep(1, false),
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-absent-chunks");
+        expect(attempt != nullptr, "f52 absent chunks: attempt present");
+        if (attempt) {
+            expect(attempt->at("retrieval_delivery").at("retrieved_chunk_count").value("value", 0)
+                       == 1,
+                   "f52 absent chunks: established retrieval count stays measured");
+            expect(attempt->at("information_acquisition").value("complete_total", true) == false
+                       && attempt->at("information_acquisition")["incomplete_reasons"].dump().find(
+                              "acquisition_chunks_absent")
+                              != std::string::npos,
+                   "f52 absent chunks: missing chunk contents qualify acquisition");
+            expect(attempt->at("information_omission").at("omitted_count").value("state", "")
+                       == kUnmeasured,
+                   "f52 absent chunks: omission total stays unmeasured");
+        }
+    }
+
+    {
+        const std::string content = "resolvable chunk";
+        const std::string hash = Thoth::sha256Hex(content);
+        nlohmann::json traj = makeTrajectory("plan-f52-malformed",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-malformed"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 1},
+               {"data", {{"chunks", nlohmann::json::array({{{"file", "a.txt"},
+                                                           {"content", content}}})}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence",
+                nlohmann::json::array({{{"source_step_id", "retrieve-context"},
+                                        {"content_sha256", hash}}})}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-malformed");
+        expect(attempt != nullptr, "f52 malformed ref: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_delivery")["steps"][0]["included_evidence"][0]
+                           .value("reason", "")
+                       == "malformed_delivery_reference",
+                   "f52 malformed ref: missing chunk_index is malformed");
+            expect(attempt->at("information_omission").value("complete_total", true) == false
+                       && attempt->at("information_omission").at("omitted_count").value("state", "")
+                              == kUnmeasured,
+                   "f52 malformed ref: omission total stays unmeasured");
+        }
+    }
+
+    {
+        const std::string content = "resolvable chunk";
+        nlohmann::json traj = makeTrajectory("plan-f52-unresolved",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-unresolved"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 1},
+               {"data", {{"chunks", nlohmann::json::array({{{"file", "a.txt"},
+                                                           {"content", content}}})}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence",
+                nlohmann::json::array({{{"source_step_id", "retrieve-context"},
+                                        {"chunk_index", 0},
+                                        {"content_sha256", "deadbeef"}}})}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-unresolved");
+        expect(attempt != nullptr, "f52 unresolved ref: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_delivery")["steps"][0]["included_evidence"][0]
+                           .value("reason", "")
+                       == "unresolved_delivery_reference",
+                   "f52 unresolved ref: hash mismatch is unresolved");
+            expect(attempt->at("information_acquisition").value("complete_total", false) == true,
+                   "f52 unresolved ref: acquisition observation stays established");
+            expect(attempt->at("information_omission").at("omitted_count").value("state", "")
+                       == kUnmeasured,
+                   "f52 unresolved ref: omission total stays unmeasured");
+        }
+    }
+
+    {
+        nlohmann::json traj = makeTrajectory("plan-f52-comp-omit",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-comp-omit"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "eval-1"},
+             {"type", static_cast<int>(StepType::TOOL)},
+             {"tool", {{"name", "evaluate"}}},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"data",
+                {{"kind", "framework_computation"},
+                 {"verification_scope", "arithmetic_comparison_boolean_only"},
+                 {"ops", nlohmann::json::array()}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence", nlohmann::json::array()},
+               {"included_computations",
+                nlohmann::json::array({{{"source_step_id", "eval-1"},
+                                        {"delivery", "omitted"},
+                                        {"content_sha256", "comp-hash"}}})},
+               {"computations_delivery", "omitted"}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-comp-omit");
+        expect(attempt != nullptr, "f52 computation omit: attempt present");
+        if (attempt) {
+            const auto& later = attempt->at("operation_records")["computations"][0]["later_delivery"][0];
+            expect(later.value("state", "") == kMeasured
+                       && later.value("explicit_omission", false) == true
+                       && later.value("delivery", "") == "omitted",
+                   "f52 computation omit: explicit omitted delivery is measured");
+        }
+    }
+
+    {
+        nlohmann::json traj = makeTrajectory("plan-f52-comp-absent",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-comp-absent"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "eval-1"},
+             {"type", static_cast<int>(StepType::TOOL)},
+             {"tool", {{"name", "evaluate"}}},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"data",
+                {{"kind", "framework_computation"},
+                 {"ops", nlohmann::json::array()}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result", {{"status", "success"}, {"included_evidence", nlohmann::json::array()}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-comp-absent");
+        expect(attempt != nullptr, "f52 computation absent: attempt present");
+        if (attempt) {
+            const auto& later = attempt->at("operation_records")["computations"][0]["later_delivery"][0];
+            expect(later.value("state", "") == kUnmeasured
+                       && later.value("reason", "") == "computation_delivery_absent"
+                       && later.value("explicit_omission", true) == false,
+                   "f52 computation absent: missing delivery record stays unmeasured");
+        }
+    }
+
+    {
+        nlohmann::json traj = makeTrajectory("plan-f52-zero", static_cast<int>(PlanStatus::COMPLETED),
+                                             1.0, completeCapture("plan-f52-zero"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 0},
+               {"data", {{"chunks", nlohmann::json::array()}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"}, {"included_evidence", nlohmann::json::array()}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-zero");
+        expect(attempt != nullptr, "f52 zero: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_acquisition").value("state", "") == kMeasured
+                       && attempt->at("information_acquisition")["steps"][0]["retrieved_chunk_count"]
+                                  .value("value", -1)
+                              == 0
+                       && attempt->at("information_acquisition").value("complete_total", false)
+                              == true,
+                   "f52 zero: recorded retrieval zero remains a measured complete set");
+            expect(attempt->at("information_omission").at("omitted_count").value("value", -1) == 0,
+                   "f52 zero: empty acquisition yields a measured empty omission total");
+        }
+    }
+
+    {
+        const std::string content = "hashed stored chunk";
+        const std::string hash = Thoth::sha256Hex(content);
+        nlohmann::json traj = makeTrajectory("plan-f52-hash", static_cast<int>(PlanStatus::COMPLETED),
+                                             1.0, completeCapture("plan-f52-hash"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 1},
+               {"data", {{"chunks", nlohmann::json::array({{{"file", "a.txt"},
+                                                           {"content", content}}})}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence",
+                nlohmann::json::array({{{"source_step_id", "retrieve-context"},
+                                        {"chunk_index", 0},
+                                        {"content_sha256", hash}}})}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-hash");
+        expect(attempt != nullptr, "f52 hash: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_acquisition")["steps"][0]["chunks"][0].value(
+                       "content_sha256", "")
+                       == hash,
+                   "f52 hash: stored chunk content yields a computed hash");
+            expect(attempt->at("information_delivery")["steps"][0]["included_evidence"][0].value(
+                       "resolved", false)
+                       == true,
+                   "f52 hash: included ref resolves against the named retrieval step");
+            expect(attempt->at("information_omission").at("omitted_count").value("value", -1) == 0,
+                   "f52 hash: delivered occurrence is not counted as omitted");
+        }
+    }
+
+    {
+        const std::string content = "kept chunk";
+        const std::string hash = Thoth::sha256Hex(content);
+        nlohmann::json traj = makeTrajectory("plan-f52-empty-chunk",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-empty-chunk"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 2},
+               {"data",
+                {{"chunks", nlohmann::json::array({{{"file", "empty.txt"}, {"content", ""}},
+                                                  {{"file", "keep.txt"},
+                                                   {"content", content}}})}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence",
+                nlohmann::json::array({{{"source_step_id", "retrieve-context"},
+                                        {"chunk_index", 1},
+                                        {"content_sha256", hash}}})}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-empty-chunk");
+        expect(attempt != nullptr, "f52 empty chunk: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_acquisition")["steps"][0]["chunks"][0].value(
+                       "eligible_for_delivery", true)
+                       == false,
+                   "f52 empty chunk: empty content is ineligible for delivery");
+            bool saw_ineligible = false;
+            for (const auto& row :
+                 attempt->at("information_omission")["steps"][0]["observed_omitted_or_unestablished"]) {
+                if (row.value("relationship", "") == "ineligible" && row.value("chunk_index", -1) == 0) {
+                    saw_ineligible = true;
+                }
+            }
+            expect(saw_ineligible, "f52 empty chunk: empty content is ineligible, not delivered");
+            expect(attempt->at("information_omission").at("omitted_count").value("value", -1) == 0,
+                   "f52 empty chunk: ineligible content is not counted as an omitted delivery");
+        }
+    }
+
+    {
+        const std::string content = "absent evidence chunk";
+        nlohmann::json traj = makeTrajectory("plan-f52-absent-evidence",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-absent-evidence"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 1},
+               {"data", {{"chunks", nlohmann::json::array({{{"file", "a.txt"},
+                                                           {"content", content}}})}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result", {{"status", "success"}, {"synthesis_context_truncated", false}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-absent-evidence");
+        expect(attempt != nullptr, "f52 absent evidence: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_delivery")["steps"][0].value("reason", "")
+                       == "included_evidence_absent",
+                   "f52 absent evidence: missing included_evidence leaves delivery unmeasured");
+            expect(attempt->at("information_omission").at("omitted_count").value("state", "")
+                       == kUnmeasured,
+                   "f52 absent evidence: missing included_evidence leaves omission unmeasured");
+        }
+    }
+
+    {
+        const std::string content = "conflict hash chunk";
+        const std::string hash = Thoth::sha256Hex(content);
+        nlohmann::json traj = makeTrajectory("plan-f52-hash-conflict",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-hash-conflict"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 1},
+               {"data", {{"chunks", nlohmann::json::array({{{"file", "a.txt"},
+                                                           {"content", content}}})}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence",
+                nlohmann::json::array({{{"source_step_id", "retrieve-context"},
+                                        {"chunk_index", 0},
+                                        {"content_sha256", hash}}})},
+               {"cm1_included_content_sha256", nlohmann::json::array({"other-hash"})}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-hash-conflict");
+        expect(attempt != nullptr, "f52 hash conflict: attempt present");
+        if (attempt) {
+            const auto& delivered = attempt->at("information_delivery")["steps"][0];
+            expect(delivered.at("hash_list_agreement").value("value", true) == false
+                       && delivered.at("hash_list_agreement").value("reason", "")
+                              == "hash_list_conflict"
+                       && delivered.value("authoritative_delivered_hashes", true) == false,
+                   "f52 hash conflict: disagreeing hash lists are not an authoritative delivered set");
+            expect(attempt->at("information_omission").at("omitted_count").value("state", "")
+                       == kUnmeasured,
+                   "f52 hash conflict: omission total stays unmeasured");
+        }
+    }
+
+    {
+        nlohmann::json traj = makeTrajectory("plan-f52-diag", static_cast<int>(PlanStatus::COMPLETED),
+                                             1.0, completeCapture("plan-f52-diag"));
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        sources.retrieval_diagnostics.push_back(
+            {{"diagnostics",
+              {{"plan_id", "plan-f52-diag"},
+               {"chunks_retrieved", 9},
+               {"chunk_hashes", nlohmann::json::array({"diag-hash"})}}}});
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-diag");
+        expect(attempt != nullptr, "f52 diagnostics: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_acquisition").value("complete_total", true) == false
+                       && attempt->at("information_acquisition").dump().find("diag-hash")
+                              == std::string::npos,
+                   "f52 diagnostics: diagnostics do not supply delivered counts or hashes");
+        }
+    }
+
+    {
+        nlohmann::json traj = makeTrajectory("plan-f52-tool", static_cast<int>(PlanStatus::COMPLETED),
+                                             1.0, completeCapture("plan-f52-tool"));
+        traj["steps"] = nlohmann::json::array({
+            {{"step_id", "tool-1"},
+             {"type", static_cast<int>(StepType::TOOL)},
+             {"tool", {{"name", "summarize_text"}}},
+             {"error", ""},
+             {"result", {{"status", "success"}, {"data", {{"summary", "recorded"}}}}}},
+            {{"step_id", "eval-1"},
+             {"type", static_cast<int>(StepType::TOOL)},
+             {"tool", {{"name", "evaluate"}}},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"data",
+                {{"kind", "framework_computation"},
+                 {"verification_scope", "arithmetic_comparison_boolean_only"}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence", nlohmann::json::array()},
+               {"included_computations",
+                nlohmann::json::array({{{"source_step_id", "eval-1"},
+                                        {"delivery", "full"},
+                                        {"content_sha256", "comp-full"}}})},
+               {"computations_delivery", "full"}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-tool");
+        expect(attempt != nullptr, "f52 tool: attempt present");
+        if (attempt) {
+            expect(attempt->at("operation_records")["tool_steps"][0].at("status").value("value", false)
+                       == true,
+                   "f52 tool: tool success is recorded");
+            expect(attempt->at("semantic_reliance").value("state", "") == kUnmeasured
+                       && attempt->at("actual_contribution").value("state", "") == kUnmeasured,
+                   "f52 tool: reliance and contribution stay unmeasured");
+            const auto& later = attempt->at("operation_records")["computations"][0]["later_delivery"][0];
+            expect(later.value("state", "") == kMeasured && later.value("delivery", "") == "full"
+                       && later.value("explicit_omission", true) == false,
+                   "f52 tool: full computation delivery is copied");
+        }
+    }
+
+    {
+        nlohmann::json traj = makeTrajectory("plan-f52-no-steps",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-no-steps"));
+        traj.erase("steps");
+        Sources sources;
+        sources.trajectories.push_back(traj);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-no-steps");
+        expect(attempt != nullptr, "f52 missing steps: attempt present");
+        if (attempt) {
+            expect(attempt->at("information_acquisition").value("state", "") == kUnmeasured
+                       && attempt->at("information_delivery").value("reason", "")
+                              == "trajectory_steps_absent"
+                       && attempt->at("information_omission").value("state", "") == kUnmeasured
+                       && attempt->at("operation_records").value("state", "") == kUnmeasured,
+                   "f52 missing steps: missing trajectory steps leave F.5.2 joins unmeasured");
+        }
+    }
+
+    {
+        const std::string same = "lifecycle copy chunk";
+        const std::string hash = Thoth::sha256Hex(same);
+        nlohmann::json root = makeTrajectory("plan-f52-life-root",
+                                             static_cast<int>(PlanStatus::FAILED), 0.0,
+                                             completeCapture("plan-f52-life-root"));
+        nlohmann::json succ = makeTrajectory("plan-f52-life-succ",
+                                             static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                                             completeCapture("plan-f52-life-succ", "plan-f52-life-root"));
+        succ["steps"] = nlohmann::json::array({
+            {{"step_id", "retrieve-context"},
+             {"type", static_cast<int>(StepType::RETRIEVAL)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"retrieved_chunk_count", 1},
+               {"data", {{"chunks", nlohmann::json::array({{{"file", "a.txt"},
+                                                           {"content", same}}})}}}}}},
+            {{"step_id", "synthesize"},
+             {"type", static_cast<int>(StepType::LLM)},
+             {"error", ""},
+             {"result",
+              {{"status", "success"},
+               {"included_evidence",
+                nlohmann::json::array({{{"source_step_id", "retrieve-context"},
+                                        {"chunk_index", 0},
+                                        {"content_sha256", hash}}})}}}},
+        });
+        Sources sources;
+        sources.trajectories.push_back(root);
+        sources.trajectories.push_back(succ);
+        const auto projection = project(sources);
+        const auto* attempt = findAttempt(projection, "plan-f52-life-succ");
+        const auto* life = findLifecycle(projection, "plan-f52-life-root");
+        expect(attempt && life, "f52 lifecycle: chain present");
+        if (attempt && life) {
+            expect(life->at("information_acquisition") == attempt->at("information_acquisition")
+                       && life->at("information_delivery") == attempt->at("information_delivery")
+                       && life->at("information_omission") == attempt->at("information_omission")
+                       && life->at("operation_records") == attempt->at("operation_records")
+                       && life->at("semantic_reliance") == attempt->at("semantic_reliance")
+                       && life->at("actual_contribution") == attempt->at("actual_contribution"),
+                   "f52 lifecycle: F.5.2 fields copy the terminal attempt");
+        }
+    }
+
+    {
+        Sources sources;
+        sources.assembly_fields = true;
+        sources.trajectories.push_back(
+            makeTrajectory("plan-f52-gap-root", static_cast<int>(PlanStatus::COMPLETED), 1.0,
+                           completeCapture("plan-f52-gap-root")));
+        Thoth::LifecycleObservation::UnrecordedSuccessor successor;
+        successor.plan_id = "plan-f52-gap-succ";
+        successor.links.push_back({"plan-f52-gap-root", "traj-plan-f52-gap-root", "plans"});
+        sources.unrecorded_successors.push_back(successor);
+        const auto projection = project(sources);
+        const auto* life = findLifecycle(projection, "plan-f52-gap-root");
+        expect(life != nullptr, "f52 withhold: lifecycle present");
+        if (life) {
+            expect(life->at("information_acquisition").value("state", "") == kUnmeasured
+                       && life->at("information_delivery").value("state", "") == kUnmeasured
+                       && life->at("information_omission").value("state", "") == kUnmeasured
+                       && life->at("operation_records").value("state", "") == kUnmeasured
+                       && life->at("semantic_reliance").value("reason", "")
+                              == "successor_trajectory_missing",
+                   "f52 withhold: missing successor withholds F.5.2 lifecycle fields");
         }
     }
 

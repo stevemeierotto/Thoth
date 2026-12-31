@@ -1,6 +1,18 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (F.5.1 committed locally)
+Last updated: 2026-12-31 (F.5.2 committed locally)
+
+
+
+## 2026-12-31 — F.5.2 information delivery and operation contribution
+
+**Status:** Committed locally: engine `basic_agent` `b60adca` (branch `fix/g1e-trajectory-default`); parent commit on `main` (gitlink, tests, this documentation). **Not pushed. Not deployed.** No scoring, prompt, ranking, inference, or runtime-cognition change. F.5.3 correction and recovery follows.
+
+**Change:** The read-only lifecycle projection now joins stored retrieval chunks, LLM included-evidence references, omission relationships, and tool/computation records. Chunk delivery and omission use `source_step_id`, `chunk_index`, and `content_sha256`. Duplicate content does not collapse acquisition occurrences. Incomplete acquisition, count/content mismatches, and malformed or unresolved delivery references keep established observations without claiming complete omission totals. Explicit computation omission is distinct from absent delivery records. Delivery is not semantic reliance or actual contribution. Lifecycle F.5.2 fields copy the terminal attempt and are withheld when the successor trajectory is missing or predecessor links conflict.
+
+**Verification:** Focused lifecycle tests passed. Debug build succeeded. Offline `ctest -L '^pr$' -LE live` passed 156/156. Live tests were not run.
+
+**Out of scope:** F.5.3 correction and recovery, F.5.4 intermediate reasoning and checkpoints, incremental scoring, isolation repairs, and pushes.
 
 
 

@@ -1,6 +1,6 @@
-# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3 / F.5.1)
+# Lifecycle observation projection (F.1 / F.2 / F.3 / F.4.1 / F.4.2 / F.4.3 / F.5.1 / F.5.2)
 
-**Status:** F.1 through F.4.3 implemented and committed locally 2026-12-30/31. F.4 is complete. F.5.1 is committed locally 2026-12-31. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
+**Status:** F.1 through F.4.3, F.5.1, and F.5.2 are committed locally 2026-12-30/31. F.4 is complete. Offline PR gate 156/156. Diagnostic only. Not a scoring change.  
 **Code:** `external/basic_agent/include/lifecycle_observation.h`, `external/basic_agent/src/lifecycle_observation.cpp`, `external/basic_agent/include/lifecycle_assembly.h`, `external/basic_agent/src/lifecycle_assembly.cpp`  
 **Tests:** `tests/lifecycle_observation_tests.cpp`, `tests/embedding_request_telemetry_tests.cpp`, `tests/mid_episode_assessment_tests.cpp`, `tests/in_plan_information_gap_recovery_tests.cpp`, `tests/egar_stage3_skeleton_tests.cpp`, `tests/egar_stage32_methodology_tests.cpp`, `tests/cm1_telemetry_tests.cpp`, `tests/lifecycle_assembly_tests.cpp` (F.4.3)  
 **Roadmap:** [`master_roadmap.md`](master_roadmap.md) §F
@@ -224,6 +224,25 @@ Missing evaluation or capture leaves these joins unmeasured. Unevaluated `goal_p
 
 Lifecycle F.5.1 fields come from the terminal attempt. Requirement counts are not summed across the chain. When assembly marks `successor_trajectory_missing` or `conflicting_predecessor_links`, lifecycle F.5.1 fields are withheld as unmeasured with the same lineage reason used for objective satisfaction.
 
+## F.5.2 information delivery and operation contribution
+
+The projection now joins stored retrieval chunks, LLM `included_evidence` references, and tool/computation records into four observation layers:
+
+| Observation | Source |
+|---|---|
+| `information_acquisition` | Retrieval step counts and stored chunk contents, with hashes computed from content |
+| `information_delivery` | LLM `included_evidence`, hash-list agreement, truncation, and prompt size |
+| `information_omission` | Prior acquired occurrences absent from that LLM step’s resolved included refs |
+| `operation_records` | Tool step status, stored-result presence, and later computation delivery |
+
+Chunk delivery and omission use `source_step_id`, `chunk_index`, and `content_sha256`. Duplicate content does not collapse acquisition occurrences. Empty chunk content is ineligible for delivery. Diagnostics, `retrieval_sets`, and cognitive metrics do not supply delivered counts or hashes.
+
+Incomplete acquisition, count/content mismatches, and malformed or unresolved delivery references keep established observations without claiming complete omission totals. Missing `included_evidence` leaves delivery and omission unmeasured. A present empty list is a measured empty set. Disagreeing `cm1_included_content_sha256` is a conflict and is not an authoritative delivered-hash set.
+
+Explicit computation omission is distinct from absent delivery records. A later LLM step that records `delivery=omitted` is a measured omission. A missing `included_computations` record stays unmeasured and is not treated as omission. Delivery is not semantic reliance or actual contribution; those remain unmeasured.
+
+Lifecycle F.5.2 fields come from the terminal attempt. Occurrence and omission counts are not summed across the chain. When assembly marks `successor_trajectory_missing` or `conflicting_predecessor_links`, lifecycle F.5.2 fields are withheld as unmeasured with the same lineage reason used for objective satisfaction. `mid_episode_assessment` and `information_gap_assessment` are not read.
+
 ## Out of scope
 
-F.1, F.2, F.3, F.4.1, F.4.2, F.4.3, and F.5.1 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. F.5.2 through F.5.4 and incremental scoring remain unstarted.
+F.1, F.2, F.3, F.4.1, F.4.2, F.4.3, F.5.1, and F.5.2 do not change mechanical scores, Stage 2 evaluation acceptance, retrieval ranking, prompts, or inference count. F.5.3, F.5.4, and incremental scoring remain unstarted.
