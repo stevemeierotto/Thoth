@@ -5,7 +5,7 @@
 **Architectural sequence:** [`master_roadmap.md`](master_roadmap.md)  
 **Historical record:** [`completed_improvements_log.md`](completed_improvements_log.md)
 
-This file holds item-level upcoming work, open findings, and deferred optimizations. Architectural sequencing A–L lives in `master_roadmap.md`. Completed repairs live in `completed_improvements_log.md`.
+This file holds item-level upcoming work, open findings, deferred optimizations, and the M0 security register. Architectural responsibilities A–L and the architectural development sequence M0–M9 live in `master_roadmap.md`. Completed repairs live in `completed_improvements_log.md`. Architectural M0–M9 is distinct from memory consolidation M1–M4.
 
 ---
 
@@ -61,23 +61,94 @@ Before making any changes:
 | 11 | Dynamic Plan Revision | High | ✅ Complete (see completed_improvements_log.md) |
 | 12 | Extended Agent & Tool Re-enablement | Medium | ✅ Complete (see completed_improvements_log.md) |
 
-**Active work:** Research forks that still need an owner decision are **B1** freeze ([`B1_PROTOCOL.md`](B1_PROTOCOL.md) v1.1 candidate), **E3** SCR harness, and **M5** vector benchmarks. **G1e** production weight is KEEP@−0.05; magnitude probes stay paused. **M4 ✅**. **E1 ✅**; **E2 Phases A–E ✅**. **C6 Phase 3 ✅** (sealed; no official window). **C6.4 v1.0** 🔒 2026-09-27 — prospective contract locked, not implemented ([`C6_phase4_protocol.md`](C6_phase4_protocol.md)). **GUI client/server:** Phase 0–12A ✅; Phase 12B+ remains a placeholder, not active work. **CSG-A** A.1–A.3 ✅; automatic cross-restart retrieval **deferred 2026-09-25** (Engine refactor). Supported path is the goal-banner **Run** button — [`CHAT_SESSION_GOAL_PROTOCOL.md`](CHAT_SESSION_GOAL_PROTOCOL.md). **CSG-B ✅ B.1–B.4** including manual acceptance 2026-09-13. Hierarchical subgoals, F-series, `apply_diff`, NODE, F+1, L3, and the DWP editor stay deferred. See `cursor_list.md`.
+**Active work:** Architectural **M0** security baseline is the current gate before cognitive implementation resumes; see the M0 security register below. Research forks that still need an owner decision are **B1** freeze ([`B1_PROTOCOL.md`](B1_PROTOCOL.md) v1.1 candidate), **E3** SCR harness, and memory-track **M5** vector benchmarks. **G1e** production weight is KEEP@−0.05; magnitude probes stay paused. Memory consolidation **M4 ✅**. **E1 ✅**; **E2 Phases A–E ✅**. **C6 Phase 3 ✅** (sealed; no official window). **C6.4 v1.0** 🔒 2026-09-27 — Phases 1 and 3–7 machinery are on `main`; Phase 8 is not approved; no official window is open ([`C6_phase4_protocol.md`](C6_phase4_protocol.md)). Incremental cognitive scoring remains architectural M1 and is not started; the scoring contract remains undecided. **GUI client/server:** Phase 0–12A ✅; Phase 12B+ remains a placeholder, not active work. **CSG-A** A.1–A.3 ✅; automatic cross-restart retrieval **deferred 2026-09-25** (Engine refactor). Supported path is the goal-banner **Run** button — [`CHAT_SESSION_GOAL_PROTOCOL.md`](CHAT_SESSION_GOAL_PROTOCOL.md). **CSG-B ✅ B.1–B.4** including manual acceptance 2026-09-13. Hierarchical subgoals, F-series, `apply_diff`, NODE, F+1, L3, and the DWP editor stay deferred. See `cursor_list.md`.
 
 **EGAR extraction research (2026-12-26):** Stage 3.1 identification and Stage 3.2 methodology extraction research is **CLOSED**. Further extraction development is **deferred, not abandoned**. Mechanical capture/sanitizer behavior remains; semantic extraction effectiveness is unproven. Stage 3.1 skeleton extraction and Stage 3.2 methodology extraction are both default-off as of 2026-12-30 (`THOTH_SKELETON_EXTRACTION`, `THOTH_METHODOLOGY_EXTRACTION`). See [`EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md`](EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md) and `completed_improvements_log.md`. Independent remaining EGAR objectives: **E3** SCR harness, **B1** freeze, and **C6.4** longitudinal observation. Recommended return point: **E3**.
 
 ---
 
+## M0 security register (2026-12-31)
+
+**Status:** 📋 Investigation registered. No source, Compose, container, firewall, or router change is approved by this register.
+**Sequence:** Architectural M0 in [`master_roadmap.md`](master_roadmap.md).
+**Supporting facts:** [`audit.md`](audit.md) (2026-06-18 snapshot; pending M0 re-audit), [`TOOLS.md`](TOOLS.md), [`plan_f_engine_runtime_http.md`](plan_f_engine_runtime_http.md), [`plan_i_docker_compose_v1.md`](plan_i_docker_compose_v1.md), [`THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md`](THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md).
+
+M0 establishes a verified security baseline before cognitive implementation resumes. Enforcement must be deterministic and independent of model judgment, cognitive scoring, or experiential learning. Documenting a placeholder control is not a repair unless effective enforcement already exists elsewhere.
+
+This register does **not** authorize starting an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure. Legitimate remote-access requirements and existing protections are established first. Containment changes are proposed only after that record exists.
+
+### Existing protections to reuse
+
+| Protection | Current fact |
+|---|---|
+| Host `--serve` default bind | `127.0.0.1` unless `--bind` or `THOTH_ENGINE_BIND` is set |
+| Compose llama host publishes | `127.0.0.1:8080` and `127.0.0.1:8081` in `docker-compose.yml` |
+| Planner tool interlock | Default `LLMPlanner` / `PlanValidator` reject `TOOL` steps |
+| Shell gate | `allow_shell_exec` defaults false on `run_tests` and `code_modify` build |
+| RAG sandbox | `IndexManager` rejects paths outside `agent_workspace/`; corpus names are sanitized |
+| Chat `evaluate` | Blocked on the chat path |
+| Retrieval admission | Scope / ALP / fixed-evidence containment when those modes apply |
+| HTTP library | Published engine vendors cpp-httplib 0.72.0 (`d244374` / parent `e96d180`) |
+
+### Confirmed from code and configuration
+
+| Item | Fact |
+|---|---|
+| Engine HTTP authentication | Plan F and Plan I excluded API authentication. Registered HTTP routes accept unauthenticated requests |
+| Compose Engine publish form | `docker-compose.yml` maps `"${THOTH_ENGINE_PUBLISH_PORT:-8090}:8090"` with no host-IP prefix. Isolated 8091/8092 inherit that mapping. Container bind `0.0.0.0` is the Plan I requirement |
+| Chat confirmation | Prompt text tells the model to supply `"confirmed": true`. `ToolRegistry` trusts that JSON field. No GUI confirmation handler was found in `src/` |
+| Goal-path confirmation | `WorkflowEngine` sets `confirmed=true` when the field is absent. Resume and hand-built plans skip `PlanValidator` |
+| `web_scrape` | Chat can invoke curl with redirects; `requires_confirmation()` is false; `allow_web` is stored and not consulted by the tool |
+| `ConstraintChecker` | Hard-coded path/domain denylist. Executive `TOOL` steps are labeled `tool_call`, so the domain list is not applied there. The tool-call cap never fires because `current_call_count` is unset |
+| Prompt-only tool flags | `enable_tools` and `looksLikeToolIntent` affect prompt assembly. `processToolCall` still parses model `tool_call` JSON |
+
+### Potential exposures
+
+- Compose Engine ports 8090/8091/8092 may be reachable beyond loopback when those stacks are running
+- Unauthenticated `/v1/chat` can reach slash commands and model-emitted tools if the port is reachable
+- Chat `web_scrape` of caller-chosen URLs, including redirects
+- Resume of a stored `TOOL` plan
+- Running Docker image may predate published UTF-8, Section F, and httplib 0.72.0 repairs
+
+### Unverified
+
+- Current live publish addresses for 8090/8091/8092. On 2026-12-31, host 8090 was not listening; 8081 and 8082 were loopback-only
+- Docker IPv6 publish behavior, host firewall, and router inbound IPv4/IPv6 policy
+- Whether the last-built Engine image contains the published repairs
+- Whether this libcurl build allows non-HTTP schemes
+- Operator remote-access requirements: host GUI, local `curl`, isolated stacks, LAN clients
+
+Host `eno1` has global IPv6 addresses and a default IPv6 route. That is host context for the later operator review. It is not itself proof of Engine exposure.
+
+### Investigation and repair sequence
+
+Each step stops for approval before repair, deployment, or firewall/router change. M0 closeout requires actual deterministic enforcement, not documentation alone.
+
+| Step | Work | Class |
+|---|---|---|
+| **M0.1** | Record legitimate remote-access requirements and existing protections from code, Compose files, and already-running listeners. Do not start an unauthenticated Engine with unrestricted publishing merely to demonstrate exposure. Operator inspects firewall/router policy. | Requirements and protections |
+| **M0.2** | After M0.1, propose containment only if the recorded access requirements and protections show a remaining exposure. Loopback publish of the form already used for llama is a candidate, not a predetermined change. Remote access, if required, needs a separate owner decision. | Containment proposal |
+| **M0.3** | Chat and HTTP confirmation must become an operator/runtime gate. Model-supplied `confirmed` is not authorization. | Authorization enforcement |
+| **M0.4** | Enforce `allow_web` / network policy at `web_scrape` execution; add confirmation or default-deny; restrict schemes and redirects. Inference HTTP stays on the existing backend path. | Network-boundary enforcement |
+| **M0.5** | Establish actual deterministic policy enforcement on chat and executive paths. Reuse existing choke points where they already enforce. `ConstraintChecker` documentation is not closeout unless that checker, or another existing gate, actually enforces the policy. | Policy enforcement |
+| **M0.6** | Identify the running image versus published UTF-8, Section F, and httplib 0.72.0. Deployment and reindexing stay operator actions. | Pending verified repairs |
+| **M0.7** | Re-audit against the post-repair Engine. Close M0 only with evidence that enforcement does not depend on model judgment, scoring, or learning. | Closeout |
+
+M0 does not include cognitive scoring, GRAG research, EGAR changes, or GUI restoration beyond confirmation authorization.
+
+---
+
 ## Retrieval — dense query-only default (2026-12-18)
 
-**Status:** 🔶 Dense default ✅ deployed to Docker Engine with verified 2048-token embedding capacity (`1c0c1ee`); Stage 0/E results accepted as sanitized-evidence baselines. PR-gate isolation (`8e30ec5`), TC-03 (`8117043`), fail-closed robustness mocks (`7706b21` / `17fb07e`), and UTF-8 evidence preservation (`75cc951` / `d5d48d2`) committed locally and verified (**127/127** offline PR gate, including separately uncommitted `copied_index`) — see `completed_improvements_log.md` 2026-12-18 and [`GRAG.md`](GRAG.md) §8.10. **`copied_index` publication regression closed 2026-12-31** as parent `07ede68`. **UTF-8 Docker Engine deployment + reindexing pending.** GRAG research stays paused; sealed Panel F results preserved.
+**Status:** 🔶 Dense default ✅ deployed to Docker Engine with verified 2048-token embedding capacity (`1c0c1ee`); Stage 0/E results accepted as sanitized-evidence baselines. PR-gate isolation (`8e30ec5`), TC-03 (`8117043`), fail-closed robustness mocks (`7706b21` / `17fb07e`), and UTF-8 evidence preservation (`75cc951` / `d5d48d2`) are published and verified (**127/127** offline PR gate, including separately uncommitted `copied_index`) — see `completed_improvements_log.md` 2026-12-18 and [`GRAG.md`](GRAG.md) §8.10. **`copied_index` publication regression closed 2026-12-31** as parent `07ede68`. **UTF-8 Docker Engine deployment + reindexing pending.** GRAG research stays paused; sealed Panel F results preserved.
 
 | Item | Status | Notes |
 |------|--------|-------|
-| Dense `dense_query` default; GRAG / `requirement_directed` explicit opt-in | ✅ Deployed | Engine `3dfb6eb`, parent `19500d8` (not pushed) |
+| Dense `dense_query` default; GRAG / `requirement_directed` explicit opt-in | ✅ Deployed | Engine `3dfb6eb`, parent `19500d8` |
 | Docker Engine rebuild + persistent `/workspace/prompt_templates` sync | ✅ Done (dense) / 📋 Pending (UTF-8) | Dense deployed; rebuild needed for UTF-8 engine `75cc951` + corpus reindexing |
 | Embedding context and physical batch capacity | ✅ Verified (2048 tokens) | `1c0c1ee` (`-c 2048 -b 2048 -ub 2048`); see [`EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md`](EMBEDDING_CAPACITY_INTEGRITY_RETROSPECTIVE_2026-12-16.md) |
 | Live integration and evidence-delivery verification | ✅ Baseline accepted | Stage 0/E results accepted as sanitized-evidence baselines prior to UTF-8 deployment |
-| PR-gate isolation, TC-03, fail-closed robustness mocks, UTF-8 preservation | ✅ Committed (local) | `8e30ec5`, `8117043`, `7706b21`/`17fb07e`, `75cc951`/`d5d48d2`; 127/127 offline PR gate |
+| PR-gate isolation, TC-03, fail-closed robustness mocks, UTF-8 preservation | ✅ Published | `8e30ec5`, `8117043`, `7706b21`/`17fb07e`, `75cc951`/`d5d48d2`; 127/127 offline PR gate. UTF-8 Docker deployment remains pending |
 | Scope-filter oversampling (`IndexManager::retrieveChunks`) | 🔮 Deferred | Authorized candidates can be crowded out before scope filtering; see `completed_improvements_log.md` for other deferred items |
 
 ---
@@ -123,25 +194,25 @@ Cognitive-state progress fields and the GRAG directional signal are research que
 
 **Not checked for any of the seven repairs:** ASan/TSan, production latency, and the Docker database.
 
-**F.1 (2026-12-30):** Read-only lifecycle observation projection is implemented locally. It does not change scores, prompts, or runtime cognition. See [`lifecycle_observation.md`](lifecycle_observation.md).
+**F.1 (2026-12-30):** Read-only lifecycle observation projection is published. It does not change scores, prompts, or runtime cognition. See [`lifecycle_observation.md`](lifecycle_observation.md).
 
-**F.2 (2026-12-30):** Stage 2 and CM-1 `experience_eval` calls are now appended to the existing generation-call log and consumed by the F.1 projection. Durable evaluation remains a capture join. Missing telemetry stays unmeasured. F.2 is committed locally.
+**F.2 (2026-12-30):** Stage 2 and CM-1 `experience_eval` calls are now appended to the existing generation-call log and consumed by the F.1 projection. Durable evaluation remains a capture join. Missing telemetry stays unmeasured. F.2 is published.
 
-**F.3 (2026-12-30):** Provider embedding requests are logged at the `EmbeddingEngine` boundary to sibling `embedding_calls.jsonl`. Generation-call counts stay generation-only. Observed request counts stay distinct from complete totals. The pre-plan goal embedding remains an explicit unowned limitation. F.3 is committed locally. Incremental scoring is not started.
+**F.3 (2026-12-30):** Provider embedding requests are logged at the `EmbeddingEngine` boundary to sibling `embedding_calls.jsonl`. Generation-call counts stay generation-only. Observed request counts stay distinct from complete totals. The pre-plan goal embedding remains an explicit unowned limitation. F.3 is published. Incremental scoring is not started.
 
-**F.4.1 (2026-12-30):** Measurement integrity is committed locally. The projection surfaces JSONL source availability and malformed skip counts, preserves unowned generation observations, and restricts completeness only for measurements that depend on an affected source. First-record-wins metrics behavior is retained. A clean source does not establish telemetry completeness. F.4.3 read-only lifecycle assembly is not started. Incremental scoring is not started.
+**F.4.1 (2026-12-30):** Measurement integrity is published. The projection surfaces JSONL source availability and malformed skip counts, preserves unowned generation observations, and restricts completeness only for measurements that depend on an affected source. First-record-wins metrics behavior is retained. A clean source does not establish telemetry completeness. F.4.3 later completed. Incremental scoring is not started.
 
-**F.4.2 (2026-12-30):** Remaining generation telemetry is committed locally. `mid_episode_assess`, `information_gap_assess`, `experience_skeleton`, `experience_methodology`, and `cm1_discovery` now append existing generation-call rows after each actual returned `generateCall`. Discarded checkpoint results log provider telemetry and leave unperformed parse and validation unmeasured. Discovery rows stay unowned. Chat `query()` traffic remains excluded. F.4.3 is committed locally. Incremental scoring is not started.
+**F.4.2 (2026-12-30):** Remaining generation telemetry is published. `mid_episode_assess`, `information_gap_assess`, `experience_skeleton`, `experience_methodology`, and `cm1_discovery` now append existing generation-call rows after each actual returned `generateCall`. Discarded checkpoint results log provider telemetry and leave unperformed parse and validation unmeasured. Discovery rows stay unowned. Chat `query()` traffic remains excluded. F.4.2 is published. Incremental scoring is not started.
 
-**F.4.3 (2026-12-30):** `thoth-engine --inspect-lifecycle <id>` assembles one goal lifecycle read-only from a private memory snapshot and the telemetry logs. Inspection starts no inference and leaves source files unchanged. Retrieval diagnostics no longer supply delivered counts. A recorded zero stays zero. A retrieval step without a count leaves the total unmeasured and keeps the observed count as an incomplete observation. Successor links found only in `plans` or in a checkpoint are attached with incomplete lineage; conflicting links attach to neither predecessor. Predecessor-link loss and stale diagnostic ownership are registered as separate open items and are not repaired. F.4 measurement integrity is complete. F.5 investigation of missing cognitive observations follows. Incremental scoring is not started.
+**F.4.3 (2026-12-30):** `thoth-engine --inspect-lifecycle <id>` assembles one goal lifecycle read-only from a private memory snapshot and the telemetry logs. Inspection starts no inference and leaves source files unchanged. Retrieval diagnostics no longer supply delivered counts. A recorded zero stays zero. A retrieval step without a count leaves the total unmeasured and keeps the observed count as an incomplete observation. Successor links found only in `plans` or in a checkpoint are attached with incomplete lineage; conflicting links attach to neither predecessor. Predecessor-link loss and stale diagnostic ownership are registered as separate open items and are not repaired. F.4 measurement integrity is complete. F.4.3 is published. F.5 investigation of missing cognitive observations follows. Incremental scoring is not started.
 
-**F.5.1 (2026-12-31):** Objective satisfaction and unresolved requirements are projected read-only from durable Stage 2 capture. Mechanical completion, model-assessed satisfaction, and verified satisfaction stay distinct. An unverified axis leaves verified satisfaction unmeasured. A verified axis preserves its recorded polarity. Conflicting verification does not produce an authoritative judgment. `AssessmentContinuation::classify` is reused diagnostically, with assumed context and unavailable runtime constraints named explicitly. Unavailable satisfaction is not treated as a blocked objective. F.5.1 is committed locally. F.5.2 is committed locally. F.5.3 is committed locally. F.5.4 is committed locally. F measurement is complete. Incremental scoring is not started.
+**F.5.1 (2026-12-31):** Objective satisfaction and unresolved requirements are projected read-only from durable Stage 2 capture. Mechanical completion, model-assessed satisfaction, and verified satisfaction stay distinct. An unverified axis leaves verified satisfaction unmeasured. A verified axis preserves its recorded polarity. Conflicting verification does not produce an authoritative judgment. `AssessmentContinuation::classify` is reused diagnostically, with assumed context and unavailable runtime constraints named explicitly. Unavailable satisfaction is not treated as a blocked objective. F.5.1 is published. F.5.2 is published. F.5.3 is published. F.5.4 is published. F measurement is complete. Incremental scoring is not started. The scoring contract remains undecided.
 
-**F.5.2 (2026-12-31):** Information delivery and operation contribution are projected read-only from stored retrieval chunks, included-evidence references, and tool/computation records. Chunk delivery and omission use `source_step_id`, `chunk_index`, and `content_sha256`. Duplicate content does not collapse acquisition occurrences. Incomplete acquisition sets, count/content mismatches, and malformed or unresolved delivery references keep established observations without claiming complete omission totals. Explicit computation omission is distinct from absent delivery records. Delivery is not semantic reliance or actual contribution. F.5.2 is committed locally. F.5.3 is committed locally. F.5.4 is committed locally. F measurement is complete. Incremental scoring is not started.
+**F.5.2 (2026-12-31):** Information delivery and operation contribution are projected read-only from stored retrieval chunks, included-evidence references, and tool/computation records. Chunk delivery and omission use `source_step_id`, `chunk_index`, and `content_sha256`. Duplicate content does not collapse acquisition occurrences. Incomplete acquisition sets, count/content mismatches, and malformed or unresolved delivery references keep established observations without claiming complete omission totals. Explicit computation omission is distinct from absent delivery records. Delivery is not semantic reliance or actual contribution. F.5.2 is published. F.5.3 is published. F.5.4 is published. F measurement is complete. Incremental scoring is not started. The scoring contract remains undecided.
 
-**F.5.3 (2026-12-31):** Correction and recovery are projected read-only from revision, `self_correct`, reflection/Slice C continuation, and information-gap recovery records. Assessment, initiation, action completion, substantive change, and verified resolution stay distinct. Accepted revision does not establish substantive plan change. Recovery-step presence does not establish successful retrieval. Outcome changes require comparable before-and-after observations; otherwise subsequent outcomes stay separate. Predecessor and successor correction relationships are preserved without aggregate counts. F.5.3 is committed locally. F.5.4 is committed locally. F measurement is complete. Incremental scoring is not started.
+**F.5.3 (2026-12-31):** Correction and recovery are projected read-only from revision, `self_correct`, reflection/Slice C continuation, and information-gap recovery records. Assessment, initiation, action completion, substantive change, and verified resolution stay distinct. Accepted revision does not establish substantive plan change. Recovery-step presence does not establish successful retrieval. Outcome changes require comparable before-and-after observations; otherwise subsequent outcomes stay separate. Predecessor and successor correction relationships are preserved without aggregate counts. F.5.3 is published. F.5.4 is published. F measurement is complete. Incremental scoring is not started. The scoring contract remains undecided.
 
-**F.5.4 (2026-12-31):** Intermediate reasoning and checkpoints are projected read-only from stored LLM conclusions, intermediate-conclusion delivery records, mid-episode assessments, and extraction records. `generated_reasoning` records model-generated conclusions and is not proof of meaningful or correct reasoning. Incomplete-output qualifications stay on the recorded conclusion. Missing or null incomplete-output flags leave conclusion completeness unmeasured. Delivery classifications, source identity, and character counts are checked for consistency. Conflicting records are preserved without authoritative delivery measurements. Checkpoint assessment stays distinct from Stage 2 satisfaction. Extraction status is copied without grading extraction. Verified reasoning correctness stays unmeasured. F.5.3 recovery observations are not duplicated. F.5.4 is committed locally. F measurement is complete. Incremental scoring is not started.
+**F.5.4 (2026-12-31):** Intermediate reasoning and checkpoints are projected read-only from stored LLM conclusions, intermediate-conclusion delivery records, mid-episode assessments, and extraction records. `generated_reasoning` records model-generated conclusions and is not proof of meaningful or correct reasoning. Incomplete-output qualifications stay on the recorded conclusion. Missing or null incomplete-output flags leave conclusion completeness unmeasured. Delivery classifications, source identity, and character counts are checked for consistency. Conflicting records are preserved without authoritative delivery measurements. Checkpoint assessment stays distinct from Stage 2 satisfaction. Extraction status is copied without grading extraction. Verified reasoning correctness stays unmeasured. F.5.3 recovery observations are not duplicated. F.5.4 is published. F measurement is complete. Incremental scoring is not started. The scoring contract remains undecided.
 
 **Section F publication and `copied_index` closeout (2026-12-31):** Section F measurement is published as parent `c5b4eca` / engine `aacb037`. The subsequent `copied_index` CI regression is closed by parent `07ede68`; engine remains `aacb037`. Publication checkpoint: parent `07ede68` / engine `aacb037`. See `completed_improvements_log.md` 2026-12-31.
 
@@ -195,7 +266,7 @@ Findings from the goal-embedding investigation, tracked separately. Completed re
 
 ## C6 Phase 4 — prospective longitudinal protocol (C6.4)
 
-**Status:** 🔒 **Locked** 2026-09-27. Phase 1 instrumentation is implemented. Phase 3 prospective identity is implemented. Phase 4 successor episodic evaluation is on branch `c6/phase-4`. Phase 5 window attribution is on branch `c6/phase-5`. Phase 6 analysis is on branch `c6/phase-6`. Phase 7 plan event order is on branch `c6/phase-7`. None of those branches are merged. Phase 8 is not started. No window opened. No authoritative episodic stratum has been run.  
+**Status:** 🔒 **Locked** 2026-09-27. Phase 1 instrumentation is implemented. Phase 3 prospective identity, Phase 4 successor episodic evaluation, Phase 5 window attribution, Phase 6 analysis, and Phase 7 plan event order are on `main`. Phase 8 is not started. No window opened. No authoritative episodic stratum has been run. Historical log entries retain their commit-time “not merged” wording.
 **Authority:** [`C6_phase4_protocol.md`](C6_phase4_protocol.md) C6.4 v1.0  
 **Relationship to the section below:** C6.3 v0.2.1 and its promotion text stay historical. No official C6.3 window was collected. New prospective evidence and promotion eligibility follow C6.4. An owner-signed promotion record, when one exists, is still written in this file. None exists.
 

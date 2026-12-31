@@ -1,30 +1,68 @@
 # Thoth Master Roadmap
 
 **Date:** 2026-12-31  
-**Role:** Architectural development roadmap  
+**Role:** Architectural responsibility structure A–L, and architectural development sequence M0–M9
 **Open-work register:** [`improvements.md`](improvements.md)  
 **Historical record:** [`completed_improvements_log.md`](completed_improvements_log.md)
 
-This document sequences architectural work. Item-level tickets, open findings, and deferred optimizations live in `improvements.md`. Completed repairs, measured call counts, and verification evidence live in `completed_improvements_log.md`. Read those files for detail; this roadmap points to them.
+This document records architectural responsibilities A–L and sequences architectural work as M0–M9. Item-level tickets, open findings, deferred optimizations, and the M0 security register live in `improvements.md`. Completed repairs, measured call counts, and verification evidence live in `completed_improvements_log.md`. Read those files for detail; this roadmap points to them.
+
+Architectural **M0–M9** is the development sequence. Memory consolidation **M1–M4** is a separate completed memory track. The two numbering schemes are not interchangeable.
 
 ## Current baseline
 
 | Item | Pin |
 |---|---|
-| Published parent HEAD | `07ede68` on `main` |
+| Current parent HEAD | `2d09c3a` on `main` |
 | Published engine HEAD | `aacb037` on `fix/g1e-trajectory-default` |
 | Last publication checkpoint | 2026-12-31 parent `07ede68` / engine `aacb037` |
 | Historical certified product baseline | `e5d5e24` |
 
-The 2026-12-31 Section F measurement publication is parent `c5b4eca` / engine `aacb037`. The `copied_index` publication regression is closed by parent `07ede68`. F measurement is complete. Incremental scoring remains pending. Docker deployment of those commits is pending. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) remains pending Docker deployment and reindexing. See `AGENTS.md` and the log.
+Parent `2d09c3a` is the documentation pin of checkpoint `07ede68`. The 2026-12-31 Section F measurement publication is parent `c5b4eca` / engine `aacb037`. The `copied_index` publication regression is closed by parent `07ede68`. F measurement is complete. Incremental scoring remains pending, and the scoring contract remains undecided. Docker deployment of those commits is pending. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) remains pending Docker deployment and reindexing. The 2026-12-22 cpp-httplib 0.72.0 upgrade is on the published engine; Docker deployment of that image is unverified in the M0 register. See `AGENTS.md` and the log.
+
+## Architectural responsibilities
+
+**A–L remain the architectural responsibility structure.** Each letter keeps its existing ownership, findings, deferred items, and document references. Sections A–L below are that structure.
+
+| ID | Responsibility |
+|---|---|
+| **A** | Information architecture and efficiency |
+| **B** | ExecutiveController and workflow |
+| **C** | Planning and reasoning |
+| **D** | Retrieval and grounding |
+| **E** | Cognate and memory |
+| **F** | Lifecycle measurement and incremental scoring |
+| **G** | EGAR and experiential learning |
+| **H** | Integrated cognitive feedback loop |
+| **I** | Production security, reliability and deployment |
+| **J** | GUI and user experience |
+| **K** | Scientific validation and documentation |
+| **L** | Future architectural expansion |
 
 ## Development sequence
 
-**A → F measurement → evidence-driven B/C/D improvements → F scoring → E/G → H integration.**
+**Architectural M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8 → M9.**
 
-Section A’s initial pass is complete. F lifecycle measurement is complete with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, F.4.3 read-only lifecycle assembly, and F.5.1 through F.5.4 cognitive observations. B, C, and D improvements after that pass can use those observations. F incremental scoring remains pending. E and G follow scoring. H integrates the loop.
+| Milestone | Objective | Primary responsibilities |
+|---|---|---|
+| **M0** | Security baseline: immediate exposure, authentication, authorization, and operational boundaries | I, with J/K evidence |
+| **M1** | Incremental cognitive scoring: preserve mechanical scoring independently; establish component-based cognitive evaluation from completed Section F observations. The scoring contract remains undecided. | F |
+| **M2** | Grounded Stage 2 assessment: deterministic findings, protected evidence delivery, independently verified anchor episodes | B, C, D, F |
+| **M3** | Experience qualification: promotion, retention, graph reinforcement, and legacy experience eligibility | E, G |
+| **M4** | Immediate cognitive feedback: connect validated evaluation to executive, planning, retrieval, reasoning, and correction | B, C, D, H |
+| **M5** | Safe experiential learning: EGAR representation, strategy selection, and beneficial reuse without prior-verdict leakage | G |
+| **M6** | Integrated architectural completion: both cognitive feedback loops, information contracts, and explicit default-feature decisions | H |
+| **M7** | Scientific validation: reproducible correctness, recovery, and experiential learning results | K |
+| **M8** | Production readiness: outstanding reliability, deployment, and essential GUI integration | I, J |
+| **M9** | Return to GRAG research: evaluate goal-relative retrieval against the completed, pinned dense-RAG cognitive baseline | D |
 
-**I** (production security, reliability, and deployment) and **K** (scientific validation and documentation) continue throughout.
+Section A’s initial pass is complete. F lifecycle measurement is complete with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, F.4.3 read-only lifecycle assembly, and F.5.1 through F.5.4 cognitive observations. Those observations are inputs to later M1 evaluation. They do not themselves define a scoring contract.
+
+**M0 is the gate before cognitive implementation resumes.** Security enforcement must be deterministic and independent of model judgment, cognitive scoring, or experiential learning. M0 detail, classifications, and the investigation sequence live in `improvements.md`.
+
+**I** (production security, reliability, and deployment) and **K** (scientific validation and documentation) continue throughout. Security, reliability, regression testing, and scientific documentation remain ongoing responsibilities.
+
+Closed research findings stay closed: GRAG pause and sealed Panel F FAIL, extraction closeout, E2 lift 0.0, G1e `w_t=-0.05` with magnitude tuning paused, and C6.4 with no official window. Deferred L-expansion stays deferred.
 
 No item in this sequence is approved for implementation by this document.
 
@@ -55,7 +93,7 @@ Remaining deferred optimizations and correctness items stay in `improvements.md`
 
 ExecutiveController owns planning, dispatch, observation, revision, reflection, recovery, and persistence. WorkflowEngine dispatches steps and tools. Prefetch ownership, cross-plan result isolation, and successor prefetch isolation were repaired on 2026-12-29.
 
-Further B work follows F measurement and evidence. Open findings such as parallel step results after revision, repeated completed steps, timeout cancellation, lock-order, and abort-during-successor planning stay in `improvements.md`.
+Further B work follows F measurement and evidence, and waits on the M0 security baseline before cognitive implementation resumes. Open findings such as parallel step results after revision, repeated completed steps, timeout cancellation, lock-order, and abort-during-successor planning stay in `improvements.md`.
 
 Architecture: [`PLAN.md`](PLAN.md), [`cognate.md`](cognate.md).
 
@@ -65,7 +103,7 @@ Architecture: [`PLAN.md`](PLAN.md), [`cognate.md`](cognate.md).
 
 **Status:** Dynamic planning and revision are implemented. Experience injection exists. Reasoning-field integration is unfinished research.
 
-`LLMPlanner` produces variable-length plans. Strategy, trajectory, and plan-reuse hints can enter the planner prompt. Synthesis delivers retrieved evidence and prior conclusions under a character budget. Later C work uses F measurement to decide which planner and reasoning changes are justified.
+`LLMPlanner` produces variable-length plans. Strategy, trajectory, and plan-reuse hints can enter the planner prompt. Synthesis delivers retrieved evidence and prior conclusions under a character budget. Later C work uses F measurement to decide which planner and reasoning changes are justified. Grounded Stage 2 assessment belongs to architectural M2.
 
 Architecture: [`PLAN.md`](PLAN.md). Reasoning-field and computational-reasoning records stay in their existing docs and in `improvements.md`.
 
@@ -73,7 +111,7 @@ Architecture: [`PLAN.md`](PLAN.md). Reasoning-field and computational-reasoning 
 
 ## D — Retrieval and grounding
 
-**Status:** Dense query-only ranking is the deployed default. GRAG and `requirement_directed` are explicit opt-ins. GRAG research is paused.
+**Status:** Dense query-only ranking is the deployed default. GRAG and `requirement_directed` are explicit opt-ins. GRAG research is paused. Architectural M9 returns to GRAG research only after the dense-RAG cognitive baseline is pinned.
 
 Grounding depends on retrieval delivery into synthesis, included-evidence hashes, and later assessment. Dense query-embedding reuse completed in Section A. Scope-filter oversampling, UTF-8 Docker deployment, and remaining text-handling items stay in `improvements.md`, `GRAG.md` §8.10, and the log.
 
@@ -87,7 +125,7 @@ Architecture: [`GRAG.md`](GRAG.md).
 
 Cognate stores plans, trajectories, strategies, and graph memory. FactStore holds structured facts. Memory files under `agent_workspace/` are system-managed.
 
-E work in the development sequence follows F scoring. Open memory items, including M5, stay in `improvements.md`.
+E work in the development sequence follows architectural M1 scoring. Memory consolidation M1–M4 remains complete and is distinct from architectural M1. Open memory items, including memory-track M5 vector benchmarks, stay in `improvements.md`.
 
 Architecture: [`cognate.md`](cognate.md), [`memory_architecture.md`](memory_architecture.md).
 
@@ -95,7 +133,7 @@ Architecture: [`cognate.md`](cognate.md), [`memory_architecture.md`](memory_arch
 
 ## F — Lifecycle measurement and incremental scoring
 
-**Status:** F.1 through F.5.4 are published. F measurement is complete. Incremental scoring remains pending.
+**Status:** F.1 through F.5.4 are published. F measurement is complete. Incremental scoring remains pending. The scoring contract remains undecided.
 
 These are two distinct stages.
 
@@ -111,11 +149,11 @@ F.1 consolidates existing trajectory, cognitive-metrics, generation-call, and re
 
 ### F scoring
 
-Incremental scoring comes after reliable observations exist. Only then may evidence justify rewards, penalties, or changes to existing scoring.
+Incremental scoring comes after reliable observations exist. Only then may evidence justify rewards, penalties, or changes to existing scoring. Architectural M1 is that later scoring stage. The scoring contract remains under discussion and is not finalized by this roadmap.
 
-Scoring work that skips measurement is out of sequence.
+Scoring work that skips measurement is out of sequence. Cognitive scoring implementation also waits on M0.
 
-Lifecycle records already stored for trajectories, cognitive metrics, and evaluation capture are candidate observation sources. Whether they support later aggregate scoring is a measurement question, not a current scoring change.
+Lifecycle records already stored for trajectories, cognitive metrics, and evaluation capture are candidate observation sources. Whether they support later aggregate scoring is a measurement question, not a current scoring change. Mechanical scoring stays independently preserved.
 
 ---
 
@@ -129,7 +167,7 @@ Stage 1 capture and Stage 2 evaluation remain the durable episode record. Strate
 
 Skeleton extraction (Stage 3.1) and methodology extraction (Stage 3.2) remain research mechanisms. They are retained future experiential-learning research. They are not predetermined final solutions. Both are default-off (`THOTH_SKELETON_EXTRACTION`, `THOTH_METHODOLOGY_EXTRACTION`). Historical skeletons stay readable. Semantic fidelity is unproven.
 
-G development in this sequence follows F scoring. Resuming extraction research requires an explicit owner decision.
+G development in this sequence follows architectural M1 scoring, then M3 qualification and M5 safe reuse. Resuming extraction research requires an explicit owner decision.
 
 ---
 
@@ -137,7 +175,7 @@ G development in this sequence follows F scoring. Resuming extraction research r
 
 **Status:** Not started as an integration stage.
 
-H is the later integration of measured lifecycle signals, grounded retrieval, planning, memory, and experiential learning into one feedback loop. It waits on F scoring and on E/G work.
+H is the later integration of measured lifecycle signals, grounded retrieval, planning, memory, and experiential learning into one feedback loop. It waits on architectural M1 scoring and on E/G work, and it is closed by architectural M6.
 
 Existing reflection, revision, and strategy injection are current loop pieces. They are not H closeout.
 
@@ -145,11 +183,13 @@ Existing reflection, revision, and strategy injection are current loop pieces. T
 
 ## I — Production security, reliability and deployment
 
-**Status:** Continues throughout.
+**Status:** Continues throughout. Architectural M0 is the current security-baseline gate.
 
 Security gates, confirmation, sandboxing, crash recovery, and Docker deployment stay in force during every later section. Open reliability items include timeout cancellation, UTF-8 Docker deployment, and unreproduced lock-order and abort findings. Those tickets stay in `improvements.md` and `AGENTS.md`.
 
-Section A repairs are committed locally and not deployed.
+M0 must establish actual deterministic enforcement. Documentation of a placeholder checker is not a security repair unless effective enforcement already exists elsewhere. Exposure investigation must first establish legitimate remote-access requirements and existing protections. Starting an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure is out of sequence.
+
+Section A repairs are published. Docker deployment of later published images remains pending.
 
 ---
 
@@ -159,7 +199,7 @@ Section A repairs are committed locally and not deployed.
 
 The GUI talks to the engine through `AgentInterface`. Goal-banner **Run** starts or restarts a plan. **Send** stays chat-only. File → Export Session is unimplemented.
 
-GUI work follows `docs/architectural_facts.md` §8 and [`GUI_RESTORATION_PROTOCOL.md`](GUI_RESTORATION_PROTOCOL.md). Open GUI items stay in `improvements.md` and `AGENTS.md`.
+GUI work follows `docs/architectural_facts.md` §8 and [`GUI_RESTORATION_PROTOCOL.md`](GUI_RESTORATION_PROTOCOL.md). Open GUI items stay in `improvements.md` and `AGENTS.md`. Essential GUI integration belongs to architectural M8. Chat confirmation UX is an M0 authorization concern and is registered in `improvements.md`.
 
 ---
 
@@ -169,11 +209,12 @@ GUI work follows `docs/architectural_facts.md` §8 and [`GUI_RESTORATION_PROTOCO
 
 Claims require measured evidence, sealed records where a protocol exists, and documentation that distinguishes implemented machinery from proven learning. B1 freeze, E3, C6.4, and benchmark environment pinning stay in `improvements.md`. Protocol text is not revised by this roadmap.
 
-Documentation roles:
+Architectural M7 is the later scientific-validation milestone. Documentation roles:
 
-- this file — architectural sequence
-- `improvements.md` — open-work register
+- this file — architectural responsibilities A–L and development sequence M0–M9
+- `improvements.md` — open-work register, including the M0 security register
 - `completed_improvements_log.md` — historical record
+- `AGENTS.md` — development instructions and authoritative documentation references
 
 ---
 
@@ -181,4 +222,4 @@ Documentation roles:
 
 **Status:** Deferred until an owner promotion or schedule exists.
 
-L holds later expansion that is specified or stubbed and not in the current sequence: hierarchical subgoals, F-series promotion, NODE execution, `apply_diff`, self-building Phase 5, GUI Phase 12B+, Plan L3, F+1, the DWP editor, and Zenodo V3. Details stay in `improvements.md` and `AGENTS.md`.
+L holds later expansion that is specified or stubbed and not in the current M0–M9 sequence: hierarchical subgoals, F-series promotion, NODE execution, `apply_diff`, self-building Phase 5, GUI Phase 12B+, Plan L3, F+1, the DWP editor, and Zenodo V3. Details stay in `improvements.md` and `AGENTS.md`. M9 returns to GRAG research only after the dense-RAG cognitive baseline is pinned; it does not reopen L.

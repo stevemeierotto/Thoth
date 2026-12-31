@@ -4,9 +4,9 @@
 
 This document describes the architecture, conventions, and critical rules for this project. Following these guidelines ensures changes integrate cleanly and preserve the system's design integrity.
 
-**Last Updated**: 2026-12-31 (copied_index publication regression closed; parent `07ede68`, engine `aacb037`)
+**Last Updated**: 2026-12-31 (architectural M0–M9 sequence and M0 security register; parent `2d09c3a`, engine `aacb037`)
 
-**Status**: Current published baseline — parent `07ede68` on `main`, engine `aacb037` on `fix/g1e-trajectory-default`. Last publication checkpoint 2026-12-31 parent `07ede68` / engine `aacb037`. Historical certified product baseline `e5d5e24`. Architectural sequence: `docs/master_roadmap.md`. Section A initial pass is complete. F lifecycle measurement is complete with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, F.4.3 read-only lifecycle assembly, F.5.1 objective-satisfaction projection, F.5.2 information-delivery projection, F.5.3 correction-and-recovery projection, and F.5.4 intermediate-reasoning projection. Incremental scoring has not started. Extraction research remains closed. E2 Phases A–E, M1–M4, G1e production weight, C6 Phase 3 machinery, **C6.4 v1.0 locked 2026-09-27 (Phase 1 done; Phase 3 identity done; Phase 4 successor episodic on `c6/phase-4`; Phase 5 window attribution on `c6/phase-5`; Phase 6 analysis on `c6/phase-6`; Phase 7 plan event order on `c6/phase-7`; none merged; no official window)**, ALP-A–F, **ALP1 CERTIFIED — 2026-09-27**, G2b superseded/closed, R6 closed, CSG-B, and the shipped Decision Tape are in the status section below. Lock-time protocol text stays historical.
+**Status**: Current parent HEAD `2d09c3a` on `main`; engine `aacb037` on `fix/g1e-trajectory-default`. Last publication checkpoint 2026-12-31 parent `07ede68` / engine `aacb037`. Historical certified product baseline `e5d5e24`. Architectural responsibilities A–L and development sequence M0–M9: `docs/master_roadmap.md`. Architectural M0–M9 is distinct from memory consolidation M1–M4. Section A initial pass is complete. F lifecycle measurement is complete with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, F.4.3 read-only lifecycle assembly, F.5.1 objective-satisfaction projection, F.5.2 information-delivery projection, F.5.3 correction-and-recovery projection, and F.5.4 intermediate-reasoning projection. Incremental scoring has not started; the scoring contract remains undecided. Architectural M0 security baseline is the current gate; the register is in `docs/improvements.md`. Extraction research remains closed. E2 Phases A–E, memory M1–M4, G1e production weight, C6 Phase 3 machinery, **C6.4 v1.0 locked 2026-09-27 (Phase 1 done; Phases 3–7 machinery on `main`; Phase 8 not approved; no official window)**, ALP-A–F, **ALP1 CERTIFIED — 2026-09-27**, G2b superseded/closed, R6 closed, CSG-B, and the shipped Decision Tape are in the status section below. Lock-time protocol text stays historical.
 
 ---
 
@@ -258,7 +258,7 @@ Thoth/
 │   ├── unit_tests.cpp
 │   └── CMakeLists.txt
 └── docs/                         # Documentation and improvement tracking
-    ├── master_roadmap.md         # Architectural development sequence A–L
+    ├── master_roadmap.md         # Responsibilities A–L and sequence M0–M9
     ├── improvements.md           # Detailed open-work register
     └── completed_improvements_log.md
 ```
@@ -304,7 +304,7 @@ The right Observability notebook includes the Cognitive State **Decision Tape**.
 **Status**: ✅ Fully operational — Core scoring, multi-index routing, graph memory prototype  
 **Empirical Validation (archived)**: Historical 2026-03-14 hardened 100-case / 311-chunk suite reported +0.041 mean nDCG@5 and +0.202 on the goal-disambiguation bucket (harness-conditioned; see `docs/GRAG.md` §5.0). Early 100-chunk sandbox showed +0.200 mean (2026-03-09) — not representative. Tables: `docs/benchmark_results.md`
 
-**Operational default (2026-12-18, deployed to Docker Engine)**: dense query-only ranking with verified 2048-token production embedding capacity (`1c0c1ee`). GRAG is an explicit opt-in (`retrieval_mode=goal_directed`). Sealed Panel F validation recorded P1 and P2 **FAIL (harm)** against pure dense A0; GRAG research is paused. Live Stage 0 / Stage E results are accepted as sanitized-evidence baselines. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) is committed locally and pending Docker deployment + reindexing. See `docs/GRAG.md` §8.10.
+**Operational default (2026-12-18, deployed to Docker Engine)**: dense query-only ranking with verified 2048-token production embedding capacity (`1c0c1ee`). GRAG is an explicit opt-in (`retrieval_mode=goal_directed`). Sealed Panel F validation recorded P1 and P2 **FAIL (harm)** against pure dense A0; GRAG research is paused. Live Stage 0 / Stage E results are accepted as sanitized-evidence baselines. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) is published and pending Docker deployment + reindexing. See `docs/GRAG.md` §8.10.
 
 **Core Files**:
 
@@ -363,7 +363,7 @@ The right Observability notebook includes the Cognitive State **Decision Tape**.
 - All tools must be registered through `ToolRegistry`
 - **Never** add hardcoded virtual methods to a base class
 - Tools use JSON in, JSON out interfaces
-- **Security**: All risky operations must implement `requires_confirmation()` and enforce user approval
+- **Security**: All risky operations must implement `requires_confirmation()` and enforce user approval. Current chat confirmation behavior is an M0 authorization item in `docs/improvements.md`.
 - Tools must never access memory/database directly — all access goes through runtime
 
 **Adding a New Tool**:
@@ -409,7 +409,7 @@ IDLE → PLANNING → EXECUTING_STEP → OBSERVING_RESULT → [REVISING_PLAN] �
 ### Request Pipeline
 
 **Orchestration**: `command_processor.cpp` manages the full request lifecycle  
-**Security**: `ConstraintChecker` enforces global security policies
+**Security**: sandbox, confirmation, and policy gates must be deterministic. `ConstraintChecker` is the named checker; M0 must establish that actual enforcement exists. See `docs/improvements.md` § M0 security register.
 
 **Pipeline Stages** (see `logs/decision_trace.jsonl`):
 
@@ -547,7 +547,7 @@ The GUI depends on this interface. Breaking changes require coordinated updates 
 
 ### 🚫 DO NOT delete or overwrite files in `docs/`
 
-- `docs/master_roadmap.md` — Architectural development roadmap
+- `docs/master_roadmap.md` — Architectural responsibilities A–L and development sequence M0–M9
 - `docs/improvements.md` — Detailed open-work register
 - `docs/completed_improvements_log.md` — Historical record
 
@@ -625,7 +625,7 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 
 ### Tracking & Logs
 
-- **Architectural Roadmap**: `docs/master_roadmap.md` — Development sequence A–L
+- **Architectural Roadmap**: `docs/master_roadmap.md` — Responsibilities A–L and development sequence M0–M9
 - **Open-Work Register**: `docs/improvements.md` — Detailed upcoming work, findings, and deferred items
 - **Completed Work**: `docs/completed_improvements_log.md` — **Authoritative source of truth for completed features**
 - **Benchmark Results**: `docs/benchmark_results.md` — Auto-archived performance metrics
@@ -648,17 +648,17 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 - Dynamic planning and plan revision
 - Reflection replan loop (verified via `testReflectionLoop`)
 - Plan history reuse with observability events
-- 9-tool system with confirmation gates
+- 9-tool system; confirmation currently depends on a JSON `confirmed` field and is an M0 authorization item
 - `allow_shell_exec` config gate on shell-backed tools
 - FactStore for structured knowledge
 - Strategy Engine and trajectory learning infrastructure
 - Scientific execution mode
 - Memory pruning (hot-tier auto-archive + GUI session trim)
 - Memory consolidation M1–M4 (warm tier, age policy, `/prune` admin API, range restore)
-- Security enforcement (ConstraintChecker, sandbox boundaries)
+- Sandbox boundaries; M0 must establish deterministic security enforcement independent of model judgment
 - E2 evaluation kernel + Phases A–E (Phase E v0.1 certified — see `docs/phases/PHASE_E_COMPLETE.md`)
 - C6 Phase 3 longitudinal analyzer, operator guide, and fixtures (`94012a4`). No official C6.3 window was collected
-- C6.4 v1.0 prospective protocol locked 2026-09-27 (`docs/C6_phase4_protocol.md`). Phases 1 and 3 are implemented. Phase 4 successor episodic evaluation is on branch `c6/phase-4`. Phase 5 window attribution is on branch `c6/phase-5`. Phase 6 analysis is on branch `c6/phase-6`. Phase 7 plan event order is on branch `c6/phase-7`. None are merged. No authoritative stratum has been run. No official window is open.
+- C6.4 v1.0 prospective protocol locked 2026-09-27 (`docs/C6_phase4_protocol.md`). Phases 1 and 3–7 machinery are on `main`. Phase 8 is not approved. No authoritative stratum has been run. No official window is open. Historical log entries retain their commit-time “not merged” wording.
 - TCB mandatory sequence through TCB4 (2026-07-23). TCB5/TCB6 remain optional
 - ALP attachment lifecycle A–F (2026-07-26). **ALP1 CERTIFIED — 2026-09-27** against product baseline `e5d5e24` and Engine `a308ef4` (`docs/ATTACHMENT_LIFECYCLE_PROTOCOL.md` § ALP1 Certification Record). ALP-G **G3** remains **VERIFIED**. **G2b — SUPERSEDED/CLOSED** and was not marked PASS. The obsolete manual procedure was not executed.
 - CSG-B B.1–B.4, including manual acceptance 2026-09-13
@@ -666,9 +666,9 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 - Decision Tape on committed engine events, including idle and live chat ownership (`de6811b`, 2026-09-25)
 - Shared text-generation budget of 900 seconds, deployed to the Docker Engine image 2026-09-16 (`THOTH_LLM_TIMEOUT_SECONDS`)
 - **Dense query-only retrieval default (deployed, 2026-12-18).** Retrieval without an explicit `retrieval_mode` ranks by query cosine only. `goal_directed` (GRAG) and `requirement_directed` are explicit opt-ins. Engine `3dfb6eb` / parent `19500d8` deployed to the Docker Engine image; production embedding capacity increased to 2048 tokens (`1c0c1ee`, `-c 2048 -b 2048 -ub 2048`) and verified. Live Stage 0 / Stage E results are accepted as sanitized-evidence baselines. Rank-stage scoring is A0-equivalent; whole retrieval is not (`docs/GRAG.md` §8.10). GRAG research is paused; sealed Panel F results (P1 and P2 FAIL) are preserved.
-- **2026-12-18 test & UTF-8 repairs (committed locally, not pushed).** Seven-runner PR-gate workspace isolation and fail-closed reset (`8e30ec5`), TC-03 dense retrieval contract + docs (`8117043`), fail-closed C5 robustness harness with scripted `experience_eval`/`experience_skeleton` mocks and negative-control proof (engine `7706b21` / parent `17fb07e`), and UTF-8 evidence preservation with malformed-byte replacement (engine `75cc951` / parent `d5d48d2`). Offline PR gate passed **127/127** (including the separately uncommitted `copied_index` test) under read-only host protection and a private network namespace. The `copied_index` implementation is now published as parent `07ede68`; the earlier local 127/127 gate had counted that then-uncommitted test. See `docs/completed_improvements_log.md`.
+- **2026-12-18 test & UTF-8 repairs (published).** Seven-runner PR-gate workspace isolation and fail-closed reset (`8e30ec5`), TC-03 dense retrieval contract + docs (`8117043`), fail-closed C5 robustness harness with scripted `experience_eval`/`experience_skeleton` mocks and negative-control proof (engine `7706b21` / parent `17fb07e`), and UTF-8 evidence preservation with malformed-byte replacement (engine `75cc951` / parent `d5d48d2`). Offline PR gate passed **127/127** (including the separately uncommitted `copied_index` test) under read-only host protection and a private network namespace. The `copied_index` implementation is now published as parent `07ede68`; the earlier local 127/127 gate had counted that then-uncommitted test. UTF-8 Docker deployment and reindexing remain pending. See `docs/completed_improvements_log.md`.
 - Goal banner **Run**: explicit start or restart of an executive plan for the displayed session goal. **Send** stays chat-only
-- **Section A initial pass (2026-12-30, committed locally, not pushed).** Efficiency repairs reduced representative three-step embedding calls from 10 to 4 and representative default 2-step generation calls from 4 to 3. Local heads: parent `3a501ff`, engine `98bf482`. Details: `docs/master_roadmap.md` §A and `docs/completed_improvements_log.md` 2026-12-29/30. F lifecycle measurement is complete with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, F.4.3 read-only lifecycle assembly, F.5.1, F.5.2, F.5.3, and F.5.4; incremental scoring has not started.
+- **Section A initial pass (2026-12-30, published).** Efficiency repairs reduced representative three-step embedding calls from 10 to 4 and representative default 2-step generation calls from 4 to 3. Details: `docs/master_roadmap.md` §A and `docs/completed_improvements_log.md` 2026-12-29/30. F lifecycle measurement is complete with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, F.4.3 read-only lifecycle assembly, F.5.1, F.5.2, F.5.3, and F.5.4; incremental scoring has not started and the scoring contract remains undecided.
 - GUI restoration **R6 CLOSED** 2026-09-27. R6-04 Plan Execution goal restore was the remaining live check (`docs/GUI_RESTORATION_PROTOCOL.md` § Phase R6 Closeout). Optional R3 and R4 GUI sign-off remain open. The R6 closeout did not itself certify ALP1. ALP1 was certified later on 2026-09-27.
 
 ### 🔬 Prototype / Partial
@@ -678,12 +678,13 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 
 ### ⏳ Genuinely unfinished (not the same as deferred)
 
+- **Architectural M0 security baseline:** Immediate exposure, authentication, authorization, and operational boundaries. Investigation sequence and classifications: `docs/improvements.md` § M0 security register. Do not start an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure. ConstraintChecker documentation alone is not a repair unless effective enforcement exists elsewhere. No source, Compose, container, firewall, or router change is approved by the register.
 - **Missing implementation:** LLM step cancellation after a soft timeout. The 900-second budget is deployed. `std::async` still joins the timed-out step before `STEP_FAILED` (timeout Phase B, recorded 2026-09-16).
 - **Goal wall-clock scheduling budget:** optional `goal_wall_clock_budget_ms` / `THOTH_GOAL_WALL_CLOCK_BUDGET_SECONDS` (default **0** = off). When enabled, `ExecutiveController` gates **new** work after `now - goal_started_at_ms` reaches the budget (dispatch, prefetch, revision, continuation planning, resume) and terminates with `ABORTED` plus durable `abort_reason` (`goal_wall_clock_budget_exhausted` or `goal_wall_clock_budget_timing_unavailable`). This is resource exhaustion, not cognitive `FAILED`. **Active** inference/retrieval may still overshoot because cancellation remains unimplemented (timeout Phase B above).
 - **Missing verification:** Optional R3 and R4 GUI sign-off remain open (`docs/GUI_RESTORATION_PROTOCOL.md`). GUI restoration R6 is **CLOSED** (2026-09-27). ALP1 is **CERTIFIED** (2026-09-27). G3 remains **VERIFIED**. G2b remains **SUPERSEDED/CLOSED**.
-- **Research awaiting an owner decision:** B1 publication suite is a candidate awaiting freeze (`docs/B1_PROTOCOL.md`). E3 SCR harness is specified and not built. M5 vector-store benchmark scaffold is not built. G1e further magnitude probes stay paused. C6.4 Phase 1 is implemented. Phase 3 prospective identity is on branch `c6/phase-3` and is not merged. Phase 4 is on `c6/phase-4`. Phase 5 window attribution is on `c6/phase-5`. Phase 6 analysis is on `c6/phase-6`. Phase 7 plan event order is on `c6/phase-7`. Phase 8 is not approved and no official window is open.
+- **Research awaiting an owner decision:** B1 publication suite is a candidate awaiting freeze (`docs/B1_PROTOCOL.md`). E3 SCR harness is specified and not built. Memory-track M5 vector-store benchmark scaffold is not built. G1e further magnitude probes stay paused. C6.4 Phase 1 is implemented. Phases 3–7 machinery are on `main`. Phase 8 is not approved and no official window is open. Architectural M1 incremental scoring has not started; the scoring contract remains undecided.
 - **Small product gap:** File → Export Session shows an unimplemented menu message.
-- **UTF-8 engine deployment & deferred retrieval/test items (2026-12-18):** UTF-8 evidence preservation (engine `75cc951` / parent `d5d48d2`) is committed locally and **not yet deployed** to the Docker Engine image; existing indexed corpora require reindexing after deployment to recover multibyte text. Deferred: TC-05 fallback (`chatRetrievalDiagnosticsPresent` GRAG-only filter), scope-filter oversampling in `IndexManager::retrieveChunks` (`docs/GRAG.md` §8.10), remaining text truncation sites and ASCII-only minimum-content filter, unverified timing hypothesis on `thoth-core-tests`/`thoth-egar-stage2-slice-c-tests` network isolation speedup, robustness `/tmp/*.db-{wal,shm}` side-file cleanup, dense plan-step observability gap (`goal_present=true` / `goal_source="none"`), and trajectory `basic_agent_git_sha` `"unknown"` under isolated project root.
+- **UTF-8 engine deployment & deferred retrieval/test items (2026-12-18):** UTF-8 evidence preservation (engine `75cc951` / parent `d5d48d2`) is published and **not yet deployed** to the Docker Engine image; existing indexed corpora require reindexing after deployment to recover multibyte text. Deferred: TC-05 fallback (`chatRetrievalDiagnosticsPresent` GRAG-only filter), scope-filter oversampling in `IndexManager::retrieveChunks` (`docs/GRAG.md` §8.10), remaining text truncation sites and ASCII-only minimum-content filter, unverified timing hypothesis on `thoth-core-tests`/`thoth-egar-stage2-slice-c-tests` network isolation speedup, robustness `/tmp/*.db-{wal,shm}` side-file cleanup, dense plan-step observability gap (`goal_present=true` / `goal_source="none"`), and trajectory `basic_agent_git_sha` `"unknown"` under isolated project root.
 
 ### 🔮 Deferred / out of scope (do not treat as active work)
 

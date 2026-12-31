@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (`copied_index` publication regression closed; checkpoint parent `07ede68` / engine `aacb037`)
+Last updated: 2026-12-31 (architectural M0–M9 sequence and M0 security register; documentation only)
 
 
+
+## 2026-12-31 — Architectural roadmap reconciliation and M0 security register
+
+**Status:** Documentation only. No source, Compose, container, firewall, router, scoring, prompt, ranking, inference, or runtime-cognition change. Cognitive scoring contract remains undecided. Unrelated working-tree research artifacts were left untouched.
+
+**Change:** `docs/master_roadmap.md` keeps A–L as the architectural responsibility structure and adopts architectural M0–M9 as the development sequence. Architectural M0–M9 is distinct from memory consolidation M1–M4. `docs/improvements.md` now holds the M0 security register. Current-status text that contradicted published git history was corrected: 2026-12-18 repairs and Section A are published; C6.4 Phases 3–7 machinery are on `main`; F.4.3 is complete. Historical commit-time “not pushed” / “not merged” lines in this log were preserved. `docs/audit.md` is marked a 2026-06-18 snapshot pending M0 re-audit. `AGENTS.md`, `docs/INDEX.md`, and a `docs/cursor_list.md` pointer record the new document roles.
+
+**M0 constraints recorded:** do not start an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure; establish legitimate remote-access requirements and existing protections before proposing containment; ConstraintChecker documentation alone is not a repair unless effective enforcement exists elsewhere.
+
+**Out of scope:** M0 investigation execution, containment repairs, Docker deployment, commits, and cognitive scoring design.
+
+The previously unlogged 2026-12-22 cpp-httplib 0.72.0 upgrade is recorded below in date order.
 
 ## 2026-12-31 — copied_index publication regression closed
 
@@ -527,6 +539,14 @@ The deadline is needed because a timed-out step still runs to its end, and an em
 2. **Abort during successor planning.** A hypothesis from code reading only, **not reproduced**. A concurrent `abort()` during unlocked successor planning in `continue_pending_reflection()` may be overwritten by the continuation handoff.
 
 **Not changed:** the existing ASan `thoth-grag-core-validation-tests` timeout; retrieval behaviour; sealed research protocols and results; unrelated fixed-evidence `copied_index` harness, continuation-validation and research working-tree changes.
+
+## 2026-12-22 — Vendored cpp-httplib security upgrade
+
+**Status:** Published. Engine `d244374`; parent `e96d180`. Docker deployment of a rebuilt Engine image remains unverified in the M0 register. This entry records a previously unlogged historical repair. It does not change the 2026-07 Plan F notes that originally vendored v0.15.3.
+
+**Change:** Vendored `external/basic_agent/third_party/httplib.h` was upgraded from cpp-httplib 0.15.3 to v0.72.0. Parent commit `e96d180` bumped the engine gitlink. HTTP regression coverage was added in parent `a27e313` before the upgrade.
+
+**Out of scope:** Engine authentication, Compose publish bindings, and live exposure testing.
 
 ## 2026-12-18 — PR-gate isolation, TC-03 dense contract, fail-closed robustness mocks, and UTF-8 evidence preservation
 

@@ -1,8 +1,10 @@
 # Thoth Codebase Audit: Current State
 
-**Last Updated:** 2026-06-18  
+**Last Updated:** 2026-12-31 (status banner only; 2026-06-18 findings retained)
 **Audit Date:** 2026-06-18  
-**Status:** ✅ Current — Verified against codebase (automated checklist + `ctest`)
+**Status:** 🔶 Historical snapshot — pending architectural M0 re-audit. The 2026-06-18 checklist below is retained as a historical record. Current M0 classifications and the investigation sequence live in [`improvements.md`](improvements.md) § M0 security register. ConstraintChecker documentation alone is not a security repair unless effective enforcement exists elsewhere.
+
+This banner does not rewrite the 2026-06-18 findings. Those findings remain the historical audit text.
 
 **Verification run (2026-06-18):**
 - `ctest --output-on-failure`: **100% pass** (~100s)

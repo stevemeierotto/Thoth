@@ -1,6 +1,6 @@
 # Thoth Documentation Index
 
-**Last Updated:** 2026-09-25  
+**Last Updated:** 2026-12-31
 **Purpose:** Central navigation for all Thoth documentation
 
 ---
@@ -18,7 +18,8 @@
 
 ### For Active Development
 - **[cursor_list.md](cursor_list.md)** — **WORKING BACKLOG** — open items are B1 freeze, E3, M5, paused G1e magnitude, and the unfinished list in `AGENTS.md`. M4, G1d, and C6 Phase 3 are done.
-- **[improvements.md](improvements.md)** — **ACTIVE ROADMAP** — Phases 3–4 🔶 partial; C6.3-04 F-series promotion policy ✅; E2 ✅ certified
+- **[master_roadmap.md](master_roadmap.md)** — **ARCHITECTURAL ROADMAP** — responsibilities A–L; development sequence M0–M9
+- **[improvements.md](improvements.md)** — **OPEN-WORK REGISTER** — M0 security register; Phases 3–4 🔶 partial; C6.3-04 F-series promotion policy ✅; E2 ✅ certified
 - **[phases/PHASE_E_COMPLETE.md](phases/PHASE_E_COMPLETE.md)** — **Phase E seal** — current empirical certification boundary
 - **[AGENTS.md](../AGENTS.md)** — Architecture reference and coding guidelines
 - **[TESTING.md](TESTING.md)** — Test structure and how to run tests
@@ -48,11 +49,13 @@
 | **[cognate.md](cognate.md)** | Cognate V2 cognitive architecture (thesis reference) | ✅ Current |
 | **[memory_summary.md](memory_summary.md)** | Memory layers, strategy promotion, observability synthesis | ✅ Current |
 | **[architectural_facts.md](architectural_facts.md)** | Implementation status, audit notes; security in `audit.md` | ✅ Current |
+| **[audit.md](audit.md)** | 2026-06-18 tool and sandbox audit snapshot; pending M0 re-audit | 🔶 Stale pending M0 |
 
 ### Roadmaps & Tracking
 | Document | Purpose | Status |
 |----------|---------|--------|
-| **[improvements.md](improvements.md)** | **ACTIVE ROADMAP** — Phases 3–4 partial; Phase 5 future expansion; E2 ✅ | ✅ Active |
+| **[master_roadmap.md](master_roadmap.md)** | Architectural responsibilities A–L and development sequence M0–M9 | ✅ Active |
+| **[improvements.md](improvements.md)** | **OPEN-WORK REGISTER** — M0 security register; Phases 3–4 partial; Phase 5 future expansion; E2 ✅ | ✅ Active |
 | **[cursor_list.md](cursor_list.md)** | **WORKING BACKLOG** — B1 freeze, E3, M5 still open; M4 / G1d / C6.3 done | ✅ Active |
 | **[completed_improvements_log.md](completed_improvements_log.md)** | **AUTHORITATIVE** — Completed work log | ✅ Authoritative |
 | **[phases/PHASE_E_COMPLETE.md](phases/PHASE_E_COMPLETE.md)** | Phase E v0.1 certification seal | 🔒 Certified |
@@ -82,7 +85,8 @@
 ### "What should I work on next?"
 → **[cursor_list.md](cursor_list.md)** — Working backlog (open: B1 freeze, E3, M5; M4 / G1d / C6 Phase 3 are done)  
 → **[phases/PHASE_E_COMPLETE.md](phases/PHASE_E_COMPLETE.md)** — Phase E pause remains before Zenodo V3  
-→ **[improvements.md](improvements.md)** — Active roadmap (Phases 3–4 still partial; E2 certified; deferred items stay deferred)
+→ **[master_roadmap.md](master_roadmap.md)** — Responsibilities A–L and sequence M0–M9
+→ **[improvements.md](improvements.md)** — Open-work register, including the M0 security register (Phases 3–4 still partial; E2 certified; deferred items stay deferred)
 
 ### "How do I run longitudinal analysis?"
 → **[cognitive_longitudinal_ops.md](cognitive_longitudinal_ops.md)** — Operator guide (C6.3-05)  
@@ -159,7 +163,8 @@ AGENTS.md (overview)
 
 ### Development Flow
 ```
-improvements.md (what to do)
+master_roadmap.md (A–L responsibilities and M0–M9 sequence)
+  → improvements.md (what to do, including M0)
   → completed_improvements_log.md (what's done)
   → AGENTS.md (how to do it)
 ```
@@ -170,7 +175,7 @@ improvements.md (what to do)
 
 ### Rules
 1. **Single Source of Truth**: `completed_improvements_log.md` is authoritative for completed work
-2. **Active Roadmap**: Only `improvements.md` should contain active work items
+2. **Roadmap roles**: `master_roadmap.md` sequences architectural work; `improvements.md` holds item-level open work, including the M0 security register
 3. **Status Updates**: Update `AGENTS.md` when major features complete
 4. **No Duplication**: Don't create overlapping roadmap files
 
