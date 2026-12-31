@@ -570,6 +570,139 @@ bool testRetrieval() {
     return true;
 }
 
+/** GLT harness defect: index built under template path, authorize per-run copy. */
+bool testCopiedIndex() {
+    unsetenv("THOTH_ALP_ENABLED");
+    unsetenv("THOTH_ALP_TX_INDEX");
+    TempTree tree("copied_index");
+    const fs::path workspace = tree.root / "workspace";
+    const fs::path template_ev = workspace / "_template" / "evidence" / "LX-13";
+    const fs::path run_ev = workspace / "C0-r1" / "evidence" / "LX-13";
+    fs::create_directories(template_ev);
+    fs::create_directories(run_ev);
+    fs::create_directories(workspace / "C0-r1" / "logs");
+    const std::string body =
+        "LX-13 visible packet: systemd-nspawn qemu arm64 Invalid argument "
+        "Failed to fork off sandboxing environment for executing generators.\n";
+    const fs::path template_note = template_ev / "evidence.md";
+    const fs::path run_note = run_ev / "evidence.md";
+    if (!writeFile(template_note, body) || !writeFile(run_note, body)) {
+        fail("copied_index: could not write evidence");
+        return false;
+    }
+
+    // Workspace root must contain both template and run paths so indexFile
+    // can bake the mismatched absolute template path (GLT copy pattern).
+    const fs::path workspace_abs = fs::absolute(workspace).lexically_normal();
+    fs::create_directories(workspace_abs / "logs");
+    setenv("THOTH_WORKSPACE_PATH", workspace_abs.string().c_str(), 1);
+    setenv("THOTH_LOGS_PATH", (workspace_abs / "logs").string().c_str(), 1);
+    setenv("THOTH_MOCK_LLM", "true", 1);
+
+    std::string run_root;
+    std::string error;
+    if (!Thoth::resolveAuthorizedEvidenceDirectory(run_ev.string(), run_root, error)) {
+        fail("copied_index: " + error);
+        return false;
+    }
+
+    Config config;
+    auto engine = std::make_unique<EmbeddingEngine>(EmbeddingEngine::Method::TfIdf, &config);
+    auto index = std::make_unique<IndexManager>(engine.get());
+    // Broken pattern: index template absolute path only.
+    index->indexFile(template_note.string());
+    if (index->chunkCount() < 1) {
+        fail("copied_index: template index empty");
+        return false;
+    }
+
+    auto rag = std::make_shared<RAGPipeline>(nullptr, index.get(), &config, nullptr);
+    Thoth::WorkflowEngine workflow(std::make_shared<ToolRegistry>(), rag, nullptr, nullptr);
+
+    const Thoth::StepResult broken =
+        retrieve(workflow, "nspawn qemu Invalid argument generators", {run_root});
+    if (!broken.success
+        || broken.data.value("retrieval_empty", false) != true
+        || broken.data.value("index_populated", false) != true
+        || broken.data.value("retrieved_chunk_count", -1) != 0) {
+        fail("copied_index: expected empty scoped retrieval on template paths\n"
+             + broken.data.dump());
+        return false;
+    }
+
+    // Repair: re-index from the authorized run evidence path.
+    index->clear();
+    index->indexFile(run_note.string());
+    if (index->chunkCount() < 1) {
+        fail("copied_index: reindex produced no chunks");
+        return false;
+    }
+
+    const Thoth::StepResult fixed =
+        retrieve(workflow, "nspawn qemu Invalid argument generators", {run_root});
+    const auto files = chunkFiles(fixed);
+    // Successful non-empty RETRIEVAL omits retrieval_empty (do not default it to true).
+    if (!fixed.success
+        || fixed.data.value("retrieved_chunk_count", 0) < 1
+        || fixed.data.value("retrieval_empty", false) == true
+        || files.empty()
+        || files[0].find("/C0-r1/evidence/LX-13/evidence.md") == std::string::npos) {
+        fail("copied_index: repaired retrieval failed\n" + fixed.data.dump());
+        return false;
+    }
+
+    // Out-of-scope sibling root must not admit run evidence.
+    std::string sibling_root;
+    const fs::path sibling = workspace / "C0-r1" / "evidence-extra" / "LX-13";
+    fs::create_directories(sibling);
+    if (!Thoth::resolveAuthorizedEvidenceDirectory(sibling.string(), sibling_root, error)) {
+        fail("copied_index: sibling resolve " + error);
+        return false;
+    }
+    const Thoth::StepResult oos =
+        retrieve(workflow, "nspawn qemu Invalid argument generators", {sibling_root});
+    if (!oos.success
+        || oos.data.value("retrieved_chunk_count", -1) != 0
+        || oos.data.value("retrieval_empty", false) != true) {
+        fail("copied_index: out-of-scope root admitted chunks\n" + oos.data.dump());
+        return false;
+    }
+
+    // Assembled synthesis prompt must carry LX-13 markers (mock LLM; no live inference).
+    PlanStep synth;
+    synth.step_id = "synthesize";
+    synth.type = StepType::LLM;
+    synth.description =
+        "Provide diagnosis using only retrieved evidence. Distinguish plausible failure boundaries.";
+    Thoth::StepExecutionContext ctx;
+    ctx.goal = "Diagnose LX-13 from retrieved evidence only.";
+    Thoth::PriorStepContext prior;
+    prior.step_id = "retrieve";
+    prior.step_type = static_cast<int>(StepType::RETRIEVAL);
+    prior.description = "Retrieve authorized evidence for the case";
+    prior.result = fixed.data;
+    ctx.prior_steps.push_back(prior);
+    const Thoth::StepResult synth_result =
+        workflow.executeStep(synth, "copied-index-plan", ctx);
+    const std::string prompt =
+        synth_result.data.contains("data") && synth_result.data["data"].is_object()
+            ? synth_result.data["data"].value("synthesis_prompt", "")
+            : "";
+    const auto included = synth_result.data.value("included_evidence", nlohmann::json::array());
+    const bool markers =
+        prompt.find("nspawn") != std::string::npos
+        && prompt.find("qemu") != std::string::npos
+        && (prompt.find("Invalid argument") != std::string::npos
+            || prompt.find("arm64") != std::string::npos);
+    if (!synth_result.success || prompt.empty() || !included.is_array() || included.empty()
+        || !markers) {
+        fail("copied_index: synthesis prompt missing LX-13 evidence\n"
+             + synth_result.data.dump());
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -587,10 +720,12 @@ int main(int argc, char** argv) {
         || (name == "production" && testProduction())
         || (name == "containment" && testContainmentFlag())
         || (name == "reject" && testReject())
-        || (name == "retrieval" && testRetrieval());
+        || (name == "retrieval" && testRetrieval())
+        || (name == "copied_index" && testCopiedIndex());
     if (!ok && name != "authorized" && name != "sibling" && name != "symlink"
         && name != "duplicate" && name != "empty" && name != "production"
-        && name != "containment" && name != "reject" && name != "retrieval") {
+        && name != "containment" && name != "reject" && name != "retrieval"
+        && name != "copied_index") {
         std::cerr << "unknown case: " << name << "\n";
         return 2;
     }
