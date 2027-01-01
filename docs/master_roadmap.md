@@ -1,6 +1,6 @@
 # Thoth Master Roadmap
 
-**Date:** 2026-12-31  
+**Date:** 2027-01-01  
 **Role:** Architectural responsibility structure A–L, and architectural development sequence M0–M9
 **Open-work register:** [`improvements.md`](improvements.md)  
 **Historical record:** [`completed_improvements_log.md`](completed_improvements_log.md)
@@ -18,7 +18,7 @@ Architectural **M0–M9** is the development sequence. Memory consolidation **M1
 | Last publication checkpoint | 2026-12-31 parent `07ede68` / engine `aacb037` |
 | Historical certified product baseline | `e5d5e24` |
 
-Parent `2d09c3a` is the documentation pin of checkpoint `07ede68`. The 2026-12-31 Section F measurement publication is parent `c5b4eca` / engine `aacb037`. The `copied_index` publication regression is closed by parent `07ede68`. F measurement is complete. Incremental scoring remains pending, and the scoring contract remains undecided. Docker deployment of those commits is pending. UTF-8 evidence preservation (`75cc951` / `d5d48d2`) remains pending Docker deployment and reindexing. The 2026-12-22 cpp-httplib 0.72.0 upgrade is on the published engine; Docker deployment of that image is unverified in the M0 register. See `AGENTS.md` and the log.
+Parent `2d09c3a` is the documentation pin of checkpoint `07ede68`. The 2026-12-31 Section F measurement publication is parent `c5b4eca` / engine `aacb037`. The `copied_index` publication regression is closed by parent `07ede68`. F measurement is complete. Incremental scoring remains pending, and the scoring contract remains undecided. DEV now runs candidate image `thoth-engine:m06-candidate` from parent `89f8d48` / engine `fc2115f`. That image includes UTF-8 evidence preservation (`75cc951` / `d5d48d2`) and cpp-httplib 0.72.0. The DEV corpus was empty; no reindex was required. Host workspace reindexing was not performed. See `AGENTS.md` and the log.
 
 ## Architectural responsibilities
 
@@ -58,7 +58,7 @@ Parent `2d09c3a` is the documentation pin of checkpoint `07ede68`. The 2026-12-3
 
 Section A’s initial pass is complete. F lifecycle measurement is complete with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, F.4.3 read-only lifecycle assembly, and F.5.1 through F.5.4 cognitive observations. Those observations are inputs to later M1 evaluation. They do not themselves define a scoring contract.
 
-**M0 is the gate before cognitive implementation resumes.** Security enforcement must be deterministic and independent of model judgment, cognitive scoring, or experiential learning. M0 detail, classifications, and the investigation sequence live in `improvements.md`.
+**M0 is closed as the initial security baseline** (2027-01-01), with documented deferred limitations. Security enforcement in the repaired gates is deterministic and independent of model judgment, cognitive scoring, or experiential learning. M0 detail, classifications, and outstanding security items live in `improvements.md`. Next active development milestone: architectural M1 cognitive lifecycle scoring.
 
 **I** (production security, reliability, and deployment) and **K** (scientific validation and documentation) continue throughout. Security, reliability, regression testing, and scientific documentation remain ongoing responsibilities.
 
@@ -93,7 +93,7 @@ Remaining deferred optimizations and correctness items stay in `improvements.md`
 
 ExecutiveController owns planning, dispatch, observation, revision, reflection, recovery, and persistence. WorkflowEngine dispatches steps and tools. Prefetch ownership, cross-plan result isolation, and successor prefetch isolation were repaired on 2026-12-29.
 
-Further B work follows F measurement and evidence, and waits on the M0 security baseline before cognitive implementation resumes. Open findings such as parallel step results after revision, repeated completed steps, timeout cancellation, lock-order, and abort-during-successor planning stay in `improvements.md`.
+Further B work follows F measurement and evidence. M0 is closed as the initial security baseline. Open findings such as parallel step results after revision, repeated completed steps, timeout cancellation, lock-order, and abort-during-successor planning stay in `improvements.md`.
 
 Architecture: [`PLAN.md`](PLAN.md), [`cognate.md`](cognate.md).
 
@@ -151,7 +151,7 @@ F.1 consolidates existing trajectory, cognitive-metrics, generation-call, and re
 
 Incremental scoring comes after reliable observations exist. Only then may evidence justify rewards, penalties, or changes to existing scoring. Architectural M1 is that later scoring stage. The scoring contract remains under discussion and is not finalized by this roadmap.
 
-Scoring work that skips measurement is out of sequence. Cognitive scoring implementation also waits on M0.
+Scoring work that skips measurement is out of sequence. Architectural M1 cognitive lifecycle scoring is the next active development milestone. The scoring contract remains undecided.
 
 Lifecycle records already stored for trajectories, cognitive metrics, and evaluation capture are candidate observation sources. Whether they support later aggregate scoring is a measurement question, not a current scoring change. Mechanical scoring stays independently preserved.
 
@@ -183,15 +183,15 @@ Existing reflection, revision, and strategy injection are current loop pieces. T
 
 ## I — Production security, reliability and deployment
 
-**Status:** Continues throughout. Architectural M0 is the current security-baseline gate.
+**Status:** Continues throughout. Architectural M0 is closed as the initial security baseline, with documented deferred limitations.
 
-Security gates, confirmation, sandboxing, crash recovery, and Docker deployment stay in force during every later section. Open reliability items include timeout cancellation, UTF-8 Docker deployment, and unreproduced lock-order and abort findings. Those tickets stay in `improvements.md` and `AGENTS.md`.
+Security gates, confirmation, sandboxing, crash recovery, and Docker deployment stay in force during every later section. Open reliability items include timeout cancellation and unreproduced lock-order and abort findings. Those tickets stay in `improvements.md` and `AGENTS.md`.
 
-M0 must establish actual deterministic enforcement. Documentation of a placeholder checker is not a security repair unless effective enforcement already exists elsewhere. Exposure investigation must first establish legitimate remote-access requirements and existing protections. Starting an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure is out of sequence.
+M0 established actual deterministic enforcement for the repaired gates. Documentation of a placeholder checker is not a security repair unless effective enforcement already exists elsewhere. Exposure investigation must first establish legitimate remote-access requirements and existing protections. Starting an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure is out of sequence.
 
-M0.1 is recorded. M0.2 loopback publish, M0.3 tool authorization, M0.4 `web_scrape` destination policy, and M0.5 registry/tool policy gates are local repairs. Engine `fc2115f`. Docker deployment of those repairs remains pending M0.6. `ConstraintChecker` remains a documented placeholder, not an effective security control.
+M0.1 is recorded. M0.2 loopback publish, M0.3 tool authorization, M0.4 `web_scrape` destination policy, and M0.5 registry/tool policy gates are deployed on DEV image `thoth-engine:m06-candidate`. Engine `fc2115f`. M0.6 live containment and connectivity verification completed 2027-01-01. M0.7 closed from existing evidence. `ConstraintChecker` remains a documented placeholder, not an effective security control. Deferred limitations remain outstanding security items in `improvements.md`.
 
-Section A repairs are published. Docker deployment of later published images remains pending.
+Section A repairs are published. DEV currently runs the repaired M0.6 candidate image. Recreating from the old `thoth-engine:local` tag would revert the M0.2–M0.5 repairs.
 
 ---
 

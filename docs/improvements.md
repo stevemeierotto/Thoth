@@ -61,7 +61,7 @@ Before making any changes:
 | 11 | Dynamic Plan Revision | High | ✅ Complete (see completed_improvements_log.md) |
 | 12 | Extended Agent & Tool Re-enablement | Medium | ✅ Complete (see completed_improvements_log.md) |
 
-**Active work:** Architectural **M0** security baseline is the current gate before cognitive implementation resumes; see the M0 security register below. Research forks that still need an owner decision are **B1** freeze ([`B1_PROTOCOL.md`](B1_PROTOCOL.md) v1.1 candidate), **E3** SCR harness, and memory-track **M5** vector benchmarks. **G1e** production weight is KEEP@−0.05; magnitude probes stay paused. Memory consolidation **M4 ✅**. **E1 ✅**; **E2 Phases A–E ✅**. **C6 Phase 3 ✅** (sealed; no official window). **C6.4 v1.0** 🔒 2026-09-27 — Phases 1 and 3–7 machinery are on `main`; Phase 8 is not approved; no official window is open ([`C6_phase4_protocol.md`](C6_phase4_protocol.md)). Incremental cognitive scoring remains architectural M1 and is not started; the scoring contract remains undecided. **GUI client/server:** Phase 0–12A ✅; Phase 12B+ remains a placeholder, not active work. **CSG-A** A.1–A.3 ✅; automatic cross-restart retrieval **deferred 2026-09-25** (Engine refactor). Supported path is the goal-banner **Run** button — [`CHAT_SESSION_GOAL_PROTOCOL.md`](CHAT_SESSION_GOAL_PROTOCOL.md). **CSG-B ✅ B.1–B.4** including manual acceptance 2026-09-13. Hierarchical subgoals, F-series, `apply_diff`, NODE, F+1, L3, and the DWP editor stay deferred. See `cursor_list.md`.
+**Active work:** Architectural **M0** is closed as the initial security baseline, with documented deferred limitations; see the M0 security register below. Next active development milestone: architectural **M1** cognitive lifecycle scoring. The scoring contract remains undecided. Research forks that still need an owner decision are **B1** freeze ([`B1_PROTOCOL.md`](B1_PROTOCOL.md) v1.1 candidate), **E3** SCR harness, and memory-track **M5** vector benchmarks. **G1e** production weight is KEEP@−0.05; magnitude probes stay paused. Memory consolidation **M4 ✅**. **E1 ✅**; **E2 Phases A–E ✅**. **C6 Phase 3 ✅** (sealed; no official window). **C6.4 v1.0** 🔒 2026-09-27 — Phases 1 and 3–7 machinery are on `main`; Phase 8 is not approved; no official window is open ([`C6_phase4_protocol.md`](C6_phase4_protocol.md)). Incremental cognitive scoring remains architectural M1 and is not started. **GUI client/server:** Phase 0–12A ✅; Phase 12B+ remains a placeholder, not active work. **CSG-A** A.1–A.3 ✅; automatic cross-restart retrieval **deferred 2026-09-25** (Engine refactor). Supported path is the goal-banner **Run** button — [`CHAT_SESSION_GOAL_PROTOCOL.md`](CHAT_SESSION_GOAL_PROTOCOL.md). **CSG-B ✅ B.1–B.4** including manual acceptance 2026-09-13. Hierarchical subgoals, F-series, `apply_diff`, NODE, F+1, L3, and the DWP editor stay deferred. See `cursor_list.md`.
 
 **EGAR extraction research (2026-12-26):** Stage 3.1 identification and Stage 3.2 methodology extraction research is **CLOSED**. Further extraction development is **deferred, not abandoned**. Mechanical capture/sanitizer behavior remains; semantic extraction effectiveness is unproven. Stage 3.1 skeleton extraction and Stage 3.2 methodology extraction are both default-off as of 2026-12-30 (`THOTH_SKELETON_EXTRACTION`, `THOTH_METHODOLOGY_EXTRACTION`). See [`EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md`](EGAR_S31_S32_EXTRACTION_RESEARCH_CLOSEOUT.md) and `completed_improvements_log.md`. Independent remaining EGAR objectives: **E3** SCR harness, **B1** freeze, and **C6.4** longitudinal observation. Recommended return point: **E3**.
 
@@ -69,11 +69,11 @@ Before making any changes:
 
 ## M0 security register (2026-12-31)
 
-**Status:** 🔶 M0.1 recorded. Owner decision 2026-12-31: local-only operation on Anubis; no direct remote Engine API access. M0.2 is a configuration repair verified by resolved Compose configs. M0.3 is a local authorization repair verified by focused tests and the offline PR suite. M0.4 is a local `web_scrape` network-boundary repair verified by focused offline tests and the offline PR suite. M0.5 is a local policy-enforcement repair verified by focused offline tests and the offline PR suite. Live Engine deployment of M0.2, M0.3, M0.4, and M0.5 remains pending M0.6. Firewall and router settings are unchanged.
-**Sequence:** Architectural M0 in [`master_roadmap.md`](master_roadmap.md).
-**Supporting facts:** [`audit.md`](audit.md) (2026-06-18 snapshot; pending M0 re-audit), [`TOOLS.md`](TOOLS.md), [`plan_f_engine_runtime_http.md`](plan_f_engine_runtime_http.md), [`plan_i_docker_compose_v1.md`](plan_i_docker_compose_v1.md), [`THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md`](THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md).
+**Status:** ✅ 2027-01-01 — M0 closed as the initial security baseline. Owner decision 2026-12-31: local-only operation on Anubis; no direct remote Engine API access. M0.2–M0.5 repairs are deployed on DEV image `thoth-engine:m06-candidate` (`sha256:280a517a8799eb2d691fa687321db82e7141ebd65ff33fd2508899d89003a352`). M0.6 live containment, connectivity, empty-index, and original-volume checks passed. M0.7 closed from existing repair and verification evidence. Deferred limitations remain outstanding security items. Firewall and router settings are unchanged. See `completed_improvements_log.md`.
+**Sequence:** Architectural M0 in [`master_roadmap.md`](master_roadmap.md). Next active development milestone: architectural M1 cognitive lifecycle scoring.
+**Supporting facts:** [`audit.md`](audit.md) (2026-06-18 historical snapshot; M0.7 updated only the status banner), [`TOOLS.md`](TOOLS.md), [`plan_f_engine_runtime_http.md`](plan_f_engine_runtime_http.md), [`plan_i_docker_compose_v1.md`](plan_i_docker_compose_v1.md), [`THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md`](THOTH_ARCHITECTURE_INTEGRITY_REMEDIATION_PLAN.md).
 
-M0 establishes a verified security baseline before cognitive implementation resumes. Enforcement must be deterministic and independent of model judgment, cognitive scoring, or experiential learning. Documenting a placeholder control is not a repair unless effective enforcement already exists elsewhere.
+M0 established a verified initial security baseline. Enforcement in the repaired gates is deterministic and independent of model judgment, cognitive scoring, or experiential learning. Documenting a placeholder control is not a repair unless effective enforcement already exists elsewhere. Deferred limitations below remain outstanding and are not treated as closed repairs.
 
 This register does **not** authorize starting an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure. Legitimate remote-access requirements and existing protections are established first. Containment changes are proposed only after that record exists.
 
@@ -110,18 +110,22 @@ This register does **not** authorize starting an unauthenticated Engine with unr
 
 - Unauthenticated `/v1/chat` remains reachable to local clients on the published loopback port
 - Resume of a stored non-confirmation `TOOL` plan on the flag-off executive path
-- Running Docker image may predate published UTF-8, Section F, httplib 0.72.0, M0.2, M0.3, M0.4, and local M0.5 repairs
+- DEV Engine currently runs repaired candidate `thoth-engine:m06-candidate`, which contains the local M0.2–M0.5 repairs. Recreating from the old `thoth-engine:local` tag would revert those repairs. `thoth-engine:pre-m06` is the same December 18 image.
 
-### Unverified
+### Deferred limitations and outstanding security items
 
-- Live Engine containment and connectivity after the M0.2 Compose change, pending M0.6. Containers were not started for this repair. On 2026-12-31, before the repair, host 8090/8091/8092 were not listening; 8081 and 8082 were loopback-only on IPv4 and refused LAN IPv4, `::1`, global IPv6, and ULA probes
-- Host firewall and router inbound IPv4/IPv6 policy
-- Whether the last-built Engine image contains the published repairs
-- Live Engine `web_scrape` destination policy after M0.4, pending M0.6
-- Live Engine M0.5 flag, sandbox, and registry `enable_tools` checks, pending M0.6
-- Docker Engine libcurl protocol set and live scrape behavior, pending M0.6
+- Live Docker permission enforcement of confirmation, `enable_tools`, operation flags, path sandbox, and `web_scrape` destination policy. Offline **163/163** remains the enforcement evidence.
+- `/config` is unregistered. Loaded permission flags are not observable through that HTTP command.
+- Host firewall and router inbound IPv4/IPv6 policy. Settings were unchanged.
+- Backup restoration test of `~/Thoth/build/backups/pre-m06-20261231-163427/`. Archive checksum verification passed. Restore was not executed.
+- Live scrape behavior on the DEV Engine. Candidate image `curl -V` lists HTTP and HTTPS.
+- `ConstraintChecker` remains a placeholder and is not an effective security control.
+- Unauthenticated `/v1/chat` remains reachable to local clients on the published loopback port.
+- Resume of a stored non-confirmation `TOOL` plan on the flag-off executive path.
 
-Host `eno1` has global IPv6 addresses and a default IPv6 route. That is host context for the later operator review. It is not itself proof of Engine exposure.
+Verified during M0.6: live DEV Engine publish is IPv4 loopback-only. Stage 3.1 loopback `/health` returned HTTP 200. Six exclusion probes — LAN IPv4, `::1`, and four GUA/ULA probes — returned connection failure and HTTP 000. Internal inference connectivity, original named volumes, `memory.db` presence, 768-dimensional empty index, and empty corpus were confirmed. On 2026-12-31, before the repair, host 8090/8091/8092 were not listening.
+
+Host `eno1` has global IPv6 addresses and a default IPv6 route. That is host context. It is not itself proof of Engine exposure.
 
 ### Investigation and repair sequence
 
@@ -130,14 +134,14 @@ Each step stops for approval before repair, deployment, or firewall/router chang
 | Step | Work | Class |
 |---|---|---|
 | **M0.1** | ✅ 2026-12-31 — local-only operation on Anubis; no direct remote Engine API access. Future authenticated school LAN access is outside M0. | Requirements and protections |
-| **M0.2** | ✅ 2026-12-31 — configuration repair verified. Compose Engine publish is loopback-only; resolved-config regression covers DEV, C6, EGAR, TOKEN-CHAR, CI, P100, and port override. Live containment and connectivity verification pending M0.6. | Containment |
-| **M0.3** | ✅ 2026-12-31 — local authorization repair verified. Model-supplied `confirmed` is not authorization. Local GUI approval is in-process and single-use. HTTP confirmation stays fail-closed. Offline PR suite **159/159**. Docker deployment pending M0.6. | Authorization enforcement |
-| **M0.4** | ✅ 2026-12-31 — local network-boundary repair verified. `web_scrape` enforces `allow_web` / `allow_network`, HTTP/HTTPS only, public-destination DNS checks, bounded redirects, proxy disable, address pinning, a 10-second deadline, and a 1 MiB body cap. Offline PR suite **161/161**. Docker deployment and live scrape checks pending M0.6. | Network-boundary enforcement |
-| **M0.5** | ✅ 2026-12-31 — local policy-enforcement repair verified. Engine `fc2115f`. `ToolRegistry` enforces `enable_tools`. Remaining operation flags and a resolved-path sandbox cover the previously ungated tools. `ConstraintChecker` placeholder policies were left unchanged and documented as ineffective. Offline PR suite **163/163**. Docker deployment pending M0.6. | Policy enforcement |
-| **M0.6** | Identify the running image versus published UTF-8, Section F, httplib 0.72.0, the M0.2 loopback publish, M0.3 authorization, M0.4 `web_scrape` policy, and local M0.5 policy gates. Live Engine containment, local connectivity, live scrape destination checks, and live flag/sandbox checks belong here. Deployment and reindexing stay operator actions. | Pending verified repairs |
-| **M0.7** | Re-audit against the post-repair Engine. Close M0 only with evidence that enforcement does not depend on model judgment, scoring, or learning. | Closeout |
+| **M0.2** | ✅ 2026-12-31 — configuration repair verified. Compose Engine publish is loopback-only; resolved-config regression covers DEV, C6, EGAR, TOKEN-CHAR, CI, P100, and port override. Live DEV containment verified 2027-01-01 in M0.6: loopback HTTP 200; six exclusion probes returned HTTP 000. | Containment |
+| **M0.3** | ✅ 2026-12-31 — local authorization repair verified. Model-supplied `confirmed` is not authorization. Local GUI approval is in-process and single-use. HTTP confirmation stays fail-closed. Offline PR suite **159/159**. DEV candidate deployment completed 2027-01-01. Live Docker permission enforcement remains a deferred limitation. | Authorization enforcement |
+| **M0.4** | ✅ 2026-12-31 — local network-boundary repair verified. `web_scrape` enforces `allow_web` / `allow_network`, HTTP/HTTPS only, public-destination DNS checks, bounded redirects, proxy disable, address pinning, a 10-second deadline, and a 1 MiB body cap. Offline PR suite **161/161**. DEV candidate deployment completed 2027-01-01. Live scrape checks remain a deferred limitation. | Network-boundary enforcement |
+| **M0.5** | ✅ 2026-12-31 — local policy-enforcement repair verified. Engine `fc2115f`. `ToolRegistry` enforces `enable_tools`. Remaining operation flags and a resolved-path sandbox cover the previously ungated tools. `ConstraintChecker` placeholder policies were left unchanged and documented as ineffective. Offline PR suite **163/163**. DEV candidate deployment completed 2027-01-01. Live flag/sandbox checks remain a deferred limitation. | Policy enforcement |
+| **M0.6** | ✅ 2027-01-01 — candidate image deployed to DEV; see `completed_improvements_log.md`. Stage 1 isolated UTF-8 and HTTP approval-route checks reused. Stage 2/3 confirmed candidate identity, original volumes, loopback containment, six exclusion probes, internal inference connectivity, existing database presence, and empty 768-dimensional index. Empty DEV corpus; no reindex. | Deployment and live containment |
+| **M0.7** | ✅ 2027-01-01 — closed from existing repair and verification evidence. M0 is closed as the initial security baseline with documented deferred limitations. `docs/audit.md` remains the historical 2026-06-18 snapshot; only its status banner was updated. | Closeout |
 
-M0 does not include cognitive scoring, GRAG research, EGAR changes, or GUI restoration beyond confirmation authorization.
+M0 does not include cognitive scoring, GRAG research, EGAR changes, or GUI restoration beyond confirmation authorization. Next active development milestone: architectural M1 cognitive lifecycle scoring.
 
 ---
 

@@ -1,8 +1,8 @@
 # Thoth Codebase Audit: Current State
 
-**Last Updated:** 2026-12-31 (status banner only; 2026-06-18 findings retained)
+**Last Updated:** 2027-01-01 (status banner only; 2026-06-18 findings retained)
 **Audit Date:** 2026-06-18  
-**Status:** 🔶 Historical snapshot — pending architectural M0 re-audit. The 2026-06-18 checklist below is retained as a historical record. Current M0 classifications and the investigation sequence live in [`improvements.md`](improvements.md) § M0 security register. ConstraintChecker documentation alone is not a security repair unless effective enforcement exists elsewhere.
+**Status:** Historical snapshot. Architectural M0 closed 2027-01-01 as the initial security baseline from existing repair and verification evidence. The 2026-06-18 checklist below is retained as a historical record and was not rewritten. Current M0 classifications, deferred limitations, and outstanding security items live in [`improvements.md`](improvements.md) § M0 security register. ConstraintChecker documentation alone is not a security repair unless effective enforcement exists elsewhere.
 
 This banner does not rewrite the 2026-06-18 findings. Those findings remain the historical audit text.
 

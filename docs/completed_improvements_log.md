@@ -1,8 +1,48 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (M0.5 local policy enforcement)
+Last updated: 2027-01-01 (M0 initial security baseline closed)
 
 
+
+## 2027-01-01 — M0.6 DEV candidate deployment, M0.7 closeout, and M0 initial security baseline
+
+**Status:** M0.6 and M0.7 complete. Architectural M0 is closed as the initial security baseline, with documented deferred limitations. Parent `89f8d48`, engine `fc2115f`, DEV image `thoth-engine:m06-candidate` (`sha256:280a517a8799eb2d691fa687321db82e7141ebd65ff33fd2508899d89003a352`). Not pushed. Offline PR suite **163/163** reused. Completed Docker verification was not rerun. Next active development milestone: architectural M1 cognitive lifecycle scoring. Cognitive development resumes separately; this security record does not start that work.
+
+**Owner decision:** Complete M0.7 from existing repair and verification evidence. Close M0 as the initial security baseline with documented deferred limitations. `docs/audit.md` remains the 2026-06-18 historical snapshot. Only its status banner was updated; the 2026-06-18 findings were not rewritten.
+
+**Current DEV image:** DEV currently runs repaired candidate `thoth-engine:m06-candidate` (`sha256:280a517a8799eb2d691fa687321db82e7141ebd65ff33fd2508899d89003a352`). Recreating the Engine from the old `thoth-engine:local` tag would revert the M0.2–M0.5 repairs, because that tag still points at the December 18 image.
+
+**M0.6 live DEV observations:** Stage 2 recreated only `thoth-engine` onto the candidate image. Original volumes `thoth_thoth-workspace` and `thoth_thoth-logs` remained mounted. Engine `/health`, `/ready`, and `/version` succeeded. `/ready` reported embedding dimension 768. Stage 3.1 used six exclusion probes: LAN IPv4, `::1`, and four GUA/ULA probes. Loopback `/health` returned HTTP 200. All six exclusion probes returned connection failure and HTTP 000. Engine and inference listeners remained IPv4 loopback-only. Stage 3.2 confirmed in-container health for `llama-embed-server:8081` and `thoth-qwen2.5-7b-p100:8080`, presence of `memory.db`, a 768-dimensional index with `chunk_count=0`, and an empty corpus. No reindex and no DEV test ingest. Empty DEV corpus required no UTF-8 reindex. The host development workspace was not modified.
+
+**Stage 1 evidence reused:** Isolated UTF-8 session-bound retrieval and complete `CHAT_RAG_CONTEXT` delivery. Isolated HTTP approval routes returned `NOT_FOUND`. Fixture config loaded from `/workspace/config.json`. Bound-session model wording remained ambiguous about the load threshold; UTF-8 delivery was scored from the assembled prompt. See the 2027-01-01 Stage 1 entry below.
+
+**Offline enforcement evidence:** M0.3–M0.5 confirmation, `enable_tools`, operation flags, path sandbox, and `web_scrape` destination policy remain covered by the reused **163/163** suite. Those controls are deterministic code and configuration gates. They do not depend on model judgment, cognitive scoring, or experiential learning.
+
+**M0.7:** Re-audit completed from the existing M0.1–M0.6 repair and verification record. No new investigation, test run, rebuild, or deployment change was performed for M0.7.
+
+**Deferred limitations, preserved as outstanding security items:** Live Docker permission enforcement of confirmation, `enable_tools`, operation flags, path sandbox, and `web_scrape`. `/config` observability: the command is advertised and unregistered. Host firewall and router inbound IPv4/IPv6 audit. Backup restoration test of `~/Thoth/build/backups/pre-m06-20261231-163427/`. `ConstraintChecker` remains a placeholder and is not an effective security control. Unauthenticated `/v1/chat` remains reachable to local clients on the published loopback port. Resume of a stored non-confirmation `TOOL` plan on the flag-off executive path remains recorded. The December 18 `thoth-engine:local` / `thoth-engine:pre-m06` image lacks the M0.2–M0.5 repairs. Rollback remains a separate approval.
+
+**Out of scope:** Source changes, rebuild, push, commit, further deployment, persistent-volume modification, inference interruption, `ConstraintChecker` rewrite, firewall/router changes, backup restoration, and cognitive scoring implementation.
+
+
+
+## 2027-01-01 — M0.6 Stage 1 isolated Docker verification
+
+**Status:** Isolated candidate runtime verification complete. Parent `89f8d48`, engine `fc2115f`, image `thoth-engine:m06-candidate` (`sha256:280a517a8799eb2d691fa687321db82e7141ebd65ff33fd2508899d89003a352`). Not pushed. DEV Engine not deployed. Offline PR suite **163/163** reused. Completed Blocks 1–2 were not rerun.
+
+**Verified:** Candidate image identity, Engine 0.2, HTTP/HTTPS in the image `curl`, and shared-library resolution. Isolated UTF-8 indexing produced one 768-dimensional chunk and preserved `×`, `≥`, and `日本`. Session-bound `POST /v1/rag/documents` ingest, default Agent Context retrieval, complete UTF-8 prompt delivery through `CHAT_RAG_CONTEXT`, and cross-session exclusion passed on fixture `~/Thoth/build/m06-stage1/utf8/`. Security fixture loaded `/workspace/config.json` with `project_root=/workspace/project`. HTTP probes of `/v1/tools/approve`, `/v1/confirm`, `/approve`, and `/v1/chat/confirm` returned `NOT_FOUND`. Evidence checksums passed. Fixture containers were stopped. Inference on `8081`/`8082` remained healthy and loopback-only.
+
+**Failed-scope record:** The first live UTF-8 chat indexed with `--index-directory` and no session bind. Retrieval ran against a loaded index and returned `candidates_found=0` because default Agent Context admits only `session_attachment`. That failure is fixture ownership, not a framework regression. The original evidence is preserved at `~/Thoth/build/m06-stage1/utf8/preserved-failed-scope/`.
+
+**Answer wording, recorded separately from UTF-8 delivery:** The bound-session prompt contained the complete source statement, including `日本`. The model answer stated `25 °C` and that load `× 2` is greater than or equal to `10` units, and also called `10 units` the load threshold. That threshold wording is ambiguous relative to the source condition `load × 2 ≥ 10 units`. The answer did not restate the `日本` lab. UTF-8 delivery is scored from the assembled prompt, not from that answer.
+
+**Observability deficiency:** `/config` is advertised by `/help` and is not a registered command. HTTP `/config` returned `Unknown command '/config'`. Startup logs print resolved paths, not `enable_tools` or the allow flags.
+
+**Not established live:** Independent Docker enforcement of confirmation, `enable_tools`, operation flags, path sandbox, or `web_scrape` destination policy. Block 5 flag-reset restarts were skipped because they would not add enforcement evidence. Those controls remain covered by the offline **163/163** suite. The December 18 `thoth-engine:local` / `thoth-engine:pre-m06` image lacks the M0.2–M0.5 repairs.
+
+**Remaining:** Stage 2 DEV recreate of `thoth-engine` with the existing candidate image, then Stage 3 live loopback, connectivity, and remaining DEV checks. Empty DEV corpus; no reindex. Rollback requires separate approval. Do not automatically restart the older insecure image.
+
+**Out of scope:** Source changes, rebuild, push, commit, DEV deployment, persistent-volume modification, inference interruption, and `ConstraintChecker` rewrite.
 
 ## 2026-12-31 — M0.5 deterministic policy enforcement
 
