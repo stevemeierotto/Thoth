@@ -8677,7 +8677,8 @@ static bool testResumeFromTrace() {
 }
 
 static bool testProjectAnalyzeTool() {
-    ProjectAnalyzeTool tool;
+    Config cfg;
+    ProjectAnalyzeTool tool(&cfg);
     nlohmann::json input = {{"root_path", "./"}};
     nlohmann::json output = tool.execute(input);
 
@@ -8711,7 +8712,8 @@ static bool testRunTestsTool() {
 }
 
 static bool testCodeModifyTool() {
-    CodeModifyTool tool;
+    Config cfg;
+    CodeModifyTool tool(&cfg);
     nlohmann::json input_bad = {{"operation", "read"}, {"file_path", "../../../etc/passwd"}};
     nlohmann::json output_bad = tool.execute(input_bad);
     if (output_bad["status"] != "error") {
@@ -10326,7 +10328,7 @@ static bool testStoreFactTool() {
     cfg.database_path = makeTempPath("thoth_store_fact_tool_test.db").string();
     Thoth::SQLiteMemoryRepository repo(cfg.database_path);
     Thoth::FactStore store(repo);
-    StoreFactTool tool(store);
+    StoreFactTool tool(store, &cfg);
 
     nlohmann::json input = {{"key", "color"}, {"value", "blue"}};
     nlohmann::json output = tool.execute(input);
@@ -10422,7 +10424,8 @@ static bool testConstraintChecker() {
 }
 
 static bool testGmailReadMessagesTool() {
-    GmailReadMessagesTool tool;
+    Config cfg;
+    GmailReadMessagesTool tool(&cfg);
     
     // Test list
     nlohmann::json input_list = {{"operation", "list"}};

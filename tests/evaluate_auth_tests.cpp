@@ -172,6 +172,7 @@ int main() {
         auto metrics = std::make_shared<Thoth::StepMetricsRepository>(
             (dir / "metrics.db").string());
         auto registry = std::make_shared<ToolRegistry>();
+        registry->setConfig(&cfg);
         Thoth::WorkflowEngine engine(registry, nullptr, nullptr, metrics);
         engine.setConfig(&cfg);
 
@@ -228,6 +229,7 @@ int main() {
         RAGPipeline rag(std::move(engine), &index, &config, &memory);
         LLMInterface llm(LLMBackend::Ollama, &config);
         CommandProcessor processor(memory, rag, llm, &config);
+        ToolRegistry::instance().setConfig(&config);
         DecisionTrace trace;
 
         const nlohmann::json call = {

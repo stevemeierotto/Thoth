@@ -453,6 +453,7 @@ bool testProductionGoalPath() {
     auto planner = std::make_shared<ToolGoalPlanner>();
     Thoth::ExecutiveController controller(planner, registry, nullptr, memory);
     controller.set_max_reflections(0);
+    controller.set_config(&config);
     const std::string accepted = controller.execute_goal("diagnose the historical case");
     const bool finished = waitForTerminal(controller);
     const bool ok = accepted.rfind("GOAL ACCEPTED:", 0) == 0 && finished

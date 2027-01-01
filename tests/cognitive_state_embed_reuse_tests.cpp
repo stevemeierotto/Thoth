@@ -280,6 +280,7 @@ struct Rig {
         registry->registerTool(std::make_unique<ProbeTool>());
         controller = std::make_unique<Thoth::ExecutiveController>(planner, registry, rag, memory);
         controller->set_max_reflections(0);
+        controller->set_config(&cfg);
         controller->set_event_callback([this](const ControllerEvent& event) {
             std::lock_guard<std::mutex> lock(event_mu);
             if (event.type == EventType::EMBEDDING_FAILED &&

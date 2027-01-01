@@ -6,6 +6,7 @@
  * Licensed under the MIT License (see LICENSE in the project root)
  */
 
+#include "config.h"
 #include "evaluate_tool.h"
 #include "tools.h"
 
@@ -34,7 +35,9 @@ nlohmann::json ops(const nlohmann::json& operations) {
 
 int main() {
     EvaluateTool tool;
+    Config cfg;
     auto& registry = ToolRegistry::instance();
+    registry.setConfig(&cfg);
 
     // Registration: evaluate is present for execution.
     {

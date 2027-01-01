@@ -135,6 +135,8 @@ int main() {
     {
         int confirm_calls = 0;
         int open_calls = 0;
+        Config registry_cfg;
+        ToolRegistry::instance().setConfig(&registry_cfg);
         ToolRegistry::instance().registerTool(
             std::make_unique<ProbeTool>("run_tests", true, &confirm_calls));
         ToolRegistry::instance().registerTool(
@@ -155,6 +157,7 @@ int main() {
 
     {
         ChatHarness chat("chat");
+        ToolRegistry::instance().setConfig(&chat.config);
         int confirm_calls = 0;
         int open_calls = 0;
         ToolRegistry::instance().registerTool(

@@ -837,6 +837,8 @@ int main() {
         expect(!bypass["data"].contains("ops"),
                "direct bypass failure exposes no ops array");
 
+        Config registry_cfg;
+        ToolRegistry::instance().setConfig(&registry_cfg);
         const auto reg_bypass = ToolRegistry::instance().executeTool(
             "evaluate",
             nlohmann::json{

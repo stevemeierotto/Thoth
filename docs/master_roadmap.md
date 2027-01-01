@@ -189,7 +189,7 @@ Security gates, confirmation, sandboxing, crash recovery, and Docker deployment 
 
 M0 must establish actual deterministic enforcement. Documentation of a placeholder checker is not a security repair unless effective enforcement already exists elsewhere. Exposure investigation must first establish legitimate remote-access requirements and existing protections. Starting an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure is out of sequence.
 
-M0.1 is recorded. M0.2 loopback publish, M0.3 tool authorization, and M0.4 `web_scrape` destination policy are local repairs. Docker deployment of those repairs remains pending M0.6. M0.5 `ConstraintChecker` enforcement remains open.
+M0.1 is recorded. M0.2 loopback publish, M0.3 tool authorization, M0.4 `web_scrape` destination policy, and M0.5 registry/tool policy gates are local repairs. Engine `fc2115f`. Docker deployment of those repairs remains pending M0.6. `ConstraintChecker` remains a documented placeholder, not an effective security control.
 
 Section A repairs are published. Docker deployment of later published images remains pending.
 

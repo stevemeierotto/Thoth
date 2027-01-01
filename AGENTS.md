@@ -4,7 +4,7 @@
 
 This document describes the architecture, conventions, and critical rules for this project. Following these guidelines ensures changes integrate cleanly and preserve the system's design integrity.
 
-**Last Updated**: 2026-12-31 (M0.4 local web_scrape network boundary; parent `2d09c3a`, engine `aacb037`)
+**Last Updated**: 2026-12-31 (M0.5 local policy enforcement; engine `fc2115f`)
 
 **Status**: Current parent HEAD `2d09c3a` on `main`; engine `aacb037` on `fix/g1e-trajectory-default`. Last publication checkpoint 2026-12-31 parent `07ede68` / engine `aacb037`. Historical certified product baseline `e5d5e24`. Architectural responsibilities A–L and development sequence M0–M9: `docs/master_roadmap.md`. Architectural M0–M9 is distinct from memory consolidation M1–M4. Section A initial pass is complete. F lifecycle measurement is complete with the F.1 read-only projection, F.2 evaluation telemetry, F.3 embedding-request telemetry, F.4.1 measurement integrity, F.4.2 remaining generation telemetry, F.4.3 read-only lifecycle assembly, F.5.1 objective-satisfaction projection, F.5.2 information-delivery projection, F.5.3 correction-and-recovery projection, and F.5.4 intermediate-reasoning projection. Incremental scoring has not started; the scoring contract remains undecided. Architectural M0 security baseline is the current gate; the register is in `docs/improvements.md`. Extraction research remains closed. E2 Phases A–E, memory M1–M4, G1e production weight, C6 Phase 3 machinery, **C6.4 v1.0 locked 2026-09-27 (Phase 1 done; Phases 3–7 machinery on `main`; Phase 8 not approved; no official window)**, ALP-A–F, **ALP1 CERTIFIED — 2026-09-27**, G2b superseded/closed, R6 closed, CSG-B, and the shipped Decision Tape are in the status section below. Lock-time protocol text stays historical.
 
@@ -349,13 +349,13 @@ The right Observability notebook includes the Cognitive State **Decision Tape**.
 **Registered Tools** (9 total):
 
 1. `summarize_text` — Text summarization
-2. `gmail_read_labels` — Gmail label reading
-3. `gmail_read_messages` — Gmail message reading
-4. `project_analyze` — Project structure analysis
+2. `gmail_read_labels` — Gmail label reading (`allow_network`)
+3. `gmail_read_messages` — Gmail message reading (`allow_network`)
+4. `project_analyze` — Project structure analysis (`allow_file_io`; resolved-path sandbox)
 5. `run_tests` — Unit test execution
-6. `code_modify` — Code reading and diff application (⚠️ `apply_diff` is stub)
+6. `code_modify` — Code reading and diff application (⚠️ `apply_diff` is stub; file operations require `allow_file_io`; build requires `allow_shell_exec`; resolved-path sandbox)
 7. `web_scrape` — Web scraping with M0.4 destination policy (HTTP/HTTPS, public addresses, bounded redirects)
-8. `store_fact` — Structured fact storage (requires `FactStore` initialization)
+8. `store_fact` — Structured fact storage (requires `FactStore` initialization and `allow_file_io`)
 9. `self_correct` — In-step self-correction reasoning (requires `LLMInterface` initialization)
 
 **Critical Rules**:
@@ -409,7 +409,7 @@ IDLE → PLANNING → EXECUTING_STEP → OBSERVING_RESULT → [REVISING_PLAN] �
 ### Request Pipeline
 
 **Orchestration**: `command_processor.cpp` manages the full request lifecycle  
-**Security**: sandbox, confirmation, and policy gates must be deterministic. `ConstraintChecker` is the named checker; M0 must establish that actual enforcement exists. See `docs/improvements.md` § M0 security register.
+**Security**: sandbox, confirmation, and policy gates must be deterministic. Effective execution gates are `ToolRegistry` (`enable_tools`, confirmation, containment) and the tools themselves (`allow_network`, `allow_web`, `allow_file_io`, `allow_shell_exec`, path sandbox). `ConstraintChecker` remains a placeholder prefix/substring denylist and unused tool-call cap; it is not an effective security control. See `docs/improvements.md` § M0 security register.
 
 **Pipeline Stages** (see `logs/decision_trace.jsonl`):
 
@@ -465,19 +465,24 @@ Abstracts the model backend via Plan H `InferenceClient` (`llama_cpp` default, o
 
 ### Security & Constraints
 
-**Status**: ✅ Implemented — Global security enforcement with confirmation gates
+**Status**: ✅ Implemented — Confirmation, containment, config flags, and path sandboxing are enforced at execution. `ConstraintChecker` is not an effective control.
 
 **Core Files**:
 
-- `constraint_checker.cpp` / `constraint_checker.h` — Global security policy enforcement
-- Integrated into `CommandProcessor` for both standard interaction and goal execution
+- `tools.cpp` / `tools.h` — Registry execution choke point for containment, `enable_tools`, and confirmation
+- `project_path_sandbox.h` — Resolved-path sandbox used by `code_modify` and `project_analyze`
+- `constraint_checker.cpp` / `constraint_checker.h` — Placeholder prefix/substring denylist. Chat maps some tools to file/network actions; executive `TOOL` steps are labeled `tool_call`. The tool-call cap never fires because `current_call_count` is unset. Direct registry execution skips this checker.
 
 **Key Features**:
 
-- **Tool Confirmation System**: `requires_confirmation()` enforced across all risky operations
+- **Tool Confirmation System**: `requires_confirmation()` enforced across all risky operations. Model JSON `confirmed` is not authorization.
+- **Registry `enable_tools`**: `ToolRegistry::executeTool` denies execution when config is unbound or `enable_tools` is false. Operator grant does not override this gate. Containment still runs first.
+- **Filesystem sandbox**: `code_modify` and `project_analyze` resolve paths with `weakly_canonical` and require the result to stay inside the project root. Absolute paths, `..` components, and symbolic-link escapes are rejected.
 - **Sandbox Boundaries**: `IndexManager` hard-rejects requests outside `agent_workspace/`
-- **Constraint Checking**: Validates operations before execution
+- **ConstraintChecker limitations**: Placeholder path prefixes and domain substrings. Not a substitute for the registry and tool gates above.
 - **Shell execution**: `run_tests` and `code_modify build` require `allow_shell_exec=true` in config (default deny; enforced P1.5)
+- **File I/O**: `code_modify` file operations, `project_analyze`, and `store_fact` require `allow_file_io`. File-I/O and shell permissions are independent.
+- **Network**: Gmail tools require `allow_network`. `web_scrape` remains under the M0.4 destination policy.
 
 ### JSON Library
 
@@ -648,7 +653,7 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 - Dynamic planning and plan revision
 - Reflection replan loop (verified via `testReflectionLoop`)
 - Plan history reuse with observability events
-- 9-tool system; M0.3 made confirmation an in-process operator grant. Model JSON `confirmed` is not authorization. HTTP confirmation stays fail-closed.
+- 9-tool system; M0.3 made confirmation an in-process operator grant. Model JSON `confirmed` is not authorization. HTTP confirmation stays fail-closed. M0.5 enforces `enable_tools` at registry execution, remaining operation flags, and a resolved-path sandbox for `code_modify` and `project_analyze`.
 - `allow_shell_exec` config gate on shell-backed tools
 - FactStore for structured knowledge
 - Strategy Engine and trajectory learning infrastructure
@@ -678,7 +683,7 @@ The left Knowledge Base sidebar must remain stable and scrollable. Never add sec
 
 ### ⏳ Genuinely unfinished (not the same as deferred)
 
-- **Architectural M0 security baseline:** Immediate exposure, authentication, authorization, and operational boundaries. Investigation sequence and classifications: `docs/improvements.md` § M0 security register. M0.1 is recorded. M0.2 is a configuration repair verified locally. M0.3 is a local authorization repair verified locally. M0.4 is a local `web_scrape` network-boundary repair verified locally. Docker deployment of M0.2, M0.3, and M0.4 remains pending M0.6. M0.5 remains open. Do not start an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure. ConstraintChecker documentation alone is not a repair unless effective enforcement exists elsewhere.
+- **Architectural M0 security baseline:** Immediate exposure, authentication, authorization, and operational boundaries. Investigation sequence and classifications: `docs/improvements.md` § M0 security register. M0.1 is recorded. M0.2 is a configuration repair verified locally. M0.3 is a local authorization repair verified locally. M0.4 is a local `web_scrape` network-boundary repair verified locally. M0.5 is a local policy-enforcement repair verified locally. Engine `fc2115f`. Docker deployment of M0.2, M0.3, M0.4, and M0.5 remains pending M0.6. Do not start an unauthenticated Engine with unrestricted port publishing merely to demonstrate exposure. `ConstraintChecker` remains a placeholder and is not an effective security control.
 - **Missing implementation:** LLM step cancellation after a soft timeout. The 900-second budget is deployed. `std::async` still joins the timed-out step before `STEP_FAILED` (timeout Phase B, recorded 2026-09-16).
 - **Goal wall-clock scheduling budget:** optional `goal_wall_clock_budget_ms` / `THOTH_GOAL_WALL_CLOCK_BUDGET_SECONDS` (default **0** = off). When enabled, `ExecutiveController` gates **new** work after `now - goal_started_at_ms` reaches the budget (dispatch, prefetch, revision, continuation planning, resume) and terminates with `ABORTED` plus durable `abort_reason` (`goal_wall_clock_budget_exhausted` or `goal_wall_clock_budget_timing_unavailable`). This is resource exhaustion, not cognitive `FAILED`. **Active** inference/retrieval may still overshoot because cancellation remains unimplemented (timeout Phase B above).
 - **Missing verification:** Optional R3 and R4 GUI sign-off remain open (`docs/GUI_RESTORATION_PROTOCOL.md`). GUI restoration R6 is **CLOSED** (2026-09-27). ALP1 is **CERTIFIED** (2026-09-27). G3 remains **VERIFIED**. G2b remains **SUPERSEDED/CLOSED**.

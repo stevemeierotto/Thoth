@@ -1,8 +1,20 @@
 # Completed Improvements Log
 
-Last updated: 2026-12-31 (M0.4 web_scrape network-boundary enforcement)
+Last updated: 2026-12-31 (M0.5 local policy enforcement)
 
 
+
+## 2026-12-31 — M0.5 deterministic policy enforcement
+
+**Status:** Local policy-enforcement repair verified. Engine `fc2115f` and the parent commit that records this entry are local. Not pushed. Not deployed. Docker image identification and live flag/sandbox checks remain pending M0.6. Cognitive scoring contract remains undecided. `ConstraintChecker` placeholder policies were left unchanged.
+
+**Change:** `ToolRegistry` binds runtime config and denies `executeTool` when config is unbound or `enable_tools` is false, after fixed-evidence containment and before confirmation. Operator grant does not override that gate. Chat and executive dispatch bind the registry config pointer without re-registering tools. Gmail tools require `allow_network`. `project_analyze`, `store_fact`, and `code_modify` file operations require `allow_file_io`. `code_modify` build remains gated by `allow_shell_exec`. File-I/O and shell permissions stay independent. Confirmation requirements are unchanged. `code_modify` and `project_analyze` share a resolved-path sandbox that rejects absolute paths, `..` components, and symbolic-link escapes. Flag defaults, M0.3 authorization, M0.4 scrape policy, and executive evaluate restrictions are unchanged. `ConstraintChecker` code was not modified; its prefix/substring denylist and unused tool-call cap are documented as ineffective.
+
+**Verification:** `thoth-m05-policy-tests` passed, covering symlink escapes, directory traversal, disabled permissions, missing config, confirmation, containment precedence, and legitimate permitted operations. `thoth-tool-auth-tests`, `thoth-evaluate-auth-tests`, `thoth-evaluate-tool-tests`, `thoth-evaluate-operand-binding-tests`, `thoth-web-scrape-policy-tests`, and all 16 containment cases passed. Offline PR suite `ctest --test-dir build/debug -L '^pr$' -LE live` passed **163/163**.
+
+**Remaining:** Identify and deploy the Engine image in M0.6. Live Engine flag and sandbox checks belong to M0.6.
+
+**Out of scope:** `ConstraintChecker` rewrite, API authentication, TLS, firewall/router changes, container start, image rebuild, pushes, and deployment.
 
 ## 2026-12-31 — M0.4 web_scrape network-boundary enforcement
 

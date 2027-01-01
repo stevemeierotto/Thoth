@@ -432,6 +432,20 @@ set_tests_properties(thoth-web-scrape-policy-tests PROPERTIES
 )
 thoth_isolate_test(thoth-web-scrape-policy-tests)
 
+add_executable(thoth-m05-policy-tests m05_policy_tests.cpp)
+target_include_directories(thoth-m05-policy-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/include
+    ${CMAKE_SOURCE_DIR}/external/basic_agent/third_party
+)
+target_link_libraries(thoth-m05-policy-tests PRIVATE basic_agent Threads::Threads)
+add_test(NAME thoth-m05-policy-tests COMMAND thoth-m05-policy-tests)
+set_tests_properties(thoth-m05-policy-tests PROPERTIES
+    LABELS "pr;unit"
+    TIMEOUT 60
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+thoth_isolate_test(thoth-m05-policy-tests)
+
 add_executable(thoth-experimental-prompt-capture-tests experimental_prompt_capture_tests.cpp)
 target_include_directories(thoth-experimental-prompt-capture-tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/basic_agent/include
